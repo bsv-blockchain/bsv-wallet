@@ -158,10 +158,16 @@ beforeEach(() => {
 })
 
 /** intro → key 1 pin sub-state. */
+/** Extra props for the next beginEnroll, such as a `cardGate`. Reset before each test. */
+let mockWizardProps: Record<string, unknown> = {}
+beforeEach(() => {
+  mockWizardProps = {}
+})
+
 async function beginEnroll() {
   const onDone = jest.fn()
   const onCancel = jest.fn()
-  const screen = render(<EnrollWizard mode="enroll" onDone={onDone} onCancel={onCancel} />)
+  const screen = render(<EnrollWizard mode="enroll" onDone={onDone} onCancel={onCancel} {...mockWizardProps} />)
   await settle()
   fireEvent.press(screen.getByText('vault_intro_ack'))
   fireEvent.press(screen.getByText('vault_intro_piv_ack'))
@@ -1229,4 +1235,66 @@ test('Add another key disappears once five keys are set up', async () => {
   }
   expect(screen.queryByText('vault_more_add')).toBeNull()
   expect(screen.getByText('vault_more_finish')).toBeTruthy()
+})
+
+describe('the chain check before a reset', () => {
+  /** A check that reports progress, then waits until the test ends it or the wizard aborts it. */
+  function slowGate() {
+    let progress: ((p: { checked: number; fraction: number }) => void) | undefined
+    let signal: AbortSignal | undefined
+    const gate = {
+      check: jest.fn((_serial: string, options?: { onProgress?: typeof progress; signal?: AbortSignal }) => {
+        progress = options?.onProgress
+        signal = options?.signal
+        return new Promise<never>(() => {})
+      }),
+      args: jest.fn((result: { kind: string } | null, affirmed: boolean) =>
+        result?.kind === 'unknown' && affirmed ? { acknowledgeFundsLoss: true as const } : null
+      )
+    }
+    return { gate, report: (fraction: number) => progress?.({ checked: 1, fraction }), signal: () => signal }
+  }
+
+  test('shows how far the check is, as a bar and a percent', async () => {
+    const slow = slowGate()
+    mockWizardProps = { cardGate: slow.gate }
+    const { screen } = await openResetPage()
+    expect(slow.gate.check).toHaveBeenCalledWith('12340001', expect.objectContaining({ signal: expect.anything() }))
+    expect(screen.getByText('vault_card_progress:{"percent":0}')).toBeTruthy()
+    await act(async () => slow.report(0.42))
+    expect(screen.getByText('vault_card_progress:{"percent":42}')).toBeTruthy()
+    const bars = screen.UNSAFE_getAllByProps({ accessibilityRole: 'progressbar' })
+    expect(bars.map(b => b.props.accessibilityValue)).toContainEqual({ min: 0, max: 100, now: 42 })
+  })
+
+  test('a skip stops the scan, and the reset still needs the loss sentence', async () => {
+    const slow = slowGate()
+    mockWizardProps = { cardGate: slow.gate }
+    const { screen } = await openResetPage()
+    await act(async () => fireEvent.press(screen.getByText('vault_card_skip')))
+    await settle()
+    expect(slow.signal()?.aborted).toBe(true)
+    expect(screen.getByText('vault_card_skipped_title')).toBeTruthy()
+    expect(screen.getByText('vault_card_skipped_body')).toBeTruthy()
+
+    // a skip is "unknown", never "clear": the reset tick alone does not open the way
+    fireEvent.press(screen.getByText('vault_reset_ack'))
+    await pressConfirm(screen)
+    expect(mockResetPiv).not.toHaveBeenCalled()
+    fireEvent.press(screen.getByText('vault_card_loss_ack'))
+    await pressConfirm(screen)
+    expect(mockResetPiv).toHaveBeenCalledWith(expect.objectContaining({ acknowledgeFundsLoss: true }))
+  })
+
+  test('after a skip, the person can run the check again', async () => {
+    const slow = slowGate()
+    mockWizardProps = { cardGate: slow.gate }
+    const { screen } = await openResetPage()
+    await act(async () => fireEvent.press(screen.getByText('vault_card_skip')))
+    await settle()
+    await act(async () => fireEvent.press(screen.getByText('vault_card_check')))
+    await settle()
+    expect(slow.gate.check).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('vault_card_skip')).toBeTruthy()
+  })
 })

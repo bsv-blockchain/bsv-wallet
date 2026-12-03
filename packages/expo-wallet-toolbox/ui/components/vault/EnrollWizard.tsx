@@ -314,7 +314,17 @@ export interface EnrollWizardProps {
    * tell whether the card opens a vault: it treats that as "unknown" and a reset needs the affirmation.
    */
   cardGate?: {
-    check: (serial: string) => Promise<VaultCardFunds>
+    /**
+     * `onProgress` gets how far the scan is (0 to 1) after each place it checks. `signal` is aborted when the
+     * person skips the check or the page closes: the check then ends soon, and its answer is ignored.
+     */
+    check: (
+      serial: string,
+      options?: {
+        onProgress?: (progress: { checked: number; fraction: number }) => void
+        signal?: AbortSignal
+      }
+    ) => Promise<VaultCardFunds>
     args: (
       result: VaultCardFunds | null,
       affirmed: boolean
@@ -400,6 +410,10 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
   /** The chain check for the card on the reset page or the slot-occupied page. null while it runs. */
   const [cardCheck, setCardCheck] = useState<VaultCardFunds | null>(null)
   const [checkRound, setCheckRound] = useState(0)
+  /** How far the running check is, 0 to 1. null before the scan reports, or with no cardGate. */
+  const [cardProgress, setCardProgress] = useState<number | null>(null)
+  /** The running check: `skipCardCheck` stops it and drops its answer. */
+  const cardRunRef = useRef<{ live: boolean; stop: () => void } | null>(null)
   /** "Any funds in a vault that uses this key are lost for good if you reset it." */
   const [lossAck, setLossAck] = useState(false)
   /** A write (finalizeEnrollment / addVaultKey) is in flight. */
@@ -458,23 +472,43 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
     sub === 'reset' || (sub === 'error' && keyError?.code === 'slot-occupied') ? keyError?.resetSerial : undefined
   useEffect(() => {
     setCardCheck(null)
+    setCardProgress(null)
     // a new check starts: the sentence ticked for an earlier result is not carried over to this one
     setLossAck(false)
     if (!gateSerial) return
-    let live = true
     const unknown = (reason: string): VaultCardFunds => ({ kind: 'unknown', serial: gateSerial, reason, problems: 0 })
     if (!cardGate) {
       setCardCheck(unknown('no-check'))
       return
     }
-    cardGate.check(gateSerial).then(
-      result => live && setCardCheck(result),
-      () => live && setCardCheck(unknown('check-failed'))
-    )
+    const controller = new AbortController()
+    const run = { live: true, stop: () => controller.abort() }
+    cardRunRef.current = run
+    cardGate
+      .check(gateSerial, {
+        onProgress: progress => run.live && setCardProgress(progress.fraction),
+        signal: controller.signal
+      })
+      .then(
+        result => run.live && setCardCheck(result),
+        () => run.live && setCardCheck(unknown('check-failed'))
+      )
     return () => {
-      live = false
+      // the page closed or a new check started: this scan stops sending requests, and its answer is dropped
+      run.live = false
+      run.stop()
+      if (cardRunRef.current === run) cardRunRef.current = null
     }
   }, [gateSerial, cardGate, checkRound])
+  /** The person does not wait for the check. The answer is "unknown": a reset still needs the loss sentence. */
+  const skipCardCheck = () => {
+    const run = cardRunRef.current
+    if (run) {
+      run.live = false
+      run.stop()
+    }
+    if (gateSerial) setCardCheck({ kind: 'unknown', serial: gateSerial, reason: 'skipped', problems: 0 })
+  }
   /** What resetPivApplication takes, or null while the card may not be reset or replaced. */
   const gateArgs: { fundsClearance: VaultResetClearance } | { acknowledgeFundsLoss: true } | null = cardGate
     ? cardGate.args(cardCheck, lossAck)
@@ -1149,7 +1183,27 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
   const cardGateBlock = (
     <>
       {cardCheck === null && (
-        <BalancedText style={[styles.p, { color: colors.textSecondary }]}>{t('vault_card_checking')}</BalancedText>
+        <>
+          <BalancedText style={[styles.p, { color: colors.textSecondary }]}>{t('vault_card_checking')}</BalancedText>
+          {(() => {
+            const percent = Math.floor((cardProgress ?? 0) * 100)
+            return (
+              <View
+                style={styles.progress}
+                accessibilityRole="progressbar"
+                accessibilityValue={{ min: 0, max: 100, now: percent }}
+              >
+                <View style={[styles.progressTrack, { backgroundColor: colors.backgroundSecondary }]}>
+                  <View style={[styles.progressFill, { backgroundColor: colors.accent, width: `${percent}%` }]} />
+                </View>
+                <Text style={[styles.progressLabel, { color: colors.textSecondary }]}>
+                  {t('vault_card_progress', { percent })}
+                </Text>
+              </View>
+            )
+          })()}
+          <ActionButton label={t('vault_card_skip')} variant="outline" onPress={skipCardCheck} />
+        </>
       )}
       {cardCheck?.kind === 'funds' && (
         <>
@@ -1162,10 +1216,30 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
           )}
         </>
       )}
-      {cardCheck?.kind === 'unknown' && (
+      {cardCheck?.kind === 'unknown' && cardCheck.reason === 'skipped' && (
+        <>
+          <Text style={[styles.h1, { color: colors.textPrimary }]}>{t('vault_card_skipped_title')}</Text>
+          <BalancedText style={[styles.p, { color: colors.textSecondary }]}>
+            {t('vault_card_skipped_body')}
+          </BalancedText>
+          <ActionButton
+            label={t('vault_card_check')}
+            variant="outline"
+            onPress={() => setCheckRound(round => round + 1)}
+          />
+        </>
+      )}
+      {cardCheck?.kind === 'unknown' && cardCheck.reason !== 'skipped' && (
         <>
           <Text style={[styles.h1, { color: colors.textPrimary }]}>{t('vault_card_unknown_title')}</Text>
-          <BalancedText style={[styles.p, { color: colors.textSecondary }]}>{t('vault_card_unknown_body')}</BalancedText>
+          <BalancedText style={[styles.p, { color: colors.textSecondary }]}>
+            {t('vault_card_unknown_body')}
+          </BalancedText>
+          {cardCheck.reason !== 'no-check' && (
+            <Text style={[styles.warn, { color: colors.textTertiary }]}>
+              {t('vault_card_reason', { reason: cardCheck.reason })}
+            </Text>
+          )}
           {cardGate && (
             <ActionButton
               label={t('vault_card_retry')}
