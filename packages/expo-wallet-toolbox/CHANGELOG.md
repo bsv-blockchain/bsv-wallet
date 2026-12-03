@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.30.0
+
+The BSV Wallet app's last patch of the toolbox, upstreamed: a backup carries the wallet's look, and the vault chain check shows its progress and can be skipped. No native change: hosts do not rebuild. Every new prop and option is optional, so no host action is necessary.
+
+### Added
+
+- **`appData.walletLook` and `WALLET_LOOK_KEY`.** The backup carries the host's `wallet_look` row as it is, so a restored wallet looks as it did. The toolbox never reads the value. An empty row is not carried. When two devices merge, the first device's look wins. A `walletLook` that is not a string makes the decode fail, as other malformed `appData` fields do.
+- **Progress and "Skip" for the vault chain check.** `EnrollWizard`'s `cardGate.check` now gets a second argument, `{ onProgress, signal }`. The wizard shows a bar with a percent while the check runs, and a "Skip the check" button. A skip aborts `signal` and gives an `unknown` answer with `reason: 'skipped'`, never `clear`, so a reset still needs the loss sentence. After a skip, "Check the blockchain" runs the check again. An `unknown` answer with another reason shows that reason. A `check` that ignores the second argument works as before.
+- **6 strings in all 14 locales:** `vault_card_progress`, `vault_card_skip`, `vault_card_skipped_title`, `vault_card_skipped_body`, `vault_card_check` and `vault_card_reason`.
+
 ## 0.29.0
 
 The BSV Wallet app's nearby-payment changes, upstreamed from its patch of 0.27.0: a host can draw the failure screen and explain a stopped radio, a failure names its cause as a code, and 16 payment strings are reworded. No native change: hosts do not rebuild. Every new prop is optional, and the new fields are on values that the toolbox gives to the host, so no host action is necessary.
@@ -13,12 +23,13 @@ The BSV Wallet app's nearby-payment changes, upstreamed from its patch of 0.27.0
 - **`NearbyFailed.declineReason`.** The payee's own decline code, when the payee refused the payment.
 - **`NearbyFlowProps.explainRadio`, `{ label, onPress(kind) }`.** With it, each "radio stopped" notice has an (i) button that calls `onPress` with the radio that stopped. `label` is the accessibility label of the button. The button is absent when Local Network access is off, because that notice has its own Settings button. Without the prop, the notice is the same as before.
 - **Wallet identity keys on the host values.** `recipient.identityKey` on `NearbyConfirm`, `NearbySending` and `NearbyShowCode`, `recipientKey` on `NearbyDone`, and `payerKey` on `NearbyReceived`. A host can draw the same face for the person that it draws in other screens.
+- **Icelandic (`is`).** A full catalog, and `supportedLanguages` lists it. It merged after this entry was written, and the 0.29.0 package includes it.
 - **14 German strings.** The German catalog lacked 13 keys, and one more value had old wording.
 
 ### Changed
 
 - **The embedded "Scan the payer's code" control is now a button.** In the embedded payee flow it was a 13 px line of grey text. It is now the same `SecondaryButton` as in the full-screen flow. Every host that embeds `NearbyFlow` sees this.
-- **16 payment strings are reworded, in all 13 locales.** No key is added, renamed or dropped. Every host sees the new copy.
+- **16 payment strings are reworded, in all 14 locales.** No key is added, renamed or dropped. Every host sees the new copy.
   - Outside Settings › Advanced, the copy does not name the message box. It says what occurred and what to do: `message_box_off_hint`, `message_box_unreachable`, `resend_sending`, `direct_pay_status_not_set_up_body`, `direct_pay_fallback_title`, `direct_pay_fallback_offline`, `direct_pay_fallback_link_failed`, `direct_pay_fallback_too_large`, `direct_pay_failed_offline` and `direct_pay_failed_no_message_box`.
   - `local_pay_ble_unavailable`, `local_pay_nearby_unavailable` and `local_pay_floor_peer_bt_off` are shorter.
   - `local_pay_root_unverified` and `local_pay_declined_root_unverified` now say what to do: the payee goes online, then the same code is scanned again.

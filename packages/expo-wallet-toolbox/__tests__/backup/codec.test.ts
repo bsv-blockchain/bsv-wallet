@@ -277,6 +277,16 @@ describe('XR-011: backup chunk appData', () => {
     expect(decoded.appData).toEqual(withContacts)
   })
 
+  it('round-trips the wallet look in appData, and refuses one that is not a string', async () => {
+    const w = deriveBackupWallet(KEY, 'main')
+    const withLook = { ...appData, walletLook: '{"avatarPortrait":"whale"}' }
+    const ciphertext = await encodeChunk(w, chunkWithBinary(), 'main', undefined, withLook)
+    const decoded = await decodeEntry(w, ciphertext, 'main')
+    expect(decoded.appData).toEqual(withLook)
+    const bad = await encodeChunk(w, chunkWithBinary(), 'main', undefined, { ...appData, walletLook: 7 } as never)
+    await expect(decodeEntry(w, bad, 'main')).rejects.toThrow('backup appData.walletLook is malformed')
+  })
+
   it('round-trips appData in the same envelope as the chunk', async () => {
     const w = deriveBackupWallet(KEY, 'main')
     const ciphertext = await encodeChunk(w, chunkWithBinary(), 'main', undefined, appData)

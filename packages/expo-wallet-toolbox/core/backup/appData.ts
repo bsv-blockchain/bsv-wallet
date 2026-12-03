@@ -50,6 +50,12 @@ import { getIssuedDates, setIssuedDates } from '../pay/receiveHistory'
 import type { AppDataSnapshot } from './codec'
 import { mergeContacts } from './contactsBackup'
 
+/**
+ * The app's own row for how it draws this wallet (its avatar). The toolbox never reads its
+ * value: it backs the row up and writes it back, so a restored wallet looks as it did.
+ */
+export const WALLET_LOOK_KEY = 'wallet_look'
+
 export interface KVStorage {
   getKeyValue(k: string): Promise<string | undefined>
   setKeyValue(k: string, v: string): Promise<void>
@@ -65,6 +71,7 @@ export function isEmptyAppData(appData: AppDataSnapshot | undefined): boolean {
     (appData.localpayPending === undefined &&
       appData.peerpayOutbox === undefined &&
       appData.contacts === undefined &&
+      appData.walletLook === undefined &&
       (appData.receiveIssuedDates?.length ?? 0) === 0)
   )
 }
@@ -76,15 +83,18 @@ export function isEmptyAppData(appData: AppDataSnapshot | undefined): boolean {
  * only ever rides an already-non-empty chunk.
  */
 export async function captureAppDataSnapshot(storage: KVStorage): Promise<AppDataSnapshot> {
-  const [localpayPending, peerpayOutbox, receiveIssuedDates] = await Promise.all([
+  const [localpayPending, peerpayOutbox, receiveIssuedDates, walletLook] = await Promise.all([
     storage.getKeyValue(PENDING_KEY),
     storage.getKeyValue(OUTBOX_KEY),
-    getIssuedDates(storage)
+    getIssuedDates(storage),
+    storage.getKeyValue(WALLET_LOOK_KEY)
   ])
   const snapshot: AppDataSnapshot = {}
   if (localpayPending !== undefined) snapshot.localpayPending = localpayPending
   if (peerpayOutbox !== undefined) snapshot.peerpayOutbox = peerpayOutbox
   if (receiveIssuedDates.length > 0) snapshot.receiveIssuedDates = receiveIssuedDates
+  // an empty row is "none set": nothing to carry
+  if (walletLook) snapshot.walletLook = walletLook
   return snapshot
 }
 
@@ -101,6 +111,7 @@ export async function applyAppData(storage: KVStorage, snapshot: AppDataSnapshot
   if (snapshot.receiveIssuedDates !== undefined && snapshot.receiveIssuedDates.length > 0) {
     await setIssuedDates(storage, snapshot.receiveIssuedDates)
   }
+  if (snapshot.walletLook) await storage.setKeyValue(WALLET_LOOK_KEY, snapshot.walletLook)
 }
 
 /** Parses a KV row's raw JSON text into an array of plain objects, never throwing — a
@@ -157,6 +168,8 @@ export function mergeAppData(a: AppDataSnapshot | undefined, b: AppDataSnapshot 
         ? undefined
         : [...new Set([...(a?.receiveIssuedDates ?? []), ...(b?.receiveIssuedDates ?? [])])].sort(),
     // everyone either device knew, each as they were last changed (contactsBackup.ts)
-    contacts: mergeContacts(a?.contacts, b?.contacts)
+    contacts: mergeContacts(a?.contacts, b?.contacts),
+    // one look per wallet, not a list: the first device's (the primary, folded in first) wins
+    walletLook: a?.walletLook ?? b?.walletLook
   }
 }

@@ -1,4 +1,10 @@
-import { applyAppData, captureAppDataSnapshot, isEmptyAppData, mergeAppData } from '../../core/backup/appData'
+import {
+  WALLET_LOOK_KEY,
+  applyAppData,
+  captureAppDataSnapshot,
+  isEmptyAppData,
+  mergeAppData
+} from '../../core/backup/appData'
 import { PENDING_KEY } from '../../core/localpay/pending'
 import { OUTBOX_KEY } from '../../core/peerpay/outbox'
 import { RECEIVE_HISTORY_KEY } from '../../core/pay/receiveHistory'
@@ -159,5 +165,30 @@ describe('XR-011/XR-015: mergeAppData', () => {
     expect(mergeAppData(undefined, { localpayPending: '[]' })).toEqual({ localpayPending: '[]' })
     expect(mergeAppData({ peerpayOutbox: '[]' }, undefined)).toEqual({ peerpayOutbox: '[]' })
     expect(mergeAppData(undefined, undefined)).toEqual({})
+  })
+})
+
+describe('the wallet look row', () => {
+  const LOOK = JSON.stringify({ avatarPortrait: 'whale', avatarBg: 'sky' })
+
+  it('is captured, and written back on a restore, unchanged', async () => {
+    const snapshot = await captureAppDataSnapshot(fakeStorage({ [WALLET_LOOK_KEY]: LOOK }))
+    expect(snapshot.walletLook).toBe(LOOK)
+    expect(isEmptyAppData(snapshot)).toBe(false)
+    const fresh = fakeStorage()
+    await applyAppData(fresh, snapshot)
+    expect(fresh.map.get(WALLET_LOOK_KEY)).toBe(LOOK)
+  })
+
+  it('is not carried when it is empty', async () => {
+    const snapshot = await captureAppDataSnapshot(fakeStorage({ [WALLET_LOOK_KEY]: '' }))
+    expect(snapshot).not.toHaveProperty('walletLook')
+    expect(isEmptyAppData(snapshot)).toBe(true)
+  })
+
+  it('keeps the first device’s look when two devices merge', () => {
+    const other = JSON.stringify({ avatarPortrait: 'frog' })
+    expect(mergeAppData({ walletLook: LOOK }, { walletLook: other }).walletLook).toBe(LOOK)
+    expect(mergeAppData(undefined, { walletLook: other }).walletLook).toBe(other)
   })
 })

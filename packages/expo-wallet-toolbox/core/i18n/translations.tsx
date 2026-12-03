@@ -350,6 +350,12 @@ const resources = {
       vault_card_unknown_body:
         'The key was not changed. Try again. If you reset it without checking, any vault it opens is lost for good.',
       vault_card_retry: 'Try again',
+      vault_card_progress: '{{percent}}% checked',
+      vault_card_skip: 'Skip the check',
+      vault_card_skipped_title: 'Check skipped',
+      vault_card_skipped_body: 'The blockchain was not checked. If this key opens a vault, its funds are lost for good when you reset it.',
+      vault_card_check: 'Check the blockchain',
+      vault_card_reason: 'Reason: {{reason}}',
       vault_card_loss_ack: 'Any funds in a vault that uses this key are lost for good if you reset it.',
       vault_reset_unknown_ack:
         "This device cannot confirm whether this key still secures a different profile's vault. I understand erasing it may destroy that key for good.",
@@ -1604,6 +1610,12 @@ const resources = {
       vault_card_unknown_title: '无法检查区块链',
       vault_card_unknown_body: '密钥未被更改。请重试。如果不检查就重置，它所打开的任何保险库都将永久丢失。',
       vault_card_retry: '重试',
+      vault_card_progress: '已检查 {{percent}}%',
+      vault_card_skip: '跳过检查',
+      vault_card_skipped_title: '已跳过检查',
+      vault_card_skipped_body: '未检查区块链。如果此密钥可打开某个保险库，重置后其中的资金将永久丢失。',
+      vault_card_check: '检查区块链',
+      vault_card_reason: '原因：{{reason}}',
       vault_card_loss_ack: '如果重置，使用此密钥的保险库中的任何资金都将永久丢失。',
       vault_reset_unknown_ack:
         '本设备无法确认这把密钥是否仍在为另一个身份的保险库提供保护。我明白抹除它可能会永久销毁那把密钥。',
@@ -2794,6 +2806,12 @@ const resources = {
       vault_card_unknown_body:
         'कुंजी में कोई बदलाव नहीं हुआ। दोबारा कोशिश करें। अगर आप जाँचे बिना इसे रीसेट करते हैं, तो इससे खुलने वाला कोई भी वॉल्ट हमेशा के लिए खो जाएगा।',
       vault_card_retry: 'पुनः प्रयास',
+      vault_card_progress: '{{percent}}% जाँचा गया',
+      vault_card_skip: 'जाँच छोड़ें',
+      vault_card_skipped_title: 'जाँच छोड़ी गई',
+      vault_card_skipped_body: 'ब्लॉकचेन की जाँच नहीं हुई। यदि यह कुंजी किसी वॉल्ट को खोलती है, तो रीसेट करने पर उसकी राशि हमेशा के लिए खो जाएगी।',
+      vault_card_check: 'ब्लॉकचेन जाँचें',
+      vault_card_reason: 'कारण: {{reason}}',
       vault_card_loss_ack:
         'अगर आप इसे रीसेट करते हैं, तो इस कुंजी का उपयोग करने वाले वॉल्ट में मौजूद सारे फ़ंड हमेशा के लिए खो जाएँगे।',
       vault_reset_unknown_ack:
@@ -4050,6 +4068,12 @@ const resources = {
       vault_card_unknown_body:
         'La llave no se modificó. Inténtalo de nuevo. Si la restableces sin comprobarlo, cualquier caja fuerte que abra se perderá para siempre.',
       vault_card_retry: 'Reintentar',
+      vault_card_progress: '{{percent}}% comprobado',
+      vault_card_skip: 'Omitir la comprobación',
+      vault_card_skipped_title: 'Comprobación omitida',
+      vault_card_skipped_body: 'No se comprobó la blockchain. Si esta llave abre una caja fuerte, sus fondos se pierden para siempre al restablecerla.',
+      vault_card_check: 'Comprobar la blockchain',
+      vault_card_reason: 'Motivo: {{reason}}',
       vault_card_loss_ack:
         'Si la restableces, cualquier fondo de una caja fuerte que use esta llave se perderá para siempre.',
       vault_reset_unknown_ack:
@@ -5333,6 +5357,12 @@ const resources = {
       vault_card_unknown_body:
         'La clé n’a pas été modifiée. Réessayez. Si vous la réinitialisez sans vérifier, tout coffre qu’elle ouvre sera perdu définitivement.',
       vault_card_retry: 'Réessayer',
+      vault_card_progress: '{{percent}} % vérifié',
+      vault_card_skip: 'Passer la vérification',
+      vault_card_skipped_title: 'Vérification ignorée',
+      vault_card_skipped_body: 'La blockchain n’a pas été vérifiée. Si cette clé ouvre un coffre, ses fonds sont perdus pour toujours si vous la réinitialisez.',
+      vault_card_check: 'Vérifier la blockchain',
+      vault_card_reason: 'Raison : {{reason}}',
       vault_card_loss_ack:
         'Si vous la réinitialisez, tous les fonds d’un coffre qui utilise cette clé seront perdus définitivement.',
       vault_reset_unknown_ack:
@@ -6600,6 +6630,12 @@ const resources = {
       vault_card_unknown_body:
         'لم يتم تغيير المفتاح. حاول مرة أخرى. إذا أعدت ضبطه دون فحص، فستضيع أي خزنة يفتحها إلى الأبد.',
       vault_card_retry: 'إعادة المحاولة',
+      vault_card_progress: 'تم فحص {{percent}}%',
+      vault_card_skip: 'تخطي الفحص',
+      vault_card_skipped_title: 'تم تخطي الفحص',
+      vault_card_skipped_body: 'لم يتم فحص البلوكتشين. إذا كان هذا المفتاح يفتح خزنة، فستضيع أموالها نهائيًا عند إعادة تعيينه.',
+      vault_card_check: 'فحص البلوكتشين',
+      vault_card_reason: 'السبب: {{reason}}',
       vault_card_loss_ack: 'ستضيع إلى الأبد أي أموال في خزنة تستخدم هذا المفتاح إذا أعدت ضبطه.',
       vault_reset_unknown_ack:
         'لا يمكن لهذا الجهاز التأكد مما إذا كان هذا المفتاح لا يزال يؤمّن خزنة ملف شخصي آخر. أفهم أن محوه قد يدمّر ذلك المفتاح نهائيًا.',
@@ -7824,6 +7860,12 @@ const resources = {
       vault_card_unknown_body:
         'A chave não foi alterada. Tente novamente. Se a repuser sem verificar, qualquer cofre que ela abra será perdido para sempre.',
       vault_card_retry: 'Tentar novamente',
+      vault_card_progress: '{{percent}}% verificado',
+      vault_card_skip: 'Pular a verificação',
+      vault_card_skipped_title: 'Verificação pulada',
+      vault_card_skipped_body: 'A blockchain não foi verificada. Se esta chave abre um cofre, os fundos dele serão perdidos para sempre ao redefini-la.',
+      vault_card_check: 'Verificar a blockchain',
+      vault_card_reason: 'Motivo: {{reason}}',
       vault_card_loss_ack: 'Se repuser esta chave, qualquer fundo num cofre que a use será perdido para sempre.',
       vault_reset_unknown_ack:
         'Este dispositivo não pode confirmar se esta chave ainda protege o cofre de outro perfil. Compreendo que apagá-la pode destruir essa chave para sempre.',
@@ -9096,6 +9138,12 @@ const resources = {
       vault_card_unknown_body:
         'কী পরিবর্তন করা হয়নি। আবার চেষ্টা করুন। যাচাই না করে রিসেট করলে এই কী যে ভল্ট খোলে তা চিরতরে হারিয়ে যাবে।',
       vault_card_retry: 'পুনরায় চেষ্টা',
+      vault_card_progress: '{{percent}}% যাচাই হয়েছে',
+      vault_card_skip: 'যাচাই বাদ দিন',
+      vault_card_skipped_title: 'যাচাই বাদ দেওয়া হয়েছে',
+      vault_card_skipped_body: 'ব্লকচেইন যাচাই করা হয়নি। এই কী কোনো ভল্ট খুললে, রিসেট করলে তার অর্থ চিরতরে হারিয়ে যাবে।',
+      vault_card_check: 'ব্লকচেইন যাচাই করুন',
+      vault_card_reason: 'কারণ: {{reason}}',
       vault_card_loss_ack: 'রিসেট করলে এই কী ব্যবহার করা ভল্টের সব ফান্ড চিরতরে হারিয়ে যাবে।',
       vault_reset_unknown_ack:
         'এই ডিভাইসটি নিশ্চিত করতে পারে না যে এই কীটি অন্য কোনো প্রোফাইলের ভল্ট এখনও সুরক্ষিত করছে কিনা। আমি বুঝেছি এটি মুছে ফেললে ওই কী চিরতরে নষ্ট হতে পারে।',
@@ -10345,6 +10393,12 @@ const resources = {
       vault_card_unknown_body:
         'Ключ не изменён. Повторите попытку. Если сбросить его без проверки, любое хранилище, которое он открывает, будет потеряно безвозвратно.',
       vault_card_retry: 'Повторить',
+      vault_card_progress: 'Проверено {{percent}}%',
+      vault_card_skip: 'Пропустить проверку',
+      vault_card_skipped_title: 'Проверка пропущена',
+      vault_card_skipped_body: 'Блокчейн не проверен. Если этот ключ открывает хранилище, его средства будут потеряны навсегда после сброса.',
+      vault_card_check: 'Проверить блокчейн',
+      vault_card_reason: 'Причина: {{reason}}',
       vault_card_loss_ack:
         'Если сбросить ключ, все средства в хранилище, использующем этот ключ, будут потеряны безвозвратно.',
       vault_reset_unknown_ack:
@@ -11611,6 +11665,12 @@ const resources = {
       vault_card_unknown_body:
         'Kunci tidak diubah. Coba lagi. Jika Anda menyetel ulang tanpa memeriksa, brankas apa pun yang dibukanya hilang selamanya.',
       vault_card_retry: 'Coba lagi',
+      vault_card_progress: '{{percent}}% diperiksa',
+      vault_card_skip: 'Lewati pemeriksaan',
+      vault_card_skipped_title: 'Pemeriksaan dilewati',
+      vault_card_skipped_body: 'Blockchain tidak diperiksa. Jika kunci ini membuka brankas, dananya hilang selamanya saat kunci direset.',
+      vault_card_check: 'Periksa blockchain',
+      vault_card_reason: 'Alasan: {{reason}}',
       vault_card_loss_ack:
         'Dana apa pun di brankas yang memakai kunci ini hilang selamanya jika Anda menyetel ulangnya.',
       vault_reset_unknown_ack:
@@ -12883,6 +12943,12 @@ const resources = {
       vault_card_unknown_body:
         '鍵は変更されていません。もう一度お試しください。確認せずにリセットすると、この鍵で開く保管庫は永久に失われます。',
       vault_card_retry: '再試行',
+      vault_card_progress: '{{percent}}% 確認済み',
+      vault_card_skip: '確認をスキップ',
+      vault_card_skipped_title: '確認をスキップしました',
+      vault_card_skipped_body: 'ブロックチェーンは確認されていません。この鍵で開く保管庫がある場合、リセットするとその資金は永久に失われます。',
+      vault_card_check: 'ブロックチェーンを確認',
+      vault_card_reason: '理由: {{reason}}',
       vault_card_loss_ack: 'この鍵を使う保管庫の資金は、リセットすると永久に失われます。',
       vault_reset_unknown_ack:
         'このデバイスでは、このキーが別のプロファイルの保管庫を保護しているかどうかを確認できません。消去するとその鍵が永久に失われる可能性があることを理解しました。',
@@ -14155,6 +14221,12 @@ const resources = {
       vault_card_unknown_body:
         'Klucz nie został zmieniony. Spróbuj ponownie. Jeśli zresetujesz go bez sprawdzenia, każdy sejf, który otwiera, przepadnie na zawsze.',
       vault_card_retry: 'Spróbuj ponownie',
+      vault_card_progress: 'Sprawdzono {{percent}}%',
+      vault_card_skip: 'Pomiń sprawdzanie',
+      vault_card_skipped_title: 'Pominięto sprawdzanie',
+      vault_card_skipped_body: 'Blockchain nie został sprawdzony. Jeśli ten klucz otwiera sejf, jego środki przepadną na zawsze po zresetowaniu klucza.',
+      vault_card_check: 'Sprawdź blockchain',
+      vault_card_reason: 'Powód: {{reason}}',
       vault_card_loss_ack:
         'Jeśli zresetujesz ten klucz, wszystkie środki w sejfie używającym tego klucza przepadną na zawsze.',
       vault_reset_unknown_ack:
@@ -15448,6 +15520,12 @@ const resources = {
       vault_card_unknown_body:
         'Der Schlüssel wurde nicht verändert. Versuch es erneut. Wenn du ihn ohne Prüfung zurücksetzt, ist jeder Tresor, den er öffnet, endgültig verloren.',
       vault_card_retry: 'Erneut versuchen',
+      vault_card_progress: '{{percent}} % geprüft',
+      vault_card_skip: 'Prüfung überspringen',
+      vault_card_skipped_title: 'Prüfung übersprungen',
+      vault_card_skipped_body: 'Die Blockchain wurde nicht geprüft. Wenn dieser Schlüssel einen Tresor öffnet, ist dessen Guthaben beim Zurücksetzen endgültig verloren.',
+      vault_card_check: 'Blockchain prüfen',
+      vault_card_reason: 'Grund: {{reason}}',
       vault_card_loss_ack:
         'Alle Guthaben in einem Tresor, der diesen Schlüssel nutzt, sind endgültig verloren, wenn du ihn zurücksetzt.',
       vault_reset_unknown_ack:
@@ -16718,6 +16796,12 @@ const resources = {
       vault_card_unknown_body:
         'Lyklinum var ekki breytt. Reyndu aftur. Ef þú endurstillir hann án þess að athuga glatast öll öryggishólf sem hann opnar fyrir fullt og allt.',
       vault_card_retry: 'Reyna aftur',
+      vault_card_progress: '{{percent}}% athugað',
+      vault_card_skip: 'Sleppa athuguninni',
+      vault_card_skipped_title: 'Athugun sleppt',
+      vault_card_skipped_body: 'Blokkarkeðjan var ekki athuguð. Ef þessi lykill opnar öryggishólf glatast féð í því fyrir fullt og allt þegar þú endurstillir hann.',
+      vault_card_check: 'Athuga blokkarkeðjuna',
+      vault_card_reason: 'Ástæða: {{reason}}',
       vault_card_loss_ack:
         'Ef þú endurstillir þennan lykil glatast allt fé í öryggishólfi sem notar hann fyrir fullt og allt.',
       vault_reset_unknown_ack:

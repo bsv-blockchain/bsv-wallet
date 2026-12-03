@@ -111,7 +111,10 @@ export function estimateEncodedBytes(chunk: SyncChunk): number {
 export function estimateAppDataBytes(appData: AppDataSnapshot | undefined): number {
   if (appData == null) return 0
   let bytes =
-    (appData.localpayPending?.length ?? 0) + (appData.peerpayOutbox?.length ?? 0) + (appData.contacts?.length ?? 0)
+    (appData.localpayPending?.length ?? 0) +
+    (appData.peerpayOutbox?.length ?? 0) +
+    (appData.contacts?.length ?? 0) +
+    (appData.walletLook?.length ?? 0)
   for (const d of appData.receiveIssuedDates ?? []) bytes += d.length
   return bytes
 }
@@ -180,6 +183,11 @@ export interface AppDataSnapshot {
   receiveIssuedDates?: string[]
   /** The contacts table, as JSON (backup/contactsBackup.ts). */
   contacts?: string
+  /**
+   * Verbatim value of key_value_store['wallet_look']: how the app draws this wallet (its
+   * avatar), as the app's own JSON. The toolbox only carries it.
+   */
+  walletLook?: string
 }
 
 /**
@@ -345,6 +353,7 @@ function decodeAppData(raw: unknown): AppDataSnapshot | undefined {
     peerpayOutbox?: unknown
     receiveIssuedDates?: unknown
     contacts?: unknown
+    walletLook?: unknown
   }
   if (a.localpayPending !== undefined && typeof a.localpayPending !== 'string') {
     throw new Error('backup appData.localpayPending is malformed')
@@ -361,11 +370,15 @@ function decodeAppData(raw: unknown): AppDataSnapshot | undefined {
   if (a.contacts !== undefined && typeof a.contacts !== 'string') {
     throw new Error('backup appData.contacts is malformed')
   }
+  if (a.walletLook !== undefined && typeof a.walletLook !== 'string') {
+    throw new Error('backup appData.walletLook is malformed')
+  }
   return {
     localpayPending: a.localpayPending as string | undefined,
     peerpayOutbox: a.peerpayOutbox as string | undefined,
     receiveIssuedDates: a.receiveIssuedDates as string[] | undefined,
-    ...(a.contacts !== undefined ? { contacts: a.contacts as string } : {})
+    ...(a.contacts !== undefined ? { contacts: a.contacts as string } : {}),
+    ...(a.walletLook !== undefined ? { walletLook: a.walletLook as string } : {})
   }
 }
 
