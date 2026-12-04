@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.0.0
+
+The first stable release. It adds one fix to 0.30.0: Delete Wallet no longer builds the departing wallet again. No native change: hosts do not rebuild. No API changes, so no host action is necessary.
+
+### Fixed
+
+- **No wallet build during `logout()`.** `logout()` resets `configStatus` and `walletBuilt` long before it erases the recovery phrase, its last step. It awaits the push unregistration (a network call) and several storage sweeps in between. In that window, the startup config effect set `configStatus` to `configured` again, and the auto-build effect then built the departing wallet from the phrase that was still in the keychain, on top of the teardown. A new `loggingOutRef` is set at the start of `logout()`. The auto-build effect, `buildWalletFromMnemonic` and `buildWalletFromRecoveredKey` do nothing while it is set. When `logout()` ends, it clears the ref and requests one build. With the phrase gone, that build finds no wallet. After a failed erasure, it opens the wallet that is still there.
+
 ## 0.30.0
 
 The BSV Wallet app's last patch of the toolbox, upstreamed: a backup carries the wallet's look, and the vault chain check shows its progress and can be skipped. No native change: hosts do not rebuild. Every new prop and option is optional, so no host action is necessary.
