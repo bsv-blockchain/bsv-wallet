@@ -74,7 +74,7 @@
     "expo-sharing": "~57.0.19",
     "expo-sqlite": "~57.0.3",
     "expo-status-bar": "~57.0.1",
-    "i18next": "^25.2.1",
+    "i18next": "^25.2.1 || ^26.3.4",
     "lucide-react-native": "^1.27.0",
     "mobx": "^6.13.7",
     "mobx-react-lite": "^4.1.0",
