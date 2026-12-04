@@ -45,7 +45,7 @@ patchedDependencies:
   '@bsv/sdk@4.0.1': patches/@bsv+sdk+4.0.1.patch
   '@bsv/wallet-toolbox-mobile@2.15.1': patches/@bsv+wallet-toolbox-mobile+2.15.1.patch
   'decode-uri-component@0.2.2': patches/decode-uri-component+0.2.2.patch
-  'expo-splash-screen@57.0.9': patches/expo-splash-screen+57.0.9.patch
+  'expo-splash-screen@57.0.12': patches/expo-splash-screen+57.0.12.patch
   'react-native-quick-crypto@0.7.17': patches/react-native-quick-crypto+0.7.17.patch
 
 # pnpm 11 holds back releases younger than its minimum age; these were
