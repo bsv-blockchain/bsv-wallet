@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **The `i18next` peer range is now `^25.2.1 || ^26.3.4`.** i18next 26.3.4 fixes GHSA-6jcc-5g8w-32mx: `addResourceBundle` with `deep` and `overwrite` could corrupt a built-in object on `Object.prototype`. The toolbox uses none of the options that i18next 26 removed (`initImmediate`, the `interpolation.format` function, `showSupportNotice`, `simplifyPluralSuffix`). A host on i18next 25 still installs without a peer warning. Move the host to `^26.3.4` to get the fix.
+
 ## 1.0.0
 
 The first stable release. It adds one fix to 0.30.0: Delete Wallet no longer builds the departing wallet again. No native change: hosts do not rebuild. No API changes, so no host action is necessary.
