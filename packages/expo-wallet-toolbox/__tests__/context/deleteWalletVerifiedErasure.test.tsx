@@ -46,6 +46,8 @@ const mockDeleteAllWalletKeys = jest.fn<Promise<boolean>, []>()
 const mockDestroy = jest.fn(async () => {})
 const mockManagers: any[] = []
 let mockBuildMode: 'bypass' | 'real' = 'bypass'
+// The auto-build effect waits for this; most tests here keep it off.
+let mockSecretsReady = false
 
 jest.mock('../../core/context/LocalStorageProvider', () => ({
   useLocalStorage: () => ({
@@ -54,7 +56,7 @@ jest.mock('../../core/context/LocalStorageProvider', () => ({
     getItem: mockGetItem,
     setItem: mockSetItem,
     deleteAllWalletKeys: mockDeleteAllWalletKeys,
-    secretsReady: false
+    secretsReady: mockSecretsReady
   })
 }))
 jest.mock('@bsv/btms-permission-module', () => ({ createBtmsModule: () => ({}) }), { virtual: true })
@@ -150,6 +152,7 @@ async function renderProvider() {
 beforeEach(() => {
   jest.clearAllMocks()
   mockBuildMode = 'bypass'
+  mockSecretsReady = false
   mockManagers.length = 0
   mockGetMnemonic.mockResolvedValue(null)
   mockGetRecoveredKey.mockResolvedValue(null)
@@ -283,5 +286,69 @@ describe('Delete Wallet with several profiles', () => {
     // next builds on the network its (fresh) profile 0 records.
     await act(async () => {})
     expect(wallet.selectedNetwork).toBe(getActiveProfile().network)
+  })
+})
+
+describe('Delete Wallet never builds the departing wallet again', () => {
+  // logout() resets configStatus and walletBuilt long before it erases the
+  // phrase. Without loggingOutRef, the auto-build effect saw "configured, not
+  // built" in that window and built the wallet again from the phrase that was
+  // still in the keychain, on top of the teardown.
+  it('starts no build while the erasure is pending, and none after it succeeds', async () => {
+    mockGetMnemonic.mockResolvedValue('synthetic test key')
+    // The auto-build effect is live, as in the app: it is what built the departing wallet again.
+    mockSecretsReady = true
+    await renderProvider()
+    await act(async () => wallet.buildWalletFromMnemonic('synthetic test key'))
+    expect(wallet.walletBuilt).toBe(true)
+    const managersBefore = mockManagers.length
+    const mnemonicReadsBefore = mockGetMnemonic.mock.calls.length
+
+    let finishErasure!: (ok: boolean) => void
+    mockDeleteAllWalletKeys.mockImplementation(
+      () =>
+        new Promise<boolean>(resolve => {
+          finishErasure = resolve
+        })
+    )
+    let done: Promise<boolean> | undefined
+    await act(async () => {
+      done = wallet.logout()
+    })
+    // The phrase is still there and the erasure is pending: effects get every chance to run.
+    for (let i = 0; i < 5; i++) await act(async () => {})
+    expect(finishErasure).toBeDefined()
+    expect(mockManagers.length).toBe(managersBefore)
+    expect(mockGetMnemonic.mock.calls.length).toBe(mnemonicReadsBefore)
+    expect(wallet.walletBuilt).toBe(false)
+
+    // The erasure succeeds: the phrase is gone, and the one build logout asks for finds nothing.
+    mockGetMnemonic.mockResolvedValue(null)
+    let outcome: boolean | undefined
+    await act(async () => {
+      finishErasure(true)
+      outcome = await done
+    })
+    for (let i = 0; i < 5; i++) await act(async () => {})
+    expect(outcome).toBe(true)
+    expect(mockManagers.length).toBe(managersBefore)
+    expect(wallet.walletBuilt).toBe(false)
+  })
+  it('opens the wallet that is still there once a failed erasure ends the logout', async () => {
+    mockGetMnemonic.mockResolvedValue('synthetic test key')
+    mockSecretsReady = true
+    mockDeleteAllWalletKeys.mockResolvedValue(false)
+    await renderProvider()
+    await act(async () => wallet.buildWalletFromMnemonic('synthetic test key'))
+    expect(wallet.walletBuilt).toBe(true)
+
+    let outcome: boolean | undefined
+    await act(async () => {
+      outcome = await wallet.logout()
+    })
+    for (let i = 0; i < 5; i++) await act(async () => {})
+    expect(outcome).toBe(false)
+    // The phrase survived, so the one build logout asks for at its end opens it again.
+    expect(wallet.walletBuilt).toBe(true)
   })
 })

@@ -854,6 +854,16 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
    * handing anything to React. See core/context/buildGeneration.ts.
    */
   const buildGenRef = useRef(makeBuildGeneration())
+  /**
+   * True from the first line of logout() until it returns. Logout resets
+   * configStatus and walletBuilt long before it erases the secrets (it awaits
+   * the push unregistration, a network call, in between). Without this, the
+   * auto-build effect saw "configured, not built" in that window and could
+   * build the departing wallet again from the secrets still in the keychain,
+   * on top of the teardown (a second database, monitor and key prompt for a
+   * wallet being deleted).
+   */
+  const loggingOutRef = useRef(false)
   const [settings, setSettings] = useState(DEFAULT_SETTINGS)
   const [txStatusVersion, setTxStatusVersion] = useState(0)
   // The active user's storage id, for scoping `offline_actions` reads (see
@@ -2921,6 +2931,8 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
       if (walletBuiltRef.current || walletBuildingRef.current) {
         return
       }
+      // Never during Delete Wallet: see loggingOutRef.
+      if (loggingOutRef.current) return
       const buildToken = buildGenRef.current.current()
 
       // Only build if wallet is properly configured
@@ -3085,6 +3097,8 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
     async (wif: string, opts?: WalletBuildOptions) => {
       if (walletBuiltRef.current || walletBuildingRef.current) return
       if (configStatus !== 'configured') return
+      // Never during Delete Wallet: see loggingOutRef.
+      if (loggingOutRef.current) return
 
       walletBuildingRef.current = true
       setWalletBuilding(true)
@@ -3587,6 +3601,11 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
   useEffect(() => {
     // A profile switch is mid-way: it requests the build itself once ready.
     if (profileTransitionRef.current) return
+    // Delete Wallet is mid-way and the secrets may still be there: building now
+    // would bring the departing wallet back. Logout requests a build when it
+    // ends (see loggingOutRef), which finds no wallet, or the one a failed
+    // erasure left.
+    if (loggingOutRef.current) return
     if (configStatus !== 'configured' || walletBuilt) return
     // Signal that a build attempt is starting. buildWalletFromMnemonic /
     // buildWalletFromRecoveredKey will clear this flag on completion or error.
@@ -4069,6 +4088,22 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
     // comment warned about — everything above this point already ran
     // synchronously before any promise existed to await.
     return (async () => {
+      try {
+        // No build may start until this logout has ended. Set here, in the
+        // try, so the finally always clears it; nothing above has yielded, so
+        // no effect can have run in between.
+        loggingOutRef.current = true
+        return await runLogout()
+      } finally {
+        // The auto-build effect was held off for the whole logout, so ask it
+        // once now: with the secrets gone it finds no wallet and settles; if
+        // the erasure failed, it opens the wallet that is still there.
+        loggingOutRef.current = false
+        setAutoBuildRequest(r => r + 1)
+      }
+    })()
+
+    async function runLogout(): Promise<boolean> {
       // Push listeners and the registration sync belong to the wallet being
       // torn down; nothing may fire them against it from here on.
       pushDetachRef.current?.()
@@ -4241,7 +4276,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
       router.dismissAll()
       router.replace('/')
       return true
-    })()
+    }
   }, [deleteAllWalletKeys, storage])
 
   /**
