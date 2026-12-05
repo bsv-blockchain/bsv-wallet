@@ -31,6 +31,7 @@ import {
   getPaymentAddress,
   recoveryDatesToScan,
   sweepAddress,
+  sweepFixedAddress,
   wocConfigFor
 } from '../../core/pay/rails/address'
 import { getIssuedDates } from '../../core/pay/receiveHistory'
@@ -218,6 +219,14 @@ function useWalletCheckPorts(): WalletCheckPorts {
         const woc = wocConfigFor(selectedNetwork)
         if (!wallet || !woc) return { imported: 0 }
         let imported = 0
+        // The fixed address first: it needs no recorded history, so a restored
+        // device reaches it too.
+        try {
+          const fixed = await sweepFixedAddress({ wallet: wallet as never, adminOriginator, woc })
+          if (fixed.importedSatoshis > 0) imported++
+        } catch {
+          // A miss here must not skip the dated scan below.
+        }
         // XR-055: scan every date this device has actually issued a receive address for
         // (pay/receiveHistory.ts), not a fixed 30-day lookback — a payer who sat on a
         // legitimately-displayed address longer than that had no shipped path back to

@@ -135,6 +135,27 @@ export function legacyKeyId(derivationPrefix: string): string {
   return `${derivationPrefix} ${LEGACY_DERIVATION_SUFFIX}`
 }
 
+/**
+ * The fixed address: one address for this wallet, the same every time.
+ *
+ * The dated addresses above derive with counterparty 'anyone', so anyone who
+ * knows this wallet's identity key and a date can compute the address and link
+ * its payments to that identity. The fixed address derives with counterparty
+ * 'self': only the holder of the root key can compute it.
+ *
+ * Its key ID is `base64('legacy') + ' ' + base64('address')`. It has two parts
+ * because internalizeAction always builds a wallet payment's key ID as
+ * `${derivationPrefix} ${derivationSuffix}`, and a change output needs both
+ * parts non-empty. This string IS the private key path: any change to it makes
+ * the money on the fixed address unreachable.
+ *
+ * The dated addresses stay in this file. Payers can still pay an address that
+ * this wallet issued before, so sweep and recovery still reach them.
+ */
+export const FIXED_ADDRESS_PREFIX = LEGACY_DERIVATION_SUFFIX
+export const FIXED_ADDRESS_SUFFIX = Utils.toBase64(Utils.toArray('address', 'utf8'))
+export const FIXED_ADDRESS_KEY_ID = `${FIXED_ADDRESS_PREFIX} ${FIXED_ADDRESS_SUFFIX}`
+
 export interface WocConfig {
   apiBase: string
   segment: string
@@ -211,6 +232,36 @@ export async function getPaymentAddress(
   return PublicKey.fromString(publicKey).toAddress(network)
 }
 
+/** This wallet's fixed address (see FIXED_ADDRESS_KEY_ID). */
+export async function getFixedPaymentAddress(
+  wallet: AddressDerivingWallet,
+  adminOriginator: string,
+  network: 'mainnet' | 'testnet'
+): Promise<string> {
+  const { publicKey } = await wallet.getPublicKey(
+    {
+      protocolID: BRC29_PROTOCOL_ID,
+      keyID: FIXED_ADDRESS_KEY_ID,
+      counterparty: 'self',
+      forSelf: true
+    },
+    adminOriginator
+  )
+  return PublicKey.fromString(publicKey).toAddress(network)
+}
+
+/**
+ * The sender key that the sweep puts in a fixed-address remittance: this
+ * wallet's own identity key. internalizeAction derives with
+ * `counterparty = senderIdentityKey`, and the SDK's KeyDeriver reads 'self' as
+ * the root public key, which is the identity key. So the key that
+ * internalizeAction checks is the key that getFixedPaymentAddress shows.
+ */
+export async function fixedAddressSenderKey(wallet: AddressDerivingWallet, adminOriginator: string): Promise<string> {
+  const { publicKey } = await wallet.getPublicKey({ identityKey: true }, adminOriginator)
+  return publicKey
+}
+
 export interface Utxo {
   txid: string
   vout: number
@@ -254,6 +305,42 @@ export async function getUtxosForAddress(woc: WocConfig, address: string): Promi
     .map((r: any) => ({ txid: r.tx_hash, vout: r.tx_pos, satoshis: r.value }))
 }
 
+/** Rows per listActions page, and the most pages one address read takes. */
+export const ADDRESS_ACTIONS_PAGE = 1000
+export const MAX_ADDRESS_ACTION_PAGES = 50
+
+/**
+ * Every action labelled with `address`, page by page. A dated address got a
+ * day of payments, so one page of 1000 was enough. The fixed address gets
+ * payments for the life of the wallet: with one page only, an import past row
+ * 1000 looks new again, and the sweep fetches and counts it again. The page cap
+ * bounds the work at 50 000 actions.
+ */
+async function listAddressActions(
+  wallet: AddressRailWallet,
+  adminOriginator: string,
+  address: string,
+  extra: Record<string, unknown>
+): Promise<any[]> {
+  const all: any[] = []
+  for (let page = 0; page < MAX_ADDRESS_ACTION_PAGES; page++) {
+    const response = await wallet.listActions(
+      {
+        labels: [address],
+        labelQueryMode: 'all',
+        ...extra,
+        limit: ADDRESS_ACTIONS_PAGE,
+        offset: page * ADDRESS_ACTIONS_PAGE
+      },
+      adminOriginator
+    )
+    const actions = response?.actions ?? []
+    all.push(...actions)
+    if (actions.length < ADDRESS_ACTIONS_PAGE) break
+  }
+  return all
+}
+
 /**
  * Outputs this wallet has already internalized for `address`, keyed
  * `txid.outputIndex`. The address itself is the action label, which is why the
@@ -270,12 +357,9 @@ export async function getInternalizedUtxos(
   address: string
 ): Promise<Set<string>> {
   try {
-    const response = await wallet.listActions(
-      { labels: [address], labelQueryMode: 'all', includeOutputs: true, limit: 1000 },
-      adminOriginator
-    )
+    const actions = await listAddressActions(wallet, adminOriginator, address, { includeOutputs: true })
     const set = new Set<string>()
-    for (const action of response.actions) {
+    for (const action of actions) {
       if (action.outputs) {
         for (const output of action.outputs) {
           if (action.txid) set.add(`${action.txid}.${output.outputIndex}`)
@@ -309,11 +393,11 @@ export async function getProcessedTransactions(
   address: string
 ): Promise<ProcessedTx[]> {
   try {
-    const response = await wallet.listActions(
-      { labels: [address], labelQueryMode: 'all', includeLabels: true, includeOutputs: true, limit: 1000 },
-      adminOriginator
-    )
-    return response.actions
+    const actions = await listAddressActions(wallet, adminOriginator, address, {
+      includeLabels: true,
+      includeOutputs: true
+    })
+    return actions
       .map((action: any) => {
         const totalSats = action.outputs
           ? action.outputs.reduce((sum: number, o: any) => sum + o.satoshis, 0)
@@ -404,15 +488,25 @@ export function payerAddressOf(tx: Transaction, network: 'mainnet' | 'testnet' =
  */
 export const MAX_SWEEP_TXIDS_PER_PASS = 200
 
+/** PrivateKey(1)'s public key: what counterparty 'anyone' means. A dated
+ * address's remittance names it as the sender. */
+export const ANYONE_SENDER_KEY = new PrivateKey(1).toPublicKey().toString()
+
 export async function sweepAddress(args: {
   wallet: AddressRailWallet
   adminOriginator: string
   woc: WocConfig
   address: string
   derivationPrefix: string
+  /** Default LEGACY_DERIVATION_SUFFIX, for a dated address. */
+  derivationSuffix?: string
+  /** Default the 'anyone' sentinel, for a dated address. The fixed address
+   * passes this wallet's identity key (fixedAddressSenderKey). */
+  senderIdentityKey?: string
   nowSeconds?: number
 }): Promise<{ importedSatoshis: number; failureCount: number; foundOnChain: boolean }> {
   const { wallet, adminOriginator, woc, address, derivationPrefix } = args
+  const derivationSuffix = args.derivationSuffix ?? LEGACY_DERIVATION_SUFFIX
   const nowSeconds = args.nowSeconds ?? Math.floor(Date.now() / 1000)
 
   const all = await getUtxosForAddress(woc, address)
@@ -420,7 +514,7 @@ export async function sweepAddress(args: {
   const utxos = availableUtxos(all, internalized)
   if (utxos.length === 0) return { importedSatoshis: 0, failureCount: 0, foundOnChain: false }
 
-  const senderIdentityKey = new PrivateKey(1).toPublicKey().toString()
+  const senderIdentityKey = args.senderIdentityKey ?? ANYONE_SENDER_KEY
   let importedSatoshis = 0
   let failureCount = 0
 
@@ -469,7 +563,7 @@ export async function sweepAddress(args: {
         paymentRemittance: {
           senderIdentityKey,
           derivationPrefix,
-          derivationSuffix: LEGACY_DERIVATION_SUFFIX
+          derivationSuffix
         }
       }))
       // Same network the rail derives its own receive addresses on, so payer
@@ -500,6 +594,33 @@ export async function sweepAddress(args: {
     }
   }
   return { importedSatoshis, failureCount, foundOnChain: true }
+}
+
+/**
+ * Sweep this wallet's fixed address. It derives the address and the sender
+ * key itself, so a caller needs no stored state: recovery on a restored device
+ * reaches the fixed address with no watchlist entry at all.
+ */
+export async function sweepFixedAddress(args: {
+  wallet: AddressRailWallet
+  adminOriginator: string
+  woc: WocConfig
+  nowSeconds?: number
+}): Promise<{ address: string; importedSatoshis: number; failureCount: number; foundOnChain: boolean }> {
+  const { wallet, adminOriginator, woc } = args
+  const address = await getFixedPaymentAddress(wallet, adminOriginator, woc.network)
+  const senderIdentityKey = await fixedAddressSenderKey(wallet, adminOriginator)
+  const result = await sweepAddress({
+    wallet,
+    adminOriginator,
+    woc,
+    address,
+    derivationPrefix: FIXED_ADDRESS_PREFIX,
+    derivationSuffix: FIXED_ADDRESS_SUFFIX,
+    senderIdentityKey,
+    nowSeconds: args.nowSeconds
+  })
+  return { address, ...result }
 }
 
 /**

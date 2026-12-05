@@ -138,15 +138,22 @@ const VAULT_PROTOCOL_NAMES = new Set(['vault', 'vault salt', 'vault marker', 'va
  * (pay/rails/address.ts's LEGACY_DERIVATION_SUFFIX). */
 const ADDRESS_RAIL_KEY_SUFFIX = Utils.toBase64(Utils.toArray('legacy', 'utf8'))
 
-/** True for a key ID shaped like the BRC-29 address rail's own:
+/** The fixed address's key ID, `base64('legacy') + ' ' + base64('address')`
+ * (pay/rails/address.ts's FIXED_ADDRESS_KEY_ID). Spelled out here, like the
+ * suffix above, so the guard does not import the rail. */
+const FIXED_ADDRESS_RAIL_KEY_ID = `${ADDRESS_RAIL_KEY_SUFFIX} ${Utils.toBase64(Utils.toArray('address', 'utf8'))}`
+
+/** True for a key ID of the BRC-29 address rail's own: a dated one,
  * `base64(YYYY-MM-DD) + ' ' + base64('legacy')` (pay/rails/address.ts's
- * legacyKeyId). Those keys hold this wallet's BSV-address receipts, and anyone
- * who knows a date can name one, so no connected origin has a reason to ask
+ * legacyKeyId), or the fixed one (FIXED_ADDRESS_KEY_ID). Those keys hold this
+ * wallet's BSV-address receipts, so no connected origin has a reason to ask
  * for them: refused outright, for every method and counterparty, whatever
- * permission the user has given. KeyDeriver uses the key ID verbatim, so the
- * comparison is exact. */
+ * permission the user has given. For the fixed key this also keeps the address
+ * private: an origin that got its public key could link the address to this
+ * wallet. KeyDeriver uses the key ID verbatim, so the comparison is exact. */
 export function isAddressRailKeyID(keyID: unknown): boolean {
   if (typeof keyID !== 'string') return false
+  if (keyID === FIXED_ADDRESS_RAIL_KEY_ID) return true
   const parts = keyID.split(' ')
   if (parts.length !== 2 || parts[1] !== ADDRESS_RAIL_KEY_SUFFIX) return false
   try {

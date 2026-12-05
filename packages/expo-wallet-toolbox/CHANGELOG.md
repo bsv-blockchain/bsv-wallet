@@ -2,7 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- **A fixed receive address.** `getFixedPaymentAddress` gives one address per wallet, the same every time. It derives under BRC-29 with key ID `base64('legacy') + ' ' + base64('address')` (`FIXED_ADDRESS_KEY_ID`) and counterparty `'self'`. A dated address derives with counterparty `'anyone'`, so anyone who knows the identity key and a date can compute it. Nobody can compute the fixed address from the identity key. `sweepFixedAddress` sweeps it: the remittance names the wallet's own identity key as the sender (`fixedAddressSenderKey`), which derives the same key as `'self'`. `watchFixedAddress` puts it on the watchlist. The watchlist never drops it, and it does not count against `MAX_WATCHED`. The wallet check sweeps it on every run, with no recorded history. `AddressReceive` shows it at day offset 0, and the earlier-day stepper still reaches the dated addresses.
+- **`sweepAddress` takes `derivationSuffix` and `senderIdentityKey`.** Both are optional. Without them, the sweep is the same as before for a dated address.
+
 ### Changed
+
+- **The address history reads every page.** `getInternalizedUtxos` and `getProcessedTransactions` read the address's actions in pages of 1000 (`ADDRESS_ACTIONS_PAGE`), up to 50 pages. Before, they read one page. A reused address can get more than 1000 payments, and an import past the first page looked new again.
+- **The vault guard refuses the fixed key ID.** `isAddressRailKeyID` is true for `FIXED_ADDRESS_KEY_ID`, so no connected origin can derive the fixed address or sign with its key.
 
 - **The `i18next` peer range is now `^25.2.1 || ^26.3.4`.** i18next 26.3.4 fixes GHSA-6jcc-5g8w-32mx: `addResourceBundle` with `deep` and `overwrite` could corrupt a built-in object on `Object.prototype`. The toolbox uses none of the options that i18next 26 removed (`initImmediate`, the `interpolation.format` function, `showSupportNotice`, `simplifyPluralSuffix`). A host on i18next 25 still installs without a peer warning. Move the host to `^26.3.4` to get the fix.
 

@@ -86,7 +86,9 @@ export async function runSweep(args: {
         adminOriginator,
         woc,
         address: watched.address,
-        derivationPrefix: watched.derivationPrefix
+        derivationPrefix: watched.derivationPrefix,
+        derivationSuffix: watched.derivationSuffix,
+        senderIdentityKey: watched.senderIdentityKey
       })
       outcomes.push({ address: watched.address, importedSatoshis, failureCount })
       // Money arrived here once, so it may again: keep this address alive

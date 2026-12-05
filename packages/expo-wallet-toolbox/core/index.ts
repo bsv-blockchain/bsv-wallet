@@ -375,6 +375,7 @@ export {
   type WatchedAddress,
   pruneWatchlist,
   watchAddress,
+  watchFixedAddress,
   getWatchlist,
   touchWatched,
   unwatchAddress
