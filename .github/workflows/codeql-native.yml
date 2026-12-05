@@ -16,6 +16,14 @@ name: CodeQL (Kotlin and Swift)
 # compares the extracted files with the tracked first-party sources and fails
 # on a gap (.github/scripts/check-codeql-coverage.mjs).
 #
+# The Swift extractor is a second Swift compiler. It reads a module only if it
+# can compile that module itself, so the Swift job has two rules:
+#   1. Xcode has the same Swift version as the extractor (see "Select Xcode").
+#   2. The extractor gets the include path of the Xcode toolchain (see
+#      OTHER_SWIFT_FLAGS in "Build the app for the simulator").
+# A third step, "Warm up the extractor", goes around an assertion in the
+# extractor (.github/scripts/codeql-swift-warmup.sh).
+#
 # PHASE 1: default setup is still on. `upload: never` keeps these runs from an
 # upload that GitHub would reject, and the SARIF file is saved as an artifact.
 
@@ -24,6 +32,7 @@ on:
     paths:
       - '.github/workflows/codeql-native.yml'
       - '.github/scripts/check-codeql-coverage.mjs'
+      - '.github/scripts/codeql-swift-warmup.sh'
       - 'ios/**'
       - 'packages/*/android/**'
       - 'packages/*/ios/**'
@@ -159,8 +168,7 @@ jobs:
 
   swift:
     name: Analyze (swift)
-    # macos-26 has Xcode 26.4. Expo SDK 57 needs 26.4 or later, and CodeQL
-    # supports Swift up to 6.3, which is the compiler of Xcode 26.4.
+    # Expo SDK 57 needs Xcode 26.4 or later. macos-26 has 26.4 to 26.6.
     runs-on: macos-26
     timeout-minutes: 300
     permissions:
@@ -174,13 +182,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Select Xcode 26.4
+      # Xcode 26.6 has Swift 6.3.3, the Swift version of the CodeQL extractor
+      # (CodeQL 2.27). Two reasons to keep them equal:
+      #   - The extractor cannot load the prebuilt SDK modules of Xcode, so it
+      #     compiles the SDK interfaces itself. The CoreNFC interface of the
+      #     iOS 26.4 SDK does not compile in C++ interop mode (Apple's own
+      #     compiler fails on it too), and each module that imports CoreNFC
+      #     was then lost. The iOS 26.5 and 26.6 SDKs do not have this defect.
+      #   - The nearer the two compilers, the fewer such differences.
+      # When CodeQL moves to a later Swift version and the coverage check
+      # fails, select the Xcode with that version. The loop below prints the
+      # Swift version of each Xcode on the image.
+      - name: Select Xcode 26.6
         run: |
           set -euo pipefail
           shopt -s nullglob
-          candidates=(/Applications/Xcode_26.4*.app)
+          candidates=(/Applications/Xcode_26.6*.app)
           if [[ ${#candidates[@]} -eq 0 ]]; then
-            echo "No Xcode 26.4 on this image." >&2
+            echo "No Xcode 26.6 on this image." >&2
             ls -d /Applications/Xcode*.app >&2 || true
             exit 1
           fi
@@ -189,11 +208,17 @@ jobs:
           sudo xcode-select -s "${selected}"
           xcodebuild -version
           xcrun swiftc --version
-          # The CodeQL extractor has its own Swift compiler. Show which Xcode
-          # on this image is nearest to it.
           for app in /Applications/Xcode_26*.app; do
             echo "${app}: $(DEVELOPER_DIR="${app}" xcrun swiftc --version 2>&1 | head -1)"
           done
+          # The Swift compiler of Xcode finds <swift/bridging> here by itself.
+          # The CodeQL extractor does not: it has its own resource directory.
+          include_dir="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/include"
+          if [[ ! -f "${include_dir}/swift/bridging" ]]; then
+            echo "No swift/bridging header in ${include_dir}." >&2
+            exit 1
+          fi
+          echo "SWIFT_TOOLCHAIN_INCLUDE=${include_dir}" >> "$GITHUB_ENV"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -242,6 +267,12 @@ jobs:
           languages: swift
           build-mode: manual
 
+      # The extractor stops with an assertion in the first compiler calls that
+      # import CoreNFC in C++ interop mode. Without this step those calls are
+      # the YubiKeyPiv and LocalPayTransport modules of the app. See the script.
+      - name: Warm up the extractor
+        run: bash .github/scripts/codeql-swift-warmup.sh
+
       # The Safari bridge queue is a Swift package that the app does not link.
       - name: Build the Safari bridge queue package
         run: swift build --package-path packages/expo-safari-wallet-bridge/swift/BsvBridgeQueue --build-tests
@@ -251,9 +282,15 @@ jobs:
       # dependencies" from the generic destination.
       #
       # ONLY_ACTIVE_ARCH: a Release build compiles each module for arm64 and
-      # x86_64. The first run with both lost source files of two modules and
-      # reported an extractor error for the x86_64 NitroModules module. One
-      # architecture is enough for a scan and halves the build.
+      # x86_64. One architecture is enough for a scan and halves the build.
+      #
+      # OTHER_SWIFT_FLAGS: without this include path the extractor does not
+      # find <swift/bridging>. react-native-nitro-modules then defines its
+      # bridging macros as empty, NitroModules does not compile in the
+      # extractor, and each module that imports NitroModules is lost with
+      # "module compiled with Swift 6.x cannot be imported". In a small test
+      # the extractor also stopped with an assertion in the same condition.
+      # $(inherited) keeps the flags that the pod xcconfig files set.
       - name: Build the app for the simulator
         env:
           RCT_USE_PREBUILT_RNCORE: '1'
@@ -270,6 +307,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             COMPILER_INDEX_STORE_ENABLE=NO \
             ONLY_ACTIVE_ARCH=YES \
+            "OTHER_SWIFT_FLAGS=\$(inherited) -Xcc -isystem -Xcc ${SWIFT_TOOLCHAIN_INCLUDE}" \
             | tee "${RUNNER_TEMP}/xcodebuild.log" | grep -E "^(\*\*|error:|warning: unable|Build |CompileSwift normal|SwiftCompile normal .* Compiling)|: error:" | cut -c1-300 || true
           grep -q '\*\* BUILD SUCCEEDED \*\*' "${RUNNER_TEMP}/xcodebuild.log"
 
@@ -293,7 +331,8 @@ jobs:
       - name: Check first-party coverage
         run: node .github/scripts/check-codeql-coverage.mjs "${RUNNER_TEMP}/codeql-results" swift
 
-      # The extractor logs say why a file is not in the scan.
+      # The extractor logs say why a file is not in the scan. A crash report of
+      # "extractor.real" shows an extractor process that stopped.
       - name: Upload the build log and the extractor logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -304,5 +343,6 @@ jobs:
             ${{ runner.temp }}/codeql_databases/diagnostic
             ${{ runner.temp }}/codeql_databases/swift/diagnostic
             ${{ runner.temp }}/codeql_databases/swift/log
+            ~/Library/Logs/DiagnosticReports
           if-no-files-found: ignore
           retention-days: 14
