@@ -1,0 +1,281 @@
+name: CodeQL (Kotlin and Swift)
+
+# CodeQL for the two languages that need a real build. See codeql.yml for why
+# this is an advanced setup.
+#
+# CodeQL reads Kotlin and Swift from the compiler calls of a traced build, so
+# each job builds the app after `init`. Everything that does not compile Kotlin
+# or Swift (dependency install, prebuild, Rust, CocoaPods) runs before `init`,
+# outside the tracer.
+#
+# The app does not depend on the two bridge kits
+# (packages/expo-android-wallet-bridge, packages/expo-safari-wallet-bridge), so
+# the app build does not compile them. Each job adds a step that does.
+#
+# PHASE 1: default setup is still on. `upload: never` keeps these runs from an
+# upload that GitHub would reject, and the SARIF file is saved as an artifact.
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/codeql-native.yml'
+      - 'ios/**'
+      - 'packages/*/android/**'
+      - 'packages/*/ios/**'
+      - 'packages/*/swift/**'
+      - 'packages/*/nitrogen/**'
+      - 'packages/*/extension/**'
+      - 'app.json'
+  schedule:
+    # Mondays 06:17 UTC, after codeql.yml.
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-native-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  kotlin:
+    name: Analyze (java-kotlin)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.1'
+          cache: pnpm
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Same packages as e2e-android.yml. ubuntu-latest already has the SDK.
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          CMDLINE="$(echo "$SDK"/cmdline-tools/*/bin/sdkmanager | awk '{print $1}')"
+          if [[ ! -x "$CMDLINE" ]]; then
+            echo "sdkmanager not found under $SDK/cmdline-tools" >&2
+            exit 1
+          fi
+          # `yes` exits with SIGPIPE once sdkmanager has read enough answers.
+          set +o pipefail
+          yes | "$CMDLINE" --licenses >/dev/null || true
+          set -o pipefail
+          "$CMDLINE" --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;27.1.12297006" \
+            "cmake;3.22.1"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Autolinking takes Expo modules from the app's dependencies. The app
+      # does not list the Android bridge kit, so name it here for this build
+      # only. pnpm links a workspace package the same way.
+      - name: Link the Android bridge kit into the scan build
+        run: |
+          set -euo pipefail
+          ln -s ../../packages/expo-android-wallet-bridge node_modules/@bsv/expo-android-wallet-bridge
+          node -e '
+            const fs = require("fs")
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"))
+            pkg.dependencies["@bsv/expo-android-wallet-bridge"] = "workspace:*"
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n")
+          '
+          npx --no-install expo-modules-autolinking resolve --platform android --json > "${RUNNER_TEMP}/autolinking.json"
+          grep -q '@bsv/expo-android-wallet-bridge' "${RUNNER_TEMP}/autolinking.json"
+
+      - name: Prebuild the Android project
+        env:
+          EXPO_NO_TELEMETRY: '1'
+          # The step above changed package.json; do not stop on a dirty tree.
+          EXPO_NO_GIT_STATUS: '1'
+        run: npx expo prebuild --platform android --no-install --clean
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: java-kotlin
+          build-mode: manual
+
+      # Compile only: the tracer needs the Kotlin and Java compiler calls, not
+      # an APK. No daemon and no build cache, so every compile task runs.
+      - name: Compile Kotlin and Java
+        working-directory: android
+        env:
+          GRADLE_OPTS: '-Xmx3g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8'
+        run: |
+          ./gradlew :app:compileDebugKotlin :app:compileDebugJavaWithJavac \
+            --no-daemon --no-build-cache \
+            -PreactNativeArchitectures=x86_64
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: '/language:java-kotlin'
+          output: ${{ runner.temp }}/codeql-results
+          # PHASE 1 only. See the header.
+          upload: never
+
+      - name: Upload the SARIF file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeql-sarif-java-kotlin
+          path: ${{ runner.temp }}/codeql-results
+          if-no-files-found: warn
+          retention-days: 14
+
+  swift:
+    name: Analyze (swift)
+    # macos-26 has Xcode 26.4. Expo SDK 57 needs 26.4 or later, and CodeQL
+    # supports Swift up to 6.3, which is the compiler of Xcode 26.4.
+    runs-on: macos-26
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      security-events: write
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Select Xcode 26.4
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          candidates=(/Applications/Xcode_26.4*.app)
+          if [[ ${#candidates[@]} -eq 0 ]]; then
+            echo "No Xcode 26.4 on this image." >&2
+            ls -d /Applications/Xcode*.app >&2 || true
+            exit 1
+          fi
+          selected="$(printf '%s\n' "${candidates[@]}" | sort -V | tail -1)"
+          echo "Using ${selected}"
+          sudo xcode-select -s "${selected}"
+          xcodebuild -version
+          xcrun swiftc --version
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.1'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # EngineNative and SecpNative ship as gitignored xcframeworks. pod install
+      # refuses to continue until both exist.
+      - name: Build Rust xcframeworks
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+          source "$HOME/.cargo/env"
+          (cd native-secp-poc && scripts/build-secp-xcframework.sh)
+          (cd native-engine-ffi && scripts/build-engine-xcframework.sh)
+
+      # The committed ios/ project is the source of truth. Do not prebuild:
+      # that rewrites the Podfile (see e2e/scripts/run-ios.sh).
+      - name: Install pods
+        working-directory: ios
+        env:
+          RCT_USE_PREBUILT_RNCORE: '1'
+        run: pod install
+
+      - name: Pick a simulator
+        run: |
+          set -euo pipefail
+          UDID="$(xcrun simctl list devices available | grep -E 'iPhone' | grep -oE '[0-9A-Fa-f-]{36}' | head -1 || true)"
+          if [[ -z "$UDID" ]]; then
+            echo "No available iPhone simulator." >&2
+            xcrun simctl list devices available || true
+            exit 1
+          fi
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: swift
+          build-mode: manual
+
+      # The Safari bridge queue is a Swift package that the app does not link.
+      - name: Build the Safari bridge queue package
+        run: swift build --package-path packages/expo-safari-wallet-bridge/swift/BsvBridgeQueue --build-tests
+
+      # Release with the prebuilt React core is the path that e2e-ios.yml
+      # proves. A concrete simulator avoids "Could not resolve package
+      # dependencies" from the generic destination.
+      - name: Build the app for the simulator
+        env:
+          RCT_USE_PREBUILT_RNCORE: '1'
+          EXPO_NO_TELEMETRY: '1'
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -workspace ios/BSVWallet.xcworkspace \
+            -scheme BSVWallet \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination "id=${SIM_UDID}" \
+            -derivedDataPath "${RUNNER_TEMP}/derived-data" \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            | tee "${RUNNER_TEMP}/xcodebuild.log" | grep -E "^(\*\*|error:|warning: unable|Build |CompileSwift normal|SwiftCompile normal .* Compiling)|: error:" | cut -c1-300 || true
+          grep -q '\*\* BUILD SUCCEEDED \*\*' "${RUNNER_TEMP}/xcodebuild.log"
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: '/language:swift'
+          output: ${{ runner.temp }}/codeql-results
+          # PHASE 1 only. See the header.
+          upload: never
+
+      - name: Upload the SARIF file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeql-sarif-swift
+          path: ${{ runner.temp }}/codeql-results
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload the build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeql-swift-xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 14

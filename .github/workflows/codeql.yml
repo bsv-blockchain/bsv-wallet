@@ -1,0 +1,69 @@
+name: CodeQL
+
+# CodeQL advanced setup for the languages that need no build.
+#
+# Kotlin and Swift need a real build, and CodeQL default setup cannot run one
+# for an Expo project. GitHub rejects every CodeQL upload from a workflow while
+# default setup is on, so one advanced setup covers all languages: this file
+# for the languages below, and codeql-native.yml for Kotlin and Swift.
+#
+# The job names and the categories are the same as in default setup, so the
+# alert history continues.
+#
+# PHASE 1: default setup is still on. `upload: never` keeps these runs from an
+# upload that GitHub would reject. Remove that line in the same change that
+# turns default setup off (Settings > Advanced Security > CodeQL analysis).
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+  schedule:
+    # Mondays 05:17 UTC. New queries find defects in code that did not change.
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  # A push to master is the baseline for later pull requests: let it finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language:
+          - actions
+          - c-cpp
+          - javascript-typescript
+          - python
+          - ruby
+          - rust
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: '/language:${{ matrix.language }}'
+          # PHASE 1 only. See the header.
+          upload: never
