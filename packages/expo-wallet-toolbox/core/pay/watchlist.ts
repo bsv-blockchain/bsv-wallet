@@ -7,11 +7,14 @@
  * work bounded — an unbounded look-back would be a WoC request per day per
  * poll, for money that was never requested.
  *
- * Bounds (spec open question 5):
+ * Bounds (spec open question 5), for the dated addresses:
  *   · at most MAX_WATCHED addresses, most-recently-active kept
  *   · never-swept addresses live WATCH_UNSWEPT_TTL_MS (MAX_WATCH_DAYS)
  *   · WATCH_TTL_MS still names the 24h imported-activity window
  *   · never older than MAX_WATCH_DAYS by its issue date
+ *
+ * The fixed address has none of these bounds: once shown, it stays watched
+ * (see watchFixedAddress). It is one address, so the cost stays bounded.
  *
  * A dropped address is not lost money: the Get paid → conventional wallet view
  * re-registers today's address every time it is opened, the durable issued-date
@@ -35,6 +38,16 @@ export interface WatchedAddress {
   derivationPrefix: string
   /** ISO 8601. The later of issue and last successful sweep. */
   lastActivityAt: string
+  /**
+   * Set for the fixed address (rails/address.ts's FIXED_ADDRESS_KEY_ID). A
+   * payer can pay the fixed address at any time, so pruneWatchlist never drops
+   * it, and it does not count against MAX_WATCHED. `date` is its first issue.
+   */
+  fixed?: true
+  /** The remittance suffix. Absent for a dated address (LEGACY_DERIVATION_SUFFIX). */
+  derivationSuffix?: string
+  /** The remittance sender key. Absent for a dated address (the 'anyone' sentinel). */
+  senderIdentityKey?: string
 }
 
 export interface KVStorage {
@@ -65,7 +78,10 @@ export function pruneWatchlist(list: WatchedAddress[], nowMs: number): WatchedAd
   // still swept for the whole of that day.
   const todayStart = Math.floor(nowMs / DAY_MS) * DAY_MS
   const oldestAllowed = todayStart - MAX_WATCH_DAYS * DAY_MS
-  return list
+  // The fixed address is always watched, once, outside the dated bounds.
+  const fixed = list.find(e => e.fixed === true)
+  const dated = list
+    .filter(e => e.fixed !== true)
     .filter(e => {
       const activity = Date.parse(e.lastActivityAt)
       if (!Number.isFinite(activity) || nowMs - activity > WATCH_UNSWEPT_TTL_MS) return false
@@ -75,6 +91,7 @@ export function pruneWatchlist(list: WatchedAddress[], nowMs: number): WatchedAd
     })
     .sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt))
     .slice(0, MAX_WATCHED)
+  return fixed ? [fixed, ...dated] : dated
 }
 
 async function readAll(storage: KVStorage): Promise<WatchedAddress[]> {
@@ -115,6 +132,35 @@ export async function touchWatched(storage: KVStorage, address: string): Promise
     const now = Date.now()
     const next = all.map(e => (e.address === address ? { ...e, lastActivityAt: new Date(now).toISOString() } : e))
     await writeAll(storage, pruneWatchlist(next, now))
+  })
+}
+
+/**
+ * Register the fixed address. It replaces an earlier fixed entry, so a wallet
+ * never sweeps two. The first issue date stays.
+ */
+export async function watchFixedAddress(
+  storage: KVStorage,
+  entry: {
+    address: string
+    derivationPrefix: string
+    derivationSuffix: string
+    senderIdentityKey: string
+    date: string
+  }
+): Promise<void> {
+  return withQueueLock(async () => {
+    const now = Date.now()
+    const all = await readAll(storage)
+    const earlier = all.find(e => e.fixed === true && e.address === entry.address)
+    const rest = all.filter(e => e.fixed !== true && e.address !== entry.address)
+    const fixed: WatchedAddress = {
+      ...entry,
+      date: earlier?.date ?? entry.date,
+      fixed: true,
+      lastActivityAt: new Date(now).toISOString()
+    }
+    await writeAll(storage, pruneWatchlist([fixed, ...rest], now))
   })
 }
 

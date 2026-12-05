@@ -212,7 +212,7 @@ describe('getInternalizedUtxos', () => {
     const wallet = { listActions: jest.fn().mockResolvedValue({ actions: [] }) }
     await getInternalizedUtxos(wallet as never, 'admin.com', ADDRESS)
     expect(wallet.listActions).toHaveBeenCalledWith(
-      { labels: [ADDRESS], labelQueryMode: 'all', includeOutputs: true, limit: 1000 },
+      { labels: [ADDRESS], labelQueryMode: 'all', includeOutputs: true, limit: 1000, offset: 0 },
       'admin.com'
     )
   })

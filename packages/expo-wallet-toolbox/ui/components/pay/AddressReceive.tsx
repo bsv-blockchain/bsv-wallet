@@ -2,9 +2,10 @@
  * Get paid → a conventional wallet.
  *
  * Show the address, and money appears: the sweep runs in WalletContext, not
- * here, so this view registers today's address on the watchlist and then
- * stays out of the way. The day-offset stepper survives as a recovery
- * affordance only — a previously-issued address whose funds cannot be swept is
+ * here, so this view registers the wallet's fixed address (the same address
+ * every time) on the watchlist and then stays out of the way. Offset 0 is the
+ * fixed address. The day-offset stepper reaches the dated addresses that the
+ * wallet issued before, as a recovery affordance only — a previously-issued address whose funds cannot be swept is
  * lost money — which is why it is behind a disclosure rather than on the main
  * view.
  */
@@ -26,11 +27,17 @@ import {
   derivationPrefixFor,
   getCurrentDate,
   getPaymentAddress,
+  getFixedPaymentAddress,
+  fixedAddressSenderKey,
+  FIXED_ADDRESS_PREFIX,
+  FIXED_ADDRESS_SUFFIX,
   getProcessedTransactions,
   sweepAddress,
+  sweepFixedAddress,
   wocConfigFor,
   type ProcessedTx,
   watchAddress,
+  watchFixedAddress,
   recordIssuedDate
 } from '@bsv/expo-wallet-toolbox'
 import type { DismissTarget } from '../../dismissTarget'
@@ -179,12 +186,23 @@ export default function AddressReceive({
       try {
         const date = getCurrentDate(offset)
         const derivationPrefix = derivationPrefixFor(date)
-        const next = await getPaymentAddress(wallet as any, adminOriginator, derivationPrefix, woc.network)
+        const next =
+          offset === 0
+            ? await getFixedPaymentAddress(wallet as any, adminOriginator, woc.network)
+            : await getPaymentAddress(wallet as any, adminOriginator, derivationPrefix, woc.network)
         setDaysOffset(offset)
         setAddress(next)
         // Registering is what makes the background sweeper poll it. Every
         // address the user is shown gets watched — including a recovered one.
-        if (storage) {
+        if (storage && offset === 0) {
+          await watchFixedAddress(storage as any, {
+            address: next,
+            date,
+            derivationPrefix: FIXED_ADDRESS_PREFIX,
+            derivationSuffix: FIXED_ADDRESS_SUFFIX,
+            senderIdentityKey: await fixedAddressSenderKey(wallet as any, adminOriginator)
+          })
+        } else if (storage) {
           await watchAddress(storage as any, { address: next, date, derivationPrefix })
           // XR-055: remembered durably (count-capped, not the watchlist's 7-day age
           // cap) so recovery can scan every date this device has ever issued, and so
@@ -276,13 +294,16 @@ export default function AddressReceive({
     if (!wallet || !address || !woc) return
     setSweeping(true)
     try {
-      const { importedSatoshis } = await sweepAddress({
-        wallet: wallet as any,
-        adminOriginator,
-        woc,
-        address,
-        derivationPrefix: derivationPrefixFor(getCurrentDate(daysOffset))
-      })
+      const { importedSatoshis } =
+        daysOffset === 0
+          ? await sweepFixedAddress({ wallet: wallet as any, adminOriginator, woc })
+          : await sweepAddress({
+              wallet: wallet as any,
+              adminOriginator,
+              woc,
+              address,
+              derivationPrefix: derivationPrefixFor(getCurrentDate(daysOffset))
+            })
       const rows = await getProcessedTransactions(wallet as any, adminOriginator, address)
       setProcessed(rows)
       baselineRef.current = tally(rows)
@@ -419,7 +440,9 @@ export default function AddressReceive({
                     color={daysOffset >= MAX_MANUAL_RECOVERY_DAYS ? colors.textQuaternary : colors.accent}
                   />
                 </TouchableOpacity>
-                <Text style={[styles.dateText, { color: colors.textSecondary }]}>{getCurrentDate(daysOffset)}</Text>
+                <Text style={[styles.dateText, { color: colors.textSecondary }]}>
+                  {daysOffset === 0 ? t('pay_address_earlier_day') : getCurrentDate(daysOffset)}
+                </Text>
                 <TouchableOpacity
                   onPress={() => void load(Math.max(0, daysOffset - 1))}
                   disabled={daysOffset === 0}
