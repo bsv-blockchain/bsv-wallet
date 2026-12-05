@@ -26,15 +26,40 @@ if (!logDir || buildLogs.length === 0) {
 // xcodebuild prints each argument with a backslash before a special character.
 const unescape = text => text.replace(/\\(.)/g, '$1')
 
+// Split a command line of the xcodebuild log into its arguments. A loop does
+// this, not a regular expression: an expression for "escaped character or
+// other character" has two ways to match a backslash, and its run time can
+// grow exponentially.
+const splitArguments = command => {
+  const args = []
+  let current = ''
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index]
+    if (char === '\\' && index + 1 < command.length) {
+      index += 1
+      current += command[index]
+    } else if (char === ' ') {
+      if (current) args.push(current)
+      current = ''
+    } else {
+      current += char
+    }
+  }
+  if (current) args.push(current)
+  return args
+}
+
 // Module name -> path of the file that lists the sources of the module.
 const compiled = new Map()
 for (const buildLog of buildLogs) {
   for (const line of readFileSync(buildLog, 'utf8').split('\n')) {
     const command = line.trimStart()
     if (!command.startsWith('builtin-SwiftDriver -- ')) continue
-    const moduleName = command.match(/ -module-name ((?:\\.|\S)+)/)?.[1]
-    const fileList = command.match(/ @((?:\\.|\S)+\.SwiftFileList)/)?.[1]
-    if (moduleName && fileList) compiled.set(unescape(moduleName), unescape(fileList))
+    const args = splitArguments(command)
+    const nameIndex = args.indexOf('-module-name')
+    const moduleName = nameIndex === -1 ? undefined : args[nameIndex + 1]
+    const fileList = args.find(arg => arg.startsWith('@') && arg.endsWith('.SwiftFileList'))?.slice(1)
+    if (moduleName && fileList) compiled.set(moduleName, fileList)
   }
 }
 if (compiled.size === 0) {

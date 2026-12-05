@@ -27,17 +27,19 @@ name: CodeQL (Kotlin and Swift)
 # C++ module that has an enum with a `char32_t` or `wchar_t` underlying type.
 # The C++ standard library module stops it too. Only the modules that compile
 # in C++ interop mode (the Nitro modules) import such modules. A stopped
-# extractor reads no source file of the Swift module, and the build still
-# passes. The extractor claims each imported module before it reads it, and a
-# stopped process keeps its claim. A later compile of the same Swift module
-# thus skips the module with the defect and reads the sources. Two steps use
-# this:
+# extractor reads no more source files of the Swift module, and the build
+# still passes. The extractor claims each imported module and each source file
+# before it reads it, and a stopped process keeps its claim. A later compile of
+# the same Swift module thus skips the claimed item and reads the other
+# sources. Two steps use this:
 #   - "Warm up the extractor" takes the stops for the C++ standard library
 #     (.github/scripts/codeql-swift-warmup.sh).
 #   - "Build the app for the simulator" compiles again each module that the
 #     extractor did not read (.github/scripts/codeql-swift-unread.mjs).
-# The declarations of a claimed module are not in the database. The sources of
-# the Swift modules are.
+# The item that a stopped process claimed is not in the database: the
+# declarations of an imported module, or one source file. Measured: the claimed
+# source files are generated Nitro bridge files and files in node_modules. The
+# coverage check fails if a required first-party file has such a claim.
 #
 # PHASE 1: default setup is still on. `upload: never` keeps these runs from an
 # upload that GitHub would reject, and the SARIF file is saved as an artifact.
@@ -307,12 +309,12 @@ jobs:
       # "module compiled with Swift 6.x cannot be imported".
       # $(inherited) keeps the flags that the pod xcconfig files set.
       #
-      # Later passes: the extractor stops one time for each C++ module with
-      # the defect that a Nitro module imports (see "Extractor stops" in the
-      # header). After each pass, the script lists the modules with no
-      # complete extractor log. A changed file time makes xcodebuild compile
-      # those modules again. Measured in a small test: the later pass reads
-      # the same source files. The last lines name the claimed modules.
+      # Later passes: each stop of the extractor leaves one claim (see
+      # "Extractor stops" in the header). After each pass, the script lists
+      # the modules with no complete extractor log. A changed file time makes
+      # xcodebuild compile those modules again. Measured: the app build needed
+      # 5 passes. The last lines name the claimed items, and the coverage
+      # check reads that list.
       - name: Build the app for the simulator
         env:
           RCT_USE_PREBUILT_RNCORE: '1'
@@ -352,8 +354,8 @@ jobs:
             build_app "${RUNNER_TEMP}/xcodebuild-pass-${pass}.log"
           done
           list_unread
-          echo "Imported modules in which the extractor stopped (empty TRAP files):"
-          find "${CODEQL_EXTRACTOR_SWIFT_TRAP_DIR}" -type f -size 0 | sed "s|^${CODEQL_EXTRACTOR_SWIFT_TRAP_DIR}/||" | sort
+          echo "Claims of the stopped extractor processes (empty TRAP files):"
+          find "${CODEQL_EXTRACTOR_SWIFT_TRAP_DIR}" -type f -size 0 | sed "s|^${CODEQL_EXTRACTOR_SWIFT_TRAP_DIR}/||" | sort | tee "${RUNNER_TEMP}/swift-empty-traps.txt"
 
       - name: Analyze
         uses: github/codeql-action/analyze@v4
@@ -373,7 +375,7 @@ jobs:
           retention-days: 14
 
       - name: Check first-party coverage
-        run: node .github/scripts/check-codeql-coverage.mjs "${RUNNER_TEMP}/codeql-results" swift
+        run: node .github/scripts/check-codeql-coverage.mjs "${RUNNER_TEMP}/codeql-results" swift "${RUNNER_TEMP}/swift-empty-traps.txt"
 
       # The extractor logs say why a file is not in the scan. A crash report of
       # "extractor.real" shows an extractor process that stopped.
