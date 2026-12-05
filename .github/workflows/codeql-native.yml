@@ -12,6 +12,10 @@ name: CodeQL (Kotlin and Swift)
 # (packages/expo-android-wallet-bridge, packages/expo-safari-wallet-bridge), so
 # the app build does not compile them. Each job adds a step that does.
 #
+# A build can pass while the extractor drops files. The last step of each job
+# compares the extracted files with the tracked first-party sources and fails
+# on a gap (.github/scripts/check-codeql-coverage.mjs).
+#
 # PHASE 1: default setup is still on. `upload: never` keeps these runs from an
 # upload that GitHub would reject, and the SARIF file is saved as an artifact.
 
@@ -19,6 +23,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/codeql-native.yml'
+      - '.github/scripts/check-codeql-coverage.mjs'
       - 'ios/**'
       - 'packages/*/android/**'
       - 'packages/*/ios/**'
@@ -149,6 +154,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Check first-party coverage
+        run: node .github/scripts/check-codeql-coverage.mjs "${RUNNER_TEMP}/codeql-results" kotlin
+
   swift:
     name: Analyze (swift)
     # macos-26 has Xcode 26.4. Expo SDK 57 needs 26.4 or later, and CodeQL
@@ -181,6 +189,11 @@ jobs:
           sudo xcode-select -s "${selected}"
           xcodebuild -version
           xcrun swiftc --version
+          # The CodeQL extractor has its own Swift compiler. Show which Xcode
+          # on this image is nearest to it.
+          for app in /Applications/Xcode_26*.app; do
+            echo "${app}: $(DEVELOPER_DIR="${app}" xcrun swiftc --version 2>&1 | head -1)"
+          done
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -236,6 +249,11 @@ jobs:
       # Release with the prebuilt React core is the path that e2e-ios.yml
       # proves. A concrete simulator avoids "Could not resolve package
       # dependencies" from the generic destination.
+      #
+      # ONLY_ACTIVE_ARCH: a Release build compiles each module for arm64 and
+      # x86_64. The first run with both lost source files of two modules and
+      # reported an extractor error for the x86_64 NitroModules module. One
+      # architecture is enough for a scan and halves the build.
       - name: Build the app for the simulator
         env:
           RCT_USE_PREBUILT_RNCORE: '1'
@@ -251,6 +269,7 @@ jobs:
             -derivedDataPath "${RUNNER_TEMP}/derived-data" \
             CODE_SIGNING_ALLOWED=NO \
             COMPILER_INDEX_STORE_ENABLE=NO \
+            ONLY_ACTIVE_ARCH=YES \
             | tee "${RUNNER_TEMP}/xcodebuild.log" | grep -E "^(\*\*|error:|warning: unable|Build |CompileSwift normal|SwiftCompile normal .* Compiling)|: error:" | cut -c1-300 || true
           grep -q '\*\* BUILD SUCCEEDED \*\*' "${RUNNER_TEMP}/xcodebuild.log"
 
@@ -271,11 +290,19 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Upload the build log
+      - name: Check first-party coverage
+        run: node .github/scripts/check-codeql-coverage.mjs "${RUNNER_TEMP}/codeql-results" swift
+
+      # The extractor logs say why a file is not in the scan.
+      - name: Upload the build log and the extractor logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: codeql-swift-xcodebuild-log
-          path: ${{ runner.temp }}/xcodebuild.log
+          name: codeql-swift-logs
+          path: |
+            ${{ runner.temp }}/xcodebuild.log
+            ${{ runner.temp }}/codeql_databases/diagnostic
+            ${{ runner.temp }}/codeql_databases/swift/diagnostic
+            ${{ runner.temp }}/codeql_databases/swift/log
           if-no-files-found: ignore
           retention-days: 14
