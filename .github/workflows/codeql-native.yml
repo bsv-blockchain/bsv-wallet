@@ -21,8 +21,23 @@ name: CodeQL (Kotlin and Swift)
 #   1. Xcode has the same Swift version as the extractor (see "Select Xcode").
 #   2. The extractor gets the include path of the Xcode toolchain (see
 #      OTHER_SWIFT_FLAGS in "Build the app for the simulator").
-# A third step, "Warm up the extractor", goes around an assertion in the
-# extractor (.github/scripts/codeql-swift-warmup.sh).
+#
+# Extractor stops. The extractor has an assertion that the compiler of Xcode
+# does not have (seen with CodeQL 2.27.6). It stops (SIGABRT) when it reads a
+# C++ module that has an enum with a `char32_t` or `wchar_t` underlying type.
+# The C++ standard library module stops it too. Only the modules that compile
+# in C++ interop mode (the Nitro modules) import such modules. A stopped
+# extractor reads no source file of the Swift module, and the build still
+# passes. The extractor claims each imported module before it reads it, and a
+# stopped process keeps its claim. A later compile of the same Swift module
+# thus skips the module with the defect and reads the sources. Two steps use
+# this:
+#   - "Warm up the extractor" takes the stops for the C++ standard library
+#     (.github/scripts/codeql-swift-warmup.sh).
+#   - "Build the app for the simulator" compiles again each module that the
+#     extractor did not read (.github/scripts/codeql-swift-unread.mjs).
+# The declarations of a claimed module are not in the database. The sources of
+# the Swift modules are.
 #
 # PHASE 1: default setup is still on. `upload: never` keeps these runs from an
 # upload that GitHub would reject, and the SARIF file is saved as an artifact.
@@ -33,6 +48,7 @@ on:
       - '.github/workflows/codeql-native.yml'
       - '.github/scripts/check-codeql-coverage.mjs'
       - '.github/scripts/codeql-swift-warmup.sh'
+      - '.github/scripts/codeql-swift-unread.mjs'
       - 'ios/**'
       - 'packages/*/android/**'
       - 'packages/*/ios/**'
@@ -267,9 +283,9 @@ jobs:
           languages: swift
           build-mode: manual
 
-      # The extractor stops with an assertion in the first compiler calls that
-      # import CoreNFC in C++ interop mode. Without this step those calls are
-      # the YubiKeyPiv and LocalPayTransport modules of the app. See the script.
+      # The extractor stops in the first compiler calls in C++ interop mode
+      # (the C++ standard library). Small throwaway modules take these stops.
+      # See "Extractor stops" in the header and the script.
       - name: Warm up the extractor
         run: bash .github/scripts/codeql-swift-warmup.sh
 
@@ -288,28 +304,56 @@ jobs:
       # find <swift/bridging>. react-native-nitro-modules then defines its
       # bridging macros as empty, NitroModules does not compile in the
       # extractor, and each module that imports NitroModules is lost with
-      # "module compiled with Swift 6.x cannot be imported". In a small test
-      # the extractor also stopped with an assertion in the same condition.
+      # "module compiled with Swift 6.x cannot be imported".
       # $(inherited) keeps the flags that the pod xcconfig files set.
+      #
+      # Later passes: the extractor stops one time for each C++ module with
+      # the defect that a Nitro module imports (see "Extractor stops" in the
+      # header). After each pass, the script lists the modules with no
+      # complete extractor log. A changed file time makes xcodebuild compile
+      # those modules again. Measured in a small test: the later pass reads
+      # the same source files. The last lines name the claimed modules.
       - name: Build the app for the simulator
         env:
           RCT_USE_PREBUILT_RNCORE: '1'
           EXPO_NO_TELEMETRY: '1'
         run: |
-          set -o pipefail
-          xcodebuild build \
-            -workspace ios/BSVWallet.xcworkspace \
-            -scheme BSVWallet \
-            -configuration Release \
-            -sdk iphonesimulator \
-            -destination "id=${SIM_UDID}" \
-            -derivedDataPath "${RUNNER_TEMP}/derived-data" \
-            CODE_SIGNING_ALLOWED=NO \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            ONLY_ACTIVE_ARCH=YES \
-            "OTHER_SWIFT_FLAGS=\$(inherited) -Xcc -isystem -Xcc ${SWIFT_TOOLCHAIN_INCLUDE}" \
-            | tee "${RUNNER_TEMP}/xcodebuild.log" | grep -E "^(\*\*|error:|warning: unable|Build |CompileSwift normal|SwiftCompile normal .* Compiling)|: error:" | cut -c1-300 || true
-          grep -q '\*\* BUILD SUCCEEDED \*\*' "${RUNNER_TEMP}/xcodebuild.log"
+          set -euo pipefail
+          build_app() { # build_app <log file>
+            xcodebuild build \
+              -workspace ios/BSVWallet.xcworkspace \
+              -scheme BSVWallet \
+              -configuration Release \
+              -sdk iphonesimulator \
+              -destination "id=${SIM_UDID}" \
+              -derivedDataPath "${RUNNER_TEMP}/derived-data" \
+              CODE_SIGNING_ALLOWED=NO \
+              COMPILER_INDEX_STORE_ENABLE=NO \
+              ONLY_ACTIVE_ARCH=YES \
+              "OTHER_SWIFT_FLAGS=\$(inherited) -Xcc -isystem -Xcc ${SWIFT_TOOLCHAIN_INCLUDE}" \
+              | tee "$1" | grep -E "^(\*\*|error:|warning: unable|Build |CompileSwift normal|SwiftCompile normal .* Compiling)|: error:" | cut -c1-300 || true
+            grep -q '\*\* BUILD SUCCEEDED \*\*' "$1"
+          }
+          build_app "${RUNNER_TEMP}/xcodebuild.log"
+
+          unread="${RUNNER_TEMP}/unread-swift-sources.txt"
+          list_unread() {
+            node .github/scripts/codeql-swift-unread.mjs "${CODEQL_EXTRACTOR_SWIFT_LOG_DIR}" "${RUNNER_TEMP}"/xcodebuild*.log > "${unread}"
+          }
+          for pass in 2 3 4 5 6 7 8; do
+            list_unread
+            if [[ ! -s "${unread}" ]]; then
+              break
+            fi
+            echo "Pass ${pass}: compile the modules that the extractor did not read."
+            while IFS= read -r source; do
+              touch "${source}"
+            done < "${unread}"
+            build_app "${RUNNER_TEMP}/xcodebuild-pass-${pass}.log"
+          done
+          list_unread
+          echo "Imported modules in which the extractor stopped (empty TRAP files):"
+          find "${CODEQL_EXTRACTOR_SWIFT_TRAP_DIR}" -type f -size 0 | sed "s|^${CODEQL_EXTRACTOR_SWIFT_TRAP_DIR}/||" | sort
 
       - name: Analyze
         uses: github/codeql-action/analyze@v4
@@ -333,16 +377,22 @@ jobs:
 
       # The extractor logs say why a file is not in the scan. A crash report of
       # "extractor.real" shows an extractor process that stopped.
+      - name: Collect the crash reports
+        if: failure()
+        run: |
+          mkdir -p "${RUNNER_TEMP}/crash-reports"
+          cp "${HOME}"/Library/Logs/DiagnosticReports/* "${RUNNER_TEMP}/crash-reports/" 2>/dev/null || true
+
       - name: Upload the build log and the extractor logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: codeql-swift-logs
           path: |
-            ${{ runner.temp }}/xcodebuild.log
+            ${{ runner.temp }}/xcodebuild*.log
+            ${{ runner.temp }}/crash-reports
             ${{ runner.temp }}/codeql_databases/diagnostic
             ${{ runner.temp }}/codeql_databases/swift/diagnostic
             ${{ runner.temp }}/codeql_databases/swift/log
-            ~/Library/Logs/DiagnosticReports
           if-no-files-found: ignore
           retention-days: 14

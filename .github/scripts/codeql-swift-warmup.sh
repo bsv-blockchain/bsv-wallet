@@ -3,12 +3,15 @@
 # before the traced app build.
 #
 # Why: the extractor stops with an assertion (SIGABRT in the Clang importer,
-# seen with CodeQL 2.27.6) in the first compiler calls that import CoreNFC in
-# C++ interop mode. A stopped extractor loses every source file of its module.
-# The extractor claims each imported module before it reads it, and a stopped
-# process keeps its claim. Later compiler calls skip the claimed modules and
-# pass. This script makes small throwaway modules take the stops, so that the
-# modules of the app do not.
+# seen with CodeQL 2.27.6) in the first compiler calls in C++ interop mode.
+# The stops are in the C++ standard library: the Clang module `std` and its
+# Swift overlay `CxxStdlib`. A stopped extractor loses every source file of
+# its module. The extractor claims each imported module before it reads it,
+# and a stopped process keeps its claim. Later compiler calls skip the claimed
+# modules and pass. This script makes small throwaway modules take these
+# stops, so that the modules of the app do not. It does not protect a module
+# of the app from a defect in its own C++ headers: the later passes of the
+# app build do that (codeql-native.yml).
 #
 # One swiftc call can start more than one compiler process, and each of them
 # starts the extractor. The script passes when the extractor reads two warm-up
