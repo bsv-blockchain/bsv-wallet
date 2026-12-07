@@ -16,10 +16,10 @@ overrides:
   react-native: 0.86.3
   '@react-native/virtualized-lists': 0.86.3
   '@bsv/sdk': ^4.0.1
-  '@bsv/templates': ^2.2.0
+  '@bsv/templates': ^2.3.0
   '@bsv/wallet-toolbox-client': npm:@bsv/wallet-toolbox-mobile@^2.15.1
   '@bsv/wallet-toolbox-mobile': ^2.15.1
-  '@bsv/color-permission-module': ^0.2.0
+  '@bsv/color-permission-module': ^0.2.2
   '@bsv/mandala': ^0.5.0
 
 patchedDependencies:
@@ -46,14 +46,14 @@ importers:
         specifier: ^1.2.4
         version: 1.2.4(@bsv/btms@1.2.6(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
       '@bsv/color-permission-module':
-        specifier: ^0.2.0
-        version: 0.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
+        specifier: ^0.2.2
+        version: 0.2.2(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
       '@bsv/expo-wallet-toolbox':
         specifier: workspace:*
         version: link:packages/expo-wallet-toolbox
       '@bsv/mandala':
         specifier: ^0.5.0
-        version: 0.5.0(@bsv/color-permission-module@0.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))))(@bsv/message-box-client@2.7.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/templates@2.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
+        version: 0.5.0(@bsv/color-permission-module@0.2.2(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))))(@bsv/message-box-client@2.7.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/templates@2.3.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
       '@bsv/message-box-client':
         specifier: ^2.7.0
         version: 2.7.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
@@ -64,8 +64,8 @@ importers:
         specifier: ^4.0.1
         version: 4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)
       '@bsv/templates':
-        specifier: ^2.2.0
-        version: 2.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
+        specifier: ^2.3.0
+        version: 2.3.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
       '@bsv/wallet-relay':
         specifier: ^0.7.0
         version: 0.7.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(qrcode@1.5.4)(react@19.2.3)
@@ -375,7 +375,7 @@ importers:
     dependencies:
       '@bsv/expo-wallet-toolbox':
         specifier: ^0.23.0
-        version: 0.23.0(c699df6ff135e3f03babd1f17043d6c8)
+        version: 0.23.0(6f143cfa7ef93573ebdd75948f5e069b)
       '@bsv/sdk':
         specifier: ^4.0.1
         version: 4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)
@@ -406,7 +406,7 @@ importers:
         version: 5.0.0(expo@57.0.34)(typescript@6.0.3)
       '@bsv/expo-wallet-toolbox':
         specifier: ^0.23.0
-        version: 0.23.0(c699df6ff135e3f03babd1f17043d6c8)
+        version: 0.23.0(6f143cfa7ef93573ebdd75948f5e069b)
       '@bsv/sdk':
         specifier: ^4.0.1
         version: 4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)
@@ -429,11 +429,11 @@ importers:
         specifier: ^1.2.4
         version: 1.2.4(@bsv/btms@1.2.6(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
       '@bsv/color-permission-module':
-        specifier: ^0.2.0
-        version: 0.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
+        specifier: ^0.2.2
+        version: 0.2.2(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
       '@bsv/mandala':
         specifier: ^0.5.0
-        version: 0.5.0(@bsv/color-permission-module@0.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))))(@bsv/message-box-client@2.7.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/templates@2.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
+        version: 0.5.0(@bsv/color-permission-module@0.2.2(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))))(@bsv/message-box-client@2.7.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/templates@2.3.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
       '@bsv/message-box-client':
         specifier: ^2.7.0
         version: 2.7.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
@@ -444,8 +444,8 @@ importers:
         specifier: ^4.0.1
         version: 4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)
       '@bsv/templates':
-        specifier: ^2.2.0
-        version: 2.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
+        specifier: ^2.3.0
+        version: 2.3.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
       '@bsv/wallet-toolbox-mobile':
         specifier: ^2.15.1
         version: 2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
@@ -1136,8 +1136,8 @@ packages:
     peerDependencies:
       '@bsv/sdk': ^4.0.1
 
-  '@bsv/color-permission-module@0.2.0':
-    resolution: {integrity: sha512-ii6HON2MoAzIM+CNJYZjti/fjCuHkHP4GceaEap06OgRrJLHxZWSdvwe4bwtN7sZeZpUTNMlSn1wetTNu/2mDQ==}
+  '@bsv/color-permission-module@0.2.2':
+    resolution: {integrity: sha512-G6ETq+3oGdc6IjNNNyBC8dKCRH5GVcGwl+/9XWVFqIorY7q6SfniXWCbfO4k1Nk20P4hdvQch6Bc7WY4qZDztw==}
     engines: {node: '>=22'}
     peerDependencies:
       '@bsv/sdk': ^4.0.1
@@ -1149,12 +1149,12 @@ packages:
       '@bsv/air-gap': ^0.1.3
       '@bsv/backup-cache-client': ^0.1.0
       '@bsv/btms-permission-module': ^1.2.4
-      '@bsv/color-permission-module': ^0.2.0
+      '@bsv/color-permission-module': ^0.2.2
       '@bsv/mandala': ^0.5.0
       '@bsv/message-box-client': ^2.7.0
       '@bsv/react-native-localpay-transport': '*'
       '@bsv/sdk': ^4.0.1
-      '@bsv/templates': ^2.2.0
+      '@bsv/templates': ^2.3.0
       '@bsv/wallet-toolbox-mobile': ^2.15.1
       '@bsv/webrtpay': ^0.2.3
       '@expo/vector-icons': ^15.0.3
@@ -1209,10 +1209,10 @@ packages:
   '@bsv/mandala@0.5.0':
     resolution: {integrity: sha512-MBtqUY73TrEOnXNsG0Xc5+rAVkig15oBNH8sSJMpO1m4WMopsQBBGFb+l5KY66q71lJWNOAw8/AxFJO1rhArHQ==}
     peerDependencies:
-      '@bsv/color-permission-module': ^0.2.0
+      '@bsv/color-permission-module': ^0.2.2
       '@bsv/message-box-client': ^2.5.4
       '@bsv/sdk': ^4.0.1
-      '@bsv/templates': ^2.2.0
+      '@bsv/templates': ^2.3.0
     peerDependenciesMeta:
       '@bsv/color-permission-module':
         optional: true
@@ -1227,8 +1227,8 @@ packages:
     resolution: {integrity: sha512-aLaRa38h+ck5OhqRlNiQ9oUIOuB+vSZwWzkgWlXzr/9qwK5F0pbtog5PM+1Wo2GNIzxVAEnvxYCLL5SU55cW0w==}
     engines: {node: '>=22'}
 
-  '@bsv/templates@2.2.0':
-    resolution: {integrity: sha512-QJKTGdDpew8sdKkvR6DniUwKreeeu44nu2sR7u+yOP2oFExRjl6zY+hVO6Sy2IIVgjclnUabGNocE/hXyOjFuQ==}
+  '@bsv/templates@2.3.0':
+    resolution: {integrity: sha512-oNBIP0hPbYyPoWrP5ZO+CyPpoqs1wgHPSajWUmjHYw1SsgdrXTL9GsUFlHlTNiPFBbC8aAMUF+5iVyzWCj/lYg==}
     engines: {node: '>=22'}
     peerDependencies:
       '@bsv/sdk': ^4.0.1
@@ -7446,23 +7446,23 @@ snapshots:
     dependencies:
       '@bsv/sdk': 4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)
 
-  '@bsv/color-permission-module@0.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))':
+  '@bsv/color-permission-module@0.2.2(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))':
     dependencies:
       '@bsv/sdk': 4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)
-      '@bsv/templates': 2.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
+      '@bsv/templates': 2.3.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
       '@bsv/wallet-toolbox-client': '@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))'
 
-  '@bsv/expo-wallet-toolbox@0.23.0(c699df6ff135e3f03babd1f17043d6c8)':
+  '@bsv/expo-wallet-toolbox@0.23.0(6f143cfa7ef93573ebdd75948f5e069b)':
     dependencies:
       '@bsv/air-gap': 0.1.3
       '@bsv/backup-cache-client': 0.1.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
       '@bsv/btms-permission-module': 1.2.4(@bsv/btms@1.2.6(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
-      '@bsv/color-permission-module': 0.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
-      '@bsv/mandala': 0.5.0(@bsv/color-permission-module@0.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))))(@bsv/message-box-client@2.7.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/templates@2.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
+      '@bsv/color-permission-module': 0.2.2(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
+      '@bsv/mandala': 0.5.0(@bsv/color-permission-module@0.2.2(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))))(@bsv/message-box-client@2.7.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/templates@2.3.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
       '@bsv/message-box-client': 2.7.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
       '@bsv/react-native-localpay-transport': link:packages/react-native-localpay-transport
       '@bsv/sdk': 4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)
-      '@bsv/templates': 2.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
+      '@bsv/templates': 2.3.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
       '@bsv/wallet-toolbox-mobile': 2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
       '@expo/vector-icons': 15.0.3(expo-font@57.0.4)(react-native@0.86.3(@babel/core@7.29.7)(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
       '@noble/curves': 2.4.0
@@ -7510,13 +7510,13 @@ snapshots:
       '@bsv/webrtpay': 0.2.3(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
       react-native-yubikey: link:packages/react-native-yubikey
 
-  '@bsv/mandala@0.5.0(@bsv/color-permission-module@0.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))))(@bsv/message-box-client@2.7.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/templates@2.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))':
+  '@bsv/mandala@0.5.0(@bsv/color-permission-module@0.2.2(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))))(@bsv/message-box-client@2.7.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/templates@2.3.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))':
     dependencies:
       '@bsv/message-box-client': 2.7.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
       '@bsv/sdk': 4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)
-      '@bsv/templates': 2.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
+      '@bsv/templates': 2.3.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))
     optionalDependencies:
-      '@bsv/color-permission-module': 0.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
+      '@bsv/color-permission-module': 0.2.2(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))(@bsv/wallet-toolbox-mobile@2.15.1(patch_hash=311a1be159a57ec780125f5a266eeaaadc9188cfbd53f01eab6ff79a01855e98)(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)))
 
   '@bsv/message-box-client@2.7.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))':
     dependencies:
@@ -7529,7 +7529,7 @@ snapshots:
 
   '@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)': {}
 
-  '@bsv/templates@2.2.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))':
+  '@bsv/templates@2.3.0(@bsv/sdk@4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4))':
     dependencies:
       '@bsv/sdk': 4.0.1(patch_hash=6bfeec41799e24eb6a6ee19583c2468daf764a3a3ee09abc2d112127123c9eb4)
 

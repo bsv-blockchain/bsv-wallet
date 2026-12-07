@@ -13,10 +13,10 @@ linkWorkspacePackages: true
 # `catalog:`, and the overrides pin every transitive copy to the same version.
 catalog:
   '@bsv/sdk': '^4.0.1'
-  '@bsv/templates': '^2.2.0'
+  '@bsv/templates': '^2.3.0'
   '@bsv/wallet-toolbox-client': 'npm:@bsv/wallet-toolbox-mobile@^2.15.1'
   '@bsv/wallet-toolbox-mobile': '^2.15.1'
-  '@bsv/color-permission-module': '^0.2.0'
+  '@bsv/color-permission-module': '^0.2.2'
   '@bsv/mandala': '^0.5.0'
 
 overrides:
@@ -51,9 +51,9 @@ patchedDependencies:
 # pnpm 11 holds back releases younger than its minimum age; these were
 # published days before the switch and are already pinned in the lockfile.
 minimumReleaseAgeExclude:
-  - '@bsv/color-permission-module@0.2.0'
+  - '@bsv/color-permission-module@0.2.2'
   - '@bsv/mandala@0.5.0'
-  - '@bsv/templates@2.2.0'
+  - '@bsv/templates@2.3.0'
 
 # Install scripts that npm ran; pnpm blocks them unless listed.
 allowBuilds:

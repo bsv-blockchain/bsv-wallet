@@ -40,8 +40,8 @@ const VENDORED = {
 // the peer is an npm alias of -mobile rather than a second toolbox.
 const PUBLISHED = {
   '@bsv/sdk': { stem: 'sdk', spec: '^4.0.0' },
-  '@bsv/templates': { stem: 'templates', spec: '^2.2.0' },
-  '@bsv/color-permission-module': { stem: 'color-permission-module', spec: '^0.2.0' },
+  '@bsv/templates': { stem: 'templates', spec: '^2.3.0' },
+  '@bsv/color-permission-module': { stem: 'color-permission-module', spec: '^0.2.2' },
   '@bsv/wallet-toolbox-mobile': { stem: 'wallet-toolbox-mobile', spec: '^2.15.0' },
   '@bsv/wallet-toolbox-client': { stem: 'wallet-toolbox-client', spec: 'npm:@bsv/wallet-toolbox-mobile@^2.15.0' }
 }
@@ -49,10 +49,10 @@ const PUBLISHED = {
 // Target peer ranges on the publishable toolbox package (plan 07 W9).
 const TOOLBOX_PEERS = {
   '@bsv/sdk': '^4.0.0',
-  '@bsv/templates': '^2.2.0',
+  '@bsv/templates': '^2.3.0',
   '@bsv/wallet-toolbox-mobile': '^2.15.0',
   '@bsv/mandala': '^0.5.0',
-  '@bsv/color-permission-module': '^0.2.0'
+  '@bsv/color-permission-module': '^0.2.2'
 }
 
 function parseArgs(argv) {
