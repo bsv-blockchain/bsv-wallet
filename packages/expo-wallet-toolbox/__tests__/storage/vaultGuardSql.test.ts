@@ -338,13 +338,13 @@ describe('validateResolvedActionInput (the createAction input backstop)', () => 
 
     for (const outputId of [inBasket, relinquished]) {
       await expect(
-        storage.validateResolvedActionInput({ __bsvVaultAdminAuthorized: false }, { output: { outputId } })
+        storage.validateResolvedActionInput({ isAdminOriginator: false }, { output: { outputId } })
       ).rejects.toThrow(/internal wallet authorization/i)
       await expect(storage.validateResolvedActionInput({}, { output: { outputId } })).rejects.toThrow(
         /internal wallet authorization/i
       )
       await expect(
-        storage.validateResolvedActionInput({ __bsvVaultAdminAuthorized: true }, { output: { outputId } })
+        storage.validateResolvedActionInput({ isAdminOriginator: true }, { output: { outputId } })
       ).resolves.toBeUndefined()
     }
   })
@@ -356,7 +356,7 @@ describe('validateResolvedActionInput (the createAction input backstop)', () => 
     const otherOutput = await seedOutput({ transactionId: other, txid: txidOf(2), vout: 0, basketId: null })
     const admins = await seedTransaction(txidOf(3), [ADMIN_LABEL, MONTH])
     const adminOutput = await seedOutput({ transactionId: admins, txid: txidOf(3), vout: 0, basketId: null })
-    const vargs = { __bsvVaultAdminAuthorized: false, labels: ['spend', APP, MONTH] }
+    const vargs = { isAdminOriginator: false, labels: ['spend', APP, MONTH] }
 
     // Until the host names the admin originator, every originator label counts.
     await expect(storage.validateResolvedActionInput(vargs, { output: { outputId: ownOutput } })).rejects.toThrow(
@@ -399,10 +399,10 @@ describe('validateResolvedActionInput (the createAction input backstop)', () => 
     const tx = await seedTransaction(txidOf(1))
     const outputId = await seedOutput({ transactionId: tx, txid: txidOf(1), vout: 0, basketId: general })
     await expect(
-      storage.validateResolvedActionInput({ __bsvVaultAdminAuthorized: false }, { output: { outputId } })
+      storage.validateResolvedActionInput({ isAdminOriginator: false }, { output: { outputId } })
     ).resolves.toBeUndefined()
     const before = statements.length
-    await expect(storage.validateResolvedActionInput({ __bsvVaultAdminAuthorized: false }, {})).resolves.toBeUndefined()
+    await expect(storage.validateResolvedActionInput({ isAdminOriginator: false }, {})).resolves.toBeUndefined()
     expect(statements.length).toBe(before)
   })
 })

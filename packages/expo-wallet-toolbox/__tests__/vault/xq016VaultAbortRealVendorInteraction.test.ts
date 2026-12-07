@@ -212,7 +212,9 @@ async function setupFundedWallet(seed: number) {
     identityKey: payerIdentityKey,
     databaseName: dbName,
     commissionSatoshis: 0,
-    feeModel: { model: 'sat/kb', value: 100 }
+    feeModel: { model: 'sat/kb', value: 100 },
+    // As WalletContext builds it: an unreachable chain service retries the check.
+    refuseOfflineNosendAbort: true
   } as never)
   await storage.migrate(dbName, payerIdentityKey)
 

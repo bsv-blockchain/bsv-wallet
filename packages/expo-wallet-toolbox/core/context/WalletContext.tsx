@@ -1730,15 +1730,11 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
         }
 
         const wallet = new Wallet(signer, services, undefined, privilegedKeyManager)
-        // Consumed only by the toolbox storage-boundary hook. The value is set
-        // by trusted host code and compared with WalletClient's originator;
-        // external action fields cannot manufacture this authorization bit.
-        Object.defineProperty(wallet, '__bsvVaultAdminOriginator', {
-          value: adminOriginator,
-          enumerable: false,
-          configurable: false,
-          writable: false
-        })
+        // Names the host's own originator, once, from trusted host code. The
+        // wallet toolbox then sets `isAdminOriginator` on the createAction
+        // arguments it hands to storage, from the originator WalletClient
+        // supplied, so external action fields cannot manufacture it.
+        wallet.setAdminOriginator(adminOriginator)
 
         // Every write to the transaction/output tables refreshes the money on
         // screen immediately. The monitor's onTransactionStatusChanged only
@@ -1822,7 +1818,10 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
             ...StorageProvider.createStorageBaseOptions(walletChain),
             feeModel: { model: 'sat/kb', value: 100 },
             identityKey,
-            databaseName: selectedDb
+            databaseName: selectedDb,
+            // An unreachable chain service must not let an abort of a noSend
+            // transaction release its inputs: retry the chain check instead.
+            refuseOfflineNosendAbort: true
           })
           phoneStorage.setServices(services)
           // Lets the createAction input backstop tell a site's own earlier
