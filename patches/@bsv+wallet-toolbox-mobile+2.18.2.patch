@@ -1,5 +1,5 @@
 diff --git a/out/index.mobile.cjs b/out/index.mobile.cjs
-index 9186e69..2f0f84e 100644
+index 9186e694f28c68ea5ec2c1d1d55e87d49497130e..77046451f620d1238fbcd6975d197b7898168fde 100644
 --- a/out/index.mobile.cjs
 +++ b/out/index.mobile.cjs
 @@ -12283,8 +12283,114 @@ async function verifyUnlockScriptsBatch(e, t, n) {
@@ -177,8 +177,20 @@ index 9186e69..2f0f84e 100644
  		a?.();
  		for (let t = 0; t < i.length; t++) {
  			let { pdi: n, template: r } = i[t], o = r.unlockWithDerivedPrivateKey(s[t], n.sourceSatoshis, asBsvSdkScript(n.lockingScript)), c = e.tx.inputs[n.vin];
+@@ -16204,7 +16352,10 @@ function makeFundingParams(e) {
+ 		})),
+ 		feeModel: o,
+ 		changeInitialSatoshis: l,
+-		changeFirstSatoshis: c || d ? 1 : l,
++		// PATCH(bsv-wallet): only a Vault re-lock or withdrawal takes its surplus as it is. The
++		// toolbox gives every admin-originator action this, but the wallet's own payments (sent as
++		// the admin originator) must keep the managed-change minimum.
++		changeFirstSatoshis: c || d && (n.labels ?? []).some((e) => e === "vault-relock" || e === "vault-withdraw") ? 1 : l,
+ 		changeLockingScriptLength: 25,
+ 		changeUnlockingScriptLength: 107,
+ 		targetNetCount: d ? void 0 : a.numberOfDesiredUTXOs - s,
 diff --git a/out/index.mobile.mjs b/out/index.mobile.mjs
-index e4ea967..33161ad 100644
+index e4ea967b28a9028d619c6c8d76196df6e3a81cbf..48715137b75aff5f17d5a772282790f6744d9592 100644
 --- a/out/index.mobile.mjs
 +++ b/out/index.mobile.mjs
 @@ -12292,8 +12292,114 @@ async function verifyUnlockScriptsBatch(e, t, n) {
@@ -356,3 +368,15 @@ index e4ea967..33161ad 100644
  		a?.();
  		for (let t = 0; t < i.length; t++) {
  			let { pdi: n, template: r } = i[t], o = r.unlockWithDerivedPrivateKey(s[t], n.sourceSatoshis, asBsvSdkScript(n.lockingScript)), c = e.tx.inputs[n.vin];
+@@ -16213,7 +16361,10 @@ function makeFundingParams(e) {
+ 		})),
+ 		feeModel: o,
+ 		changeInitialSatoshis: l,
+-		changeFirstSatoshis: c || d ? 1 : l,
++		// PATCH(bsv-wallet): only a Vault re-lock or withdrawal takes its surplus as it is. The
++		// toolbox gives every admin-originator action this, but the wallet's own payments (sent as
++		// the admin originator) must keep the managed-change minimum.
++		changeFirstSatoshis: c || d && (n.labels ?? []).some((e) => e === "vault-relock" || e === "vault-withdraw") ? 1 : l,
+ 		changeLockingScriptLength: 25,
+ 		changeUnlockingScriptLength: 107,
+ 		targetNetCount: d ? void 0 : a.numberOfDesiredUTXOs - s,
