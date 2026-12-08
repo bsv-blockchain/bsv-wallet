@@ -58,7 +58,7 @@ const DEPOSIT_LABELS = ['vault', 'vault-deposit', VAULT_PQC_ACTION_LABEL]
 export type VaultPqcDepositWallet = VaultWallet & PqcWallet
 
 /** R1Comb's resolution kinds, plus `aborted` for unsigned held deposits that
- * were aborted (their pool indices are returned). */
+ * were aborted. `indices` are their pool indices, which stay used. */
 export type VaultPqcDepositResolution = VaultDepositResolution | { kind: 'aborted'; indices: number[] }
 
 /** VaultWallet types createHmac/verifyHmac with a required originator; every
@@ -137,8 +137,8 @@ const CI_KEYS = ['v', 'type', 'generation', 'index', 'createdAt']
  * P2PKH funding, output 0 in `admin vault pqc` with this Vault's instructions
  * and a lock whose ECDSA half is the wallet's key for (g, i), output 1 the
  * marker for (chain, g, i), and at most one P2PKH change output after them.
- * The WOTS+ hash is read from the action's own lock (it left the pool when
- * the deposit took it).
+ * The WOTS+ hash is read from the action's own lock only to rebuild and
+ * compare it; it is never put back into the pool.
  */
 async function heldPqcDepositEntry(
   w: VaultPqcDepositWallet,
@@ -364,7 +364,12 @@ export async function depositToVaultPqc(
  * R1Comb's resolveHeldVaultDeposit and the abort rule of its
  * reconcileHeldVaultDeposits:
  * - An unsigned deposit (no txid) was never signed, so it cannot have reached
- *   the network: it is aborted and its pool index is returned.
+ *   the network: it is aborted. Its pool index stays used (a gap recovery
+ *   tolerates): the WOTS+ hash could only be read back from the wallet's
+ *   action record, which cannot be checked without a tap, and a wrong hash
+ *   would make a later deposit to that index unspendable. (A deposit that
+ *   fails in-process before its broadcast attempt does return its index: that
+ *   entry comes from the authenticated snapshot.)
  * - A signed `nosend` deposit may already have been broadcast (a crash during
  *   sendWith): it is never aborted. Its exact signed bytes are released again
  *   with the same sendWith call, and its index stays used.
@@ -379,8 +384,7 @@ export async function resolveHeldVaultPqcDeposit(
   return await withVaultMutation(async () => {
     try {
       const token = scopeToken ?? vaultPqcStore.captureScopeToken()
-      let meta = await requireAuthenticatedPqcMeta(w, admin, token)
-      const tagger = metaTagger(w, admin)
+      const meta = await requireAuthenticatedPqcMeta(w, admin, token)
       const unsigned: { reference: string; entry: VaultPqcPoolEntry }[] = []
       const signed: { txid: string }[] = []
       await scanVaultActions(
@@ -408,16 +412,12 @@ export async function resolveHeldVaultPqcDeposit(
         throw new VaultError('action-pending', 'Multiple signed Post-quantum Vault deposits need manual reconciliation')
       }
 
-      const returned: number[] = []
+      const aborted: number[] = []
       for (const { reference, entry } of unsigned) {
         vaultPqcStore.assertScope(token)
         await w.abortAction({ reference }, admin)
         vaultPqcStore.assertScope(token)
-        // Only an index that is not already free goes back (never twice).
-        if (!meta.pool.some(p => p.index === entry.index)) {
-          meta = await vaultPqcStore.returnPoolEntry(token, entry, meta, tagger)
-          returned.push(entry.index)
-        }
+        aborted.push(entry.index)
       }
 
       if (signed.length === 1) {
@@ -432,7 +432,7 @@ export async function resolveHeldVaultPqcDeposit(
         const status = released.sendWithResults?.find(r => r.txid?.toLowerCase() === txid.toLowerCase())?.status
         return { kind: status === 'unproven' ? 'already-known' : 'broadcast' }
       }
-      if (unsigned.length > 0) return { kind: 'aborted', indices: returned }
+      if (unsigned.length > 0) return { kind: 'aborted', indices: aborted }
       return { kind: 'nothing-held' }
     } catch (error) {
       return { kind: 'failed', error }

@@ -407,23 +407,24 @@ describe('resolveHeldVaultPqcDeposit', () => {
     expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toEqual({ kind: 'nothing-held' })
   })
 
-  test('aborts an unsigned held deposit and returns its index to the pool', async () => {
+  test('aborts an unsigned held deposit and leaves its index used', async () => {
     await seedMeta()
     await takeIndexZero()
     const held = await heldAction('unsigned', 0)
     jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [held], totalActions: 1 })
     const abort = jest.spyOn(w, 'abortAction')
     const create = jest.spyOn(w, 'createAction')
+    const token = vaultPqcStore.captureScopeToken()
+    const before = await vaultPqcStore.getMeta(token)
+    const tagBefore = await vaultPqcStore.getMetaTag(token)
 
     expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toEqual({ kind: 'aborted', indices: [0] })
     expect(abort).toHaveBeenCalledWith({ reference: held.reference }, ADMIN)
     expect(create).not.toHaveBeenCalled()
-    expect(await poolIndices()).toEqual([0, 1, 2])
-    // The returned entry carries the authenticated hash, and the meta re-tags validly.
-    const token = vaultPqcStore.captureScopeToken()
-    const meta = (await vaultPqcStore.getMeta(token))!
-    expect(meta.pool[0]).toEqual({ index: 0, wotsPublicKeyHash: wotsHashFor(0) })
-    expect(await verifyVaultPqcMetaTag(w as any, ADMIN, meta, scope, await vaultPqcStore.getMetaTag(token))).toBe(true)
+    // The WOTS+ hash in the action record is unverifiable: index 0 is not returned.
+    expect(await poolIndices()).toEqual([1, 2])
+    expect(await vaultPqcStore.getMeta(token)).toEqual(before)
+    expect(await vaultPqcStore.getMetaTag(token)).toBe(tagBefore)
   })
 
   test('re-sends a signed held deposit, never aborts it, and keeps its index used', async () => {
@@ -431,11 +432,9 @@ describe('resolveHeldVaultPqcDeposit', () => {
     await takeIndexZero()
     const held = await heldAction('nosend', 0)
     jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [held], totalActions: 1 })
-    const create = jest
-      .spyOn(w, 'createAction')
-      .mockImplementation(async (args: any) => ({
-        sendWithResults: [{ txid: args.options.sendWith[0], status: 'sending' }]
-      }))
+    const create = jest.spyOn(w, 'createAction').mockImplementation(async (args: any) => ({
+      sendWithResults: [{ txid: args.options.sendWith[0], status: 'sending' }]
+    }))
     const abort = jest.spyOn(w, 'abortAction')
 
     expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toEqual({ kind: 'broadcast' })
@@ -451,11 +450,9 @@ describe('resolveHeldVaultPqcDeposit', () => {
     await seedMeta()
     await takeIndexZero()
     jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [await heldAction('nosend', 0)], totalActions: 1 })
-    jest
-      .spyOn(w, 'createAction')
-      .mockImplementation(async (args: any) => ({
-        sendWithResults: [{ txid: args.options.sendWith[0], status: 'unproven' }]
-      }))
+    jest.spyOn(w, 'createAction').mockImplementation(async (args: any) => ({
+      sendWithResults: [{ txid: args.options.sendWith[0], status: 'unproven' }]
+    }))
     expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toEqual({ kind: 'already-known' })
   })
 
@@ -500,7 +497,7 @@ describe('resolveHeldVaultPqcDeposit', () => {
     expect(await poolIndices()).toEqual([1, 2])
   })
 
-  test('after an unsigned held deposit is resolved, the next deposit uses its index', async () => {
+  test('after an unsigned held deposit is resolved, the next deposit uses the next free index', async () => {
     await seedMeta()
     await takeIndexZero()
     const listed = jest
@@ -510,6 +507,7 @@ describe('resolveHeldVaultPqcDeposit', () => {
 
     expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toEqual({ kind: 'aborted', indices: [0] })
     listed.mockResolvedValue({ actions: [], totalActions: 0 })
-    expect((await depositToVaultPqc(w, ADMIN, 200_000)).index).toBe(0)
+    expect((await depositToVaultPqc(w, ADMIN, 200_000)).index).toBe(1)
+    expect(await poolIndices()).toEqual([2])
   })
 })
