@@ -282,6 +282,20 @@ describe('depositToVaultPqc', () => {
     expect(await poolIndices()).toEqual([0, 1, 2])
   })
 
+  test('refuses when the taken pool entry is not the authenticated one', async () => {
+    await seedMeta()
+    const take = jest
+      .spyOn(vaultPqcStore, 'takePoolEntry')
+      .mockResolvedValueOnce({ index: 0, wotsPublicKeyHash: '11'.repeat(20) })
+    const create = jest.spyOn(w, 'createAction')
+    try {
+      await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'template-invalid' })
+      expect(create).not.toHaveBeenCalled()
+    } finally {
+      take.mockRestore()
+    }
+  })
+
   test('refuses without a Post-quantum Vault', async () => {
     await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'pqc-not-enrolled' })
   })
