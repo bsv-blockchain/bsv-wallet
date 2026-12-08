@@ -96,7 +96,7 @@ function captureScope(required: false): VaultScopeToken | null
 function captureScope(required: boolean): VaultScopeToken | null {
   const storageKey = scopedKey()
   if (!storageKey) {
-    if (required) throw new VaultError('not-enrolled', 'Wallet vault scope is not configured')
+    if (required) throw new VaultError('pqc-not-enrolled', 'Wallet post-quantum vault scope is not configured')
     return null
   }
   return {
@@ -293,14 +293,13 @@ export const vaultPqcStore = {
   ): Promise<void> {
     return enqueueMutation(async () => {
       const meta = await requireMeta(token)
-      const seen = new Set<number>()
-      for (const e of entries) {
-        if (!isPoolEntry(e) || e.index < meta.nextIndex || seen.has(e.index)) {
-          throw new VaultError('template-invalid', 'Pool entry cannot be added')
+      // Recovery scans indices without gaps, so new entries run on from nextIndex.
+      entries.forEach((e, i) => {
+        if (!isPoolEntry(e) || e.index !== meta.nextIndex + i) {
+          throw new VaultError('template-invalid', 'Pool entries must be contiguous from nextIndex')
         }
-        seen.add(e.index)
-      }
-      const nextIndex = entries.reduce((max, e) => Math.max(max, e.index + 1), meta.nextIndex)
+      })
+      const nextIndex = meta.nextIndex + entries.length
       await writeMetaAndTag(token, { ...meta, nextIndex, pool: [...meta.pool, ...entries] }, tagger)
     })
   },

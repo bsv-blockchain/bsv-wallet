@@ -147,6 +147,21 @@ describe('vaultPqcStore', () => {
     ).rejects.toMatchObject({ code: 'template-invalid' })
   })
 
+  it('rejects non-contiguous pool additions', async () => {
+    const token = vaultPqcStore.captureScopeToken()
+    await vaultPqcStore.writeMeta(token, makeMeta(), tagger)
+    const e = (i: number) => ({ index: i, wotsPublicKeyHash: h40(i) })
+    await expect(vaultPqcStore.addPoolEntries(token, [e(4)], tagger)).rejects.toMatchObject({ code: 'template-invalid' })
+    await expect(vaultPqcStore.addPoolEntries(token, [e(3), e(5)], tagger)).rejects.toMatchObject({ code: 'template-invalid' })
+    await expect(vaultPqcStore.addPoolEntries(token, [e(4), e(3)], tagger)).rejects.toMatchObject({ code: 'template-invalid' })
+    expect((await vaultPqcStore.getMeta(token))!.nextIndex).toBe(3)
+  })
+
+  it('throws pqc-not-enrolled when the scope is not configured', () => {
+    vaultPqcStore.clearScope()
+    expect(() => vaultPqcStore.captureScopeToken()).toThrow(expect.objectContaining({ code: 'pqc-not-enrolled' }))
+  })
+
   it('leaves storage untouched when the tagger fails', async () => {
     const token = vaultPqcStore.captureScopeToken()
     const meta = makeMeta()
@@ -184,6 +199,41 @@ describe('vaultPqcStore', () => {
     await vaultPqcStore.clear(token)
     expect(await vaultPqcStore.getMeta(token)).toBeNull()
     expect(await vaultPqcStore.getMetaTag(token)).toBeNull()
+  })
+})
+
+describe('tag tamper matrix', () => {
+  const base = makeMeta()
+  const k = (serial: string) => ({ serial, nickname: 'n', enrolledAt: 1 })
+  const e = (i: number, h = i) => ({ index: i, wotsPublicKeyHash: h40(h) })
+  const authority: Record<string, Partial<VaultPqcMeta>> = {
+    vaultId: { vaultId: '11'.repeat(32) },
+    generation: { generation: 2 },
+    createdAt: { createdAt: base.createdAt + 1 },
+    'key serial': { keys: [k('KX'), base.keys[1]] },
+    'key order': { keys: [base.keys[1], base.keys[0]] },
+    'added key': { keys: [...base.keys, k('K3')] },
+    'removed key': { keys: [base.keys[0]] },
+    check: { check: '22'.repeat(40) },
+    nextIndex: { nextIndex: 4 },
+    'pool index': { pool: [e(0), e(1), { index: 5, wotsPublicKeyHash: h40(2) }] },
+    'pool hash': { pool: [e(0), e(1), e(2, 77)] },
+    'added pool entry': { pool: [...base.pool, e(3)], nextIndex: 4 },
+    'removed pool entry': { pool: base.pool.slice(1) }
+  }
+  it.each(Object.keys(authority))('fails when %s changes', async name => {
+    const tag = await tagger(base)
+    expect(await verifyVaultPqcMetaTag(wallet, ADMIN, { ...base, ...authority[name] }, SCOPE, tag)).toBe(false)
+  })
+  it('fails under a different identityKey or chain', async () => {
+    const tag = await tagger(base)
+    expect(await verifyVaultPqcMetaTag(wallet, ADMIN, base, { ...SCOPE, identityKey: '03' + 'ab'.repeat(32) }, tag)).toBe(false)
+    expect(await verifyVaultPqcMetaTag(wallet, ADMIN, base, { ...SCOPE, chain: 'main' }, tag)).toBe(false)
+  })
+  it('stays valid when only a nickname or enrolledAt changes', async () => {
+    const tag = await tagger(base)
+    const cosmetic = { ...base, keys: base.keys.map(x => ({ ...x, nickname: 'renamed', enrolledAt: x.enrolledAt + 50 })) }
+    expect(await verifyVaultPqcMetaTag(wallet, ADMIN, cosmetic, SCOPE, tag)).toBe(true)
   })
 })
 
