@@ -11,7 +11,7 @@
  * "no YubiKey capability on this device", and every caller treats it as such —
  * the vault UI hides, exactly like localpay's getLocalPayTransport() null path.
  */
-import { vaultErrorFromNative } from './types'
+import { VaultError, vaultErrorFromNative } from './types'
 
 export interface KeyEvent {
   type: 'attached' | 'detached' | 'session-failed'
@@ -93,6 +93,31 @@ export interface VaultDriver {
   signEcdsa(expectedSerial: string, pin: string, digest: string): Promise<{ signature: string }>
 }
 
+export interface OtpSlotState {
+  slot1: { configured: boolean; touch: boolean }
+  slot2: { configured: boolean; touch: boolean }
+}
+
+/** YubiKey OTP challenge-response surface for the Post-quantum Vault. The
+ * secrets never cross this interface: native generates and holds them. */
+export interface VaultOtpDriver {
+  /** Which OTP slots hold a configuration. Serial-checked. */
+  otpSlotState(expectedSerial: string): Promise<OtpSlotState>
+  /** Generate a fresh secret pair in native memory. Callers MUST await this
+   * before any write or end: it is asynchronous and a write racing it fails
+   * with `otp-no-enrollment`. */
+  beginOtpEnrollment(): Promise<void>
+  /** Write the pending pair to the tapped key's two slots, then verify. Fails
+   * with `otp-no-enrollment`, `otp-slot-protected` or `otp-verify-failed`. */
+  writeOtpEnrollment(expectedSerial: string): Promise<void>
+  /** Zero the pending pair. */
+  endOtpEnrollment(): void
+  /** HMAC-SHA1 on both slots over a 32-byte challenge (64 lowercase hex).
+   * Returns 80 hex: HMAC1 then HMAC2. Never surfaces `touch-timeout`: it is
+   * reported as `wrong-key`. */
+  otpChallenge(expectedSerial: string, challengeHex: string): Promise<string>
+}
+
 /** Shape of the native Nitro module (JSON-string API). Kept local so a missing
  * package never breaks the type-check. */
 interface NativeYubiKeyPiv {
@@ -112,10 +137,15 @@ interface NativeYubiKeyPiv {
   readVaultPublicKey(expectedSerial: string): Promise<string>
   isVaultSlotOccupied(expectedSerial: string): Promise<string>
   signEcdsa(expectedSerial: string, pin: string, digest: string): Promise<string>
+  otpSlotState?(expectedSerial: string): Promise<string>
+  beginOtpEnrollment?(): Promise<string>
+  writeOtpEnrollment?(expectedSerial: string): Promise<string>
+  endOtpEnrollment?(): void
+  otpChallenge?(expectedSerial: string, challenge: string): Promise<string>
 }
 
 let injectedMock: VaultDriver | null = null
-let nativeCache: VaultDriver | null | undefined
+let nativeCache: (VaultDriver & Partial<VaultOtpDriver>) | null | undefined
 
 /** DEV/test seam: force the mock (or clear it).
  *
@@ -164,7 +194,7 @@ export function mapNativeKeyEvent(eventType: string, serial: string, transport: 
 }
 
 /** Wrap the native module's JSON-string surface as a VaultDriver. */
-function adaptNative(native: NativeYubiKeyPiv): VaultDriver {
+function adaptNative(native: NativeYubiKeyPiv): VaultDriver & Partial<VaultOtpDriver> {
   const parse = async <T>(p: Promise<string>): Promise<T> => {
     try {
       return JSON.parse(await p) as T
@@ -226,11 +256,73 @@ function adaptNative(native: NativeYubiKeyPiv): VaultDriver {
     // No `?? true` fallback: a native module too old to implement this would
     // report every slot empty, which is the answer that authorizes an erase.
     isVaultSlotOccupied: serial => parse<{ occupied: boolean }>(native.isVaultSlotOccupied(serial)),
-    signEcdsa: (serial, pin, digest) => parse(native.signEcdsa(serial, pin, digest))
+    signEcdsa: (serial, pin, digest) => parse(native.signEcdsa(serial, pin, digest)),
+    ...adaptOtp(native)
   }
 }
 
-function loadNative(): VaultDriver | null {
+/** The OTP methods, present only when the native module implements all five.
+ * `touch-timeout` is mapped to `wrong-key` for these calls only: OTP needs no
+ * touch, so a timeout can only mean the tapped key is not the expected one. */
+function adaptOtp(native: NativeYubiKeyPiv): Partial<VaultOtpDriver> {
+  const { otpSlotState, beginOtpEnrollment, writeOtpEnrollment, endOtpEnrollment, otpChallenge } = native
+  if (!otpSlotState || !beginOtpEnrollment || !writeOtpEnrollment || !endOtpEnrollment || !otpChallenge) return {}
+  const call = async <T>(p: () => Promise<string>, pick: (o: any) => T): Promise<T> => {
+    let raw: string
+    try {
+      raw = await p()
+    } catch (e) {
+      const err = vaultErrorFromNative(e)
+      if (err.code === 'touch-timeout') throw new VaultError('wrong-key', err.message)
+      throw err
+    }
+    try {
+      return pick(JSON.parse(raw))
+    } catch (e) {
+      throw e instanceof VaultError
+        ? e
+        : new VaultError('driver-unavailable', 'Malformed OTP response from the YubiKey module')
+    }
+  }
+  const flag = (o: any, name: string): { configured: boolean; touch: boolean } => {
+    const s = o?.[name]
+    if (!s || typeof s.configured !== 'boolean' || typeof s.touch !== 'boolean') {
+      throw new VaultError('driver-unavailable', `Malformed OTP slot state: ${name}`)
+    }
+    return { configured: s.configured, touch: s.touch }
+  }
+  return {
+    otpSlotState: serial =>
+      call(
+        () => otpSlotState.call(native, serial),
+        o => ({ slot1: flag(o, 'slot1'), slot2: flag(o, 'slot2') })
+      ),
+    beginOtpEnrollment: () =>
+      call(
+        () => beginOtpEnrollment.call(native),
+        () => undefined
+      ),
+    writeOtpEnrollment: serial =>
+      call(
+        () => writeOtpEnrollment.call(native, serial),
+        () => undefined
+      ),
+    endOtpEnrollment: () => endOtpEnrollment.call(native),
+    otpChallenge: (serial, challenge) =>
+      call(
+        () => otpChallenge.call(native, serial, challenge),
+        o => {
+          const r = o?.response
+          if (typeof r !== 'string' || !/^[0-9a-f]{80}$/.test(r)) {
+            throw new VaultError('driver-unavailable', 'OTP response is not 80 lowercase hex characters')
+          }
+          return r
+        }
+      )
+  }
+}
+
+function loadNative(): (VaultDriver & Partial<VaultOtpDriver>) | null {
   if (nativeCache !== undefined) return nativeCache
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -256,4 +348,21 @@ function loadNative(): VaultDriver | null {
 export function getVaultDriver(): VaultDriver | null {
   if (injectedMock) return injectedMock
   return loadNative()
+}
+
+/** The active driver when it also offers OTP challenge-response, else null.
+ * Same selection as getVaultDriver(). */
+export function getVaultOtpDriver(): (VaultDriver & VaultOtpDriver) | null {
+  const d = getVaultDriver() as (VaultDriver & Partial<VaultOtpDriver>) | null
+  if (
+    !d ||
+    !d.otpSlotState ||
+    !d.beginOtpEnrollment ||
+    !d.writeOtpEnrollment ||
+    !d.endOtpEnrollment ||
+    !d.otpChallenge
+  ) {
+    return null
+  }
+  return d as VaultDriver & VaultOtpDriver
 }

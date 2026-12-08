@@ -134,6 +134,20 @@ export type VaultErrorCode =
   /** The wallet was restored from older key slices and has no recovery
    *  phrase, so it cannot make a vault. No details. */
   | 'no-mnemonic'
+  /** OTP write without a begun enrollment. No details. */
+  | 'otp-no-enrollment'
+  /** An OTP slot is access-code protected and will not be overwritten. */
+  | 'otp-slot-protected'
+  /** The card's OTP slot did not answer the verification challenge as expected. */
+  | 'otp-verify-failed'
+  /** The OTP challenge is not 32 bytes of lowercase hex. */
+  | 'otp-bad-challenge'
+  /** Post-quantum Vault: the card's check value differs from the stored one. */
+  | 'pqc-check-mismatch'
+  /** Post-quantum Vault: no unused pool index is left. */
+  | 'pqc-pool-empty'
+  /** Post-quantum Vault: this wallet has no Post-quantum Vault. */
+  | 'pqc-not-enrolled'
 
 export class VaultError extends Error {
   code: VaultErrorCode
