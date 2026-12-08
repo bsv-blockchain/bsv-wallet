@@ -218,7 +218,9 @@ export async function setupVaultPqc(
     nextIndex: VAULT_PQC_POOL_SIZE,
     pool
   }
-  // writeMeta asserts the scope and records the serials once the meta is stored.
-  await vaultPqcStore.writeMeta(token, meta, next => computeVaultPqcMetaTag(w, admin, next, scope))
+  // Create-only: a Vault stored meanwhile (a recovery or another setup) is
+  // never overwritten. createMeta asserts the scope and records the serials
+  // once the meta is stored.
+  await vaultPqcStore.createMeta(token, meta, next => computeVaultPqcMetaTag(w, admin, next, scope))
   return meta
 }

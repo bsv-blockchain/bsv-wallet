@@ -1,0 +1,440 @@
+/**
+ * Post-quantum Vault chain recovery: the scan finds the highest generation
+ * and its outputs by marker without a tap (ECDSA half checked, WOTS+ half
+ * unverified), internalizes the unspent confirmed ones, and the verify tap
+ * recomputes every lock before it writes a create-only meta with a refilled
+ * pool above the highest used index. Deposits are made with depositToVaultPqc
+ * against FakeVaultWallet and a MockYubiKey preset to the Vault's OTP
+ * secrets, so every lock is real.
+ */
+jest.mock('@react-native-async-storage/async-storage', () => {
+  const store: Record<string, string> = {}
+  return {
+    __esModule: true,
+    default: {
+      getItem: async (k: string) => store[k] ?? null,
+      setItem: async (k: string, v: string) => {
+        store[k] = v
+      },
+      removeItem: async (k: string) => {
+        delete store[k]
+      },
+      getAllKeys: async () => Object.keys(store),
+      multiRemove: async (keys: string[]) => {
+        for (const k of keys) delete store[k]
+      },
+      clear: async () => {
+        for (const k of Object.keys(store)) delete store[k]
+      }
+    }
+  }
+})
+jest.mock('expo-secure-store', () => {
+  const store: Record<string, string> = {}
+  return {
+    WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'wutdo',
+    getItemAsync: jest.fn(async (k: string) => store[k] ?? null),
+    setItemAsync: jest.fn(async (k: string, v: string) => {
+      store[k] = v
+    }),
+    deleteItemAsync: jest.fn(async (k: string) => {
+      delete store[k]
+    }),
+    __clear: () => {
+      for (const k of Object.keys(store)) delete store[k]
+    }
+  }
+})
+// transfers.ts (imported for its exported constants) loads the R1Comb ceremony.
+jest.mock('../../core/services/vault/ceremonyHost', () => ({
+  requestVaultSigner: jest.fn(),
+  noteVaultProgress: jest.fn(),
+  openVaultSignerSession: jest.fn()
+}))
+jest.mock('../../core/toolboxConfig', () => ({
+  getBackupUrl: jest.fn(() => 'https://backup.example'),
+  isVaultEnabled: jest.fn(() => true),
+  isVaultAvailable: jest.fn(() => true)
+}))
+jest.mock('../../core/backup/preference', () => ({
+  isBackupPushEnabled: jest.fn(async () => true)
+}))
+
+import * as SecureStore from 'expo-secure-store'
+import { Hash, LockingScript, P2PKH, PublicKey, Transaction, Utils } from '@bsv/sdk'
+import { setMockDriver } from '../../core/services/vault/driver'
+import { MockYubiKey } from '../../core/services/vault/mockYubiKey'
+import {
+  lookupMarker,
+  setVaultChainLookup,
+  type MarkerHistory,
+  type VaultChainLookup
+} from '../../core/services/vault/markerLookup'
+import { vaultStore } from '../../core/services/vault/vaultStore'
+import { FakeChain, FakeVaultWallet, fakeChainLookup } from '../vault/testSupport/fakeVaultChain'
+import { depositToVaultPqc } from '../../core/services/vaultPqc/deposit'
+import {
+  checkChallenge,
+  deriveSalt,
+  deriveVaultId,
+  markerKeyId,
+  VAULT_PQC_KEY_PROTOCOL,
+  VAULT_PQC_MARKER_PROTOCOL,
+  wotsKeysFromM
+} from '../../core/services/vaultPqc/derive'
+import { computeVaultPqcMetaTag, verifyVaultPqcMetaTag } from '../../core/services/vaultPqc/metaAuthority'
+import { scanVaultPqc, verifyRecoveredVaultPqc } from '../../core/services/vaultPqc/recovery'
+import { vaultPqcSerialRegistry } from '../../core/services/vaultPqc/serialRegistry'
+import { vaultPqcStore, type VaultPqcMeta } from '../../core/services/vaultPqc/store'
+import { PostQuantumWallet } from '../../core/services/vaultPqc/template'
+import { withdrawFromVaultPqc } from '../../core/services/vaultPqc/withdraw'
+
+const ADMIN = 'admin.test'
+const PRIMARY = Array.from({ length: 32 }, (_, k) => (k * 29 + 7) & 0xff)
+const CREATED_AT = 1_700_000_000_000
+const SECRET_1 = '0b'.repeat(20)
+const SECRET_2 = '0c'.repeat(20)
+
+let w: FakeVaultWallet
+let chain: FakeChain
+let yk: MockYubiKey
+let scope: { identityKey: string; chain: 'test' }
+const tagger = (m: VaultPqcMeta) => computeVaultPqcMetaTag(w as any, ADMIN, m, scope)
+
+/** K1's answer for index i of generation g: what a tap gives for salt_i. */
+async function mOf(g: number, i: number): Promise<string> {
+  const salt = Utils.toHex(await deriveSalt(w as any, ADMIN, await deriveVaultId(w as any, ADMIN, g), i))
+  yk.insertKey('K1')
+  return yk.otpChallenge('K1', salt)
+}
+
+async function wotsHashOf(g: number, i: number): Promise<string> {
+  return Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(wotsKeysFromM(await mOf(g, i)).publicKey))
+}
+
+/** A Vault of generation g whose check value and pool come from K1's real
+ * answers. K1 and K2 share the secret; K3 holds another secret. */
+async function setupVault(g = 1, poolSize = 5): Promise<VaultPqcMeta> {
+  const vaultId = await deriveVaultId(w as any, ADMIN, g)
+  yk.insertKey('K1')
+  const check = await yk.otpChallenge('K1', checkChallenge(vaultId))
+  const pool = []
+  for (let i = 0; i < poolSize; i++) pool.push({ index: i, wotsPublicKeyHash: await wotsHashOf(g, i) })
+  const meta: VaultPqcMeta = {
+    v: 1,
+    vaultId,
+    generation: g,
+    createdAt: CREATED_AT,
+    keys: [
+      { serial: 'K1', nickname: 'one', enrolledAt: 1 },
+      { serial: 'K2', nickname: 'two', enrolledAt: 2 }
+    ],
+    check,
+    nextIndex: poolSize,
+    pool
+  }
+  await vaultPqcStore.writeMeta(vaultPqcStore.captureScopeToken(), meta, tagger)
+  return meta
+}
+
+/** Phone lost: no meta, no tag, no serial registry, empty wallet database. */
+async function loseThePhone(): Promise<void> {
+  ;(SecureStore as any).__clear()
+  await vaultPqcSerialRegistry.clearAll()
+  w.wipeLocalState()
+}
+
+async function ecdsaPkHash(g: number, i: number): Promise<number[]> {
+  const { publicKey } = await w.crypto.getPublicKey({
+    protocolID: [...VAULT_PQC_KEY_PROTOCOL],
+    keyID: `${g}-${i}`,
+    counterparty: 'self'
+  })
+  return Hash.hash160(Utils.toArray(publicKey, 'hex') as number[])
+}
+
+async function markerFor(g: number, i: number): Promise<string> {
+  const { publicKey } = await w.crypto.getPublicKey({
+    protocolID: [...VAULT_PQC_MARKER_PROTOCOL],
+    keyID: markerKeyId('test', g, i),
+    counterparty: 'self'
+  })
+  return new P2PKH().lock(PublicKey.fromString(publicKey).toAddress()).toHex()
+}
+
+/** Publish (confirmed) a [lock, marker] transaction for (g, i), as a stranger
+ * or a damaged deposit could. */
+function plantOnChain(lock: number[] | LockingScript, marker: string, satoshis = 200_000): string {
+  const script = Array.isArray(lock) ? LockingScript.fromBinary(lock) : lock
+  const tx = new Transaction(
+    1,
+    [],
+    [
+      { satoshis, lockingScript: script },
+      { satoshis: 1, lockingScript: LockingScript.fromHex(marker) }
+    ],
+    0
+  )
+  return chain.publish(tx)
+}
+
+function pqcLock(ecdsaHash: number[], wotsHashHex: string): LockingScript {
+  const lock = new PostQuantumWallet().lock(ecdsaHash, Utils.toArray(wotsHashHex, 'hex') as number[])
+  return LockingScript.fromBinary(lock.toBinary())
+}
+
+const lookup = () => fakeChainLookup(chain)
+
+beforeEach(async () => {
+  ;(SecureStore as any).__clear()
+  await vaultPqcSerialRegistry.clearAll()
+  jest.clearAllMocks()
+  chain = new FakeChain()
+  w = new FakeVaultWallet(PRIMARY, chain)
+  const { publicKey } = await w.crypto.getPublicKey({ identityKey: true })
+  scope = { identityKey: publicKey, chain: 'test' }
+  vaultPqcStore.configureScope(scope)
+  setVaultChainLookup(fakeChainLookup(chain))
+  yk = new MockYubiKey()
+  yk.presetOtpSlots('K1', SECRET_1, SECRET_2)
+  yk.presetOtpSlots('K2', SECRET_1, SECRET_2)
+  yk.presetOtpSlots('K3', '01'.repeat(20), '02'.repeat(20))
+  setMockDriver(yk)
+})
+afterEach(() => {
+  setMockDriver(null)
+  setVaultChainLookup(null)
+  vaultPqcStore.clearScope()
+  vaultStore.clearScope()
+})
+
+describe('scanVaultPqc', () => {
+  test('two deposits in g=1 and an empty store: the scan finds both, unverified, and internalizes them', async () => {
+    await setupVault()
+    const a = await depositToVaultPqc(w, ADMIN, 200_000)
+    const b = await depositToVaultPqc(w, ADMIN, 300_000)
+    await loseThePhone()
+    const internalize = jest.spyOn(w, 'internalizeAction')
+
+    const found = await scanVaultPqc(w, ADMIN, lookup(), 'test')
+
+    expect(found.generation).toBe(1)
+    expect(found.highestIndex).toBe(1)
+    expect(found.outputs).toEqual([
+      { txid: a.txid, vout: 0, satoshis: 200_000, index: 0, verified: false },
+      { txid: b.txid, vout: 0, satoshis: 300_000, index: 1, verified: false }
+    ])
+    expect(w.localVaultPqcOutpoints()).toEqual([`${a.txid}.0`, `${b.txid}.0`].sort())
+    expect(internalize).toHaveBeenCalledTimes(2)
+    const [args, originator] = internalize.mock.calls[0] as [any, string]
+    expect(originator).toBe(ADMIN)
+    expect(args.seekPermission).toBe(false)
+    expect(args.labels).toEqual(['vault', 'vault-pqc'])
+    expect(args.outputs).toEqual([
+      {
+        outputIndex: 0,
+        protocol: 'basket insertion',
+        insertionRemittance: {
+          basket: 'admin vault pqc',
+          customInstructions: JSON.stringify({ v: 1, type: 'PQC', generation: 1, index: 0, createdAt: 0 }),
+          tags: ['vault']
+        }
+      }
+    ])
+    // Nothing is written to the store before a tap.
+    expect(await vaultPqcStore.getMeta()).toBeNull()
+
+    // A second scan reports the same outputs and internalizes nothing again.
+    internalize.mockClear()
+    const again = await scanVaultPqc(w, ADMIN, lookup(), 'test')
+    expect(again.outputs).toEqual(found.outputs)
+    expect(internalize).not.toHaveBeenCalled()
+  })
+
+  test('generations 1 and 2 on chain: the scan returns g=2 and only its outputs', async () => {
+    await setupVault(1)
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    ;(SecureStore as any).__clear()
+    await setupVault(2)
+    const g2 = await depositToVaultPqc(w, ADMIN, 400_000)
+    await loseThePhone()
+
+    const found = await scanVaultPqc(w, ADMIN, lookup(), 'test')
+
+    expect(found.generation).toBe(2)
+    expect(found.highestIndex).toBe(0)
+    expect(found.outputs).toEqual([{ txid: g2.txid, vout: 0, satoshis: 400_000, index: 0, verified: false }])
+    expect(w.localVaultPqcOutpoints()).toEqual([`${g2.txid}.0`])
+  })
+
+  test('no marker on chain: generation 0, nothing found', async () => {
+    const found = await scanVaultPqc(w, ADMIN, lookup(), 'test')
+    expect(found).toMatchObject({ generation: 0, outputs: [], highestIndex: -1 })
+  })
+
+  test('an output whose ECDSA half is not the wallet key is excluded and not internalized; its index still counts', async () => {
+    await setupVault()
+    const a = await depositToVaultPqc(w, ADMIN, 200_000)
+    await loseThePhone()
+    // Index 1: right marker, a lock with another ECDSA hash.
+    plantOnChain(pqcLock(await ecdsaPkHash(1, 7), await wotsHashOf(1, 1)), await markerFor(1, 1))
+    const internalize = jest.spyOn(w, 'internalizeAction')
+
+    const found = await scanVaultPqc(w, ADMIN, lookup(), 'test')
+
+    expect(found.outputs.map(o => o.txid)).toEqual([a.txid])
+    expect(found.highestIndex).toBe(1)
+    expect(internalize).toHaveBeenCalledTimes(1)
+    expect(w.localVaultPqcOutpoints()).toEqual([`${a.txid}.0`])
+  })
+
+  test('spent and unconfirmed outputs are not internalized, but their indices count as used', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    yk.insertKey('K1')
+    await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+    const pending = await depositToVaultPqc(w, ADMIN, 300_000)
+    chain.setConfirmed(pending.txid, false)
+    await loseThePhone()
+
+    const found = await scanVaultPqc(w, ADMIN, lookup(), 'test')
+
+    expect(found.outputs).toEqual([])
+    expect(found.highestIndex).toBe(2)
+    expect(w.localVaultPqcOutpoints()).toEqual([])
+  })
+
+  test('a persistent unclear lookup fails the scan with chain-scan-failed', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    await loseThePhone()
+    const unclear = new Set<string>()
+    for (let i = 1; i <= 30; i++) unclear.add(await markerFor(1, i))
+    const base = fakeChainLookup(chain)
+    const flaky: VaultChainLookup = {
+      ...base,
+      markerHistory: async (hex: string): Promise<MarkerHistory> =>
+        unclear.has(hex) ? { status: 'unknown', reason: 'request-failed', txids: [] } : lookupMarker(base, hex)
+    }
+
+    await expect(scanVaultPqc(w, ADMIN, flaky, 'test')).rejects.toMatchObject({ code: 'chain-scan-failed' })
+  })
+})
+
+describe('verifyRecoveredVaultPqc', () => {
+  test('one tap marks the outputs verified, writes the meta create-only, and the next deposit uses index 2 or higher', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    await depositToVaultPqc(w, ADMIN, 300_000)
+    yk.insertKey('K1')
+    const originalCheck = await yk.otpChallenge('K1', checkChallenge(await deriveVaultId(w as any, ADMIN, 1)))
+    await loseThePhone()
+    await scanVaultPqc(w, ADMIN, lookup(), 'test')
+    yk.insertKey('K2')
+    const before = Date.now()
+
+    const result = await verifyRecoveredVaultPqc(w, ADMIN, 'Hold your key to check the Vault')
+
+    expect(result.outputs.map(o => [o.index, o.verified])).toEqual([
+      [0, true],
+      [1, true]
+    ])
+    const meta = (await vaultPqcStore.getMeta()) as VaultPqcMeta
+    expect(result.meta).toEqual(meta)
+    expect(meta.generation).toBe(1)
+    expect(meta.vaultId).toBe(await deriveVaultId(w as any, ADMIN, 1))
+    expect(meta.check).toBe(originalCheck)
+    expect(meta.keys).toEqual([{ serial: 'K2', nickname: 'Recovered key', enrolledAt: expect.any(Number) }])
+    expect(meta.keys[0].enrolledAt).toBeGreaterThanOrEqual(before)
+    expect(meta.createdAt).toBeGreaterThanOrEqual(before)
+    // nextIndex = highestIndex + 1 = 2, then the pool is refilled to 20 from it.
+    expect(meta.pool.map(p => p.index)).toEqual(Array.from({ length: 20 }, (_, k) => 2 + k))
+    expect(meta.nextIndex).toBe(22)
+    expect(meta.pool[0].wotsPublicKeyHash).toBe(await wotsHashOf(1, 2))
+    expect(await verifyVaultPqcMetaTag(w as any, ADMIN, meta, scope, await vaultPqcStore.getMetaTag())).toBe(true)
+    expect(await vaultPqcSerialRegistry.has('K2')).toBe(true)
+
+    const next = await depositToVaultPqc(w, ADMIN, 250_000)
+    expect(next.index).toBeGreaterThanOrEqual(2)
+
+    // The unchanged withdraw path spends recovered and new outputs alike.
+    yk.insertKey('K2')
+    await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+    expect(w.localVaultPqcOutpoints()).toEqual([])
+  })
+
+  test('a key with another secret: refused (pqc-check-mismatch) and no meta written', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    await loseThePhone()
+    await scanVaultPqc(w, ADMIN, lookup(), 'test')
+    yk.insertKey('K3')
+
+    await expect(verifyRecoveredVaultPqc(w, ADMIN, 'Check')).rejects.toMatchObject({ code: 'pqc-check-mismatch' })
+    expect(await vaultPqcStore.getMeta()).toBeNull()
+    expect(await vaultPqcSerialRegistry.has('K3')).toBe(false)
+  })
+
+  test('one found lock whose WOTS+ half does not recompute: refused and no meta written', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    await loseThePhone()
+    // Index 1: the wallet's ECDSA half (passes the scan), a foreign WOTS+ hash.
+    plantOnChain(pqcLock(await ecdsaPkHash(1, 1), 'ab'.repeat(20)), await markerFor(1, 1))
+    const found = await scanVaultPqc(w, ADMIN, lookup(), 'test')
+    expect(found.outputs.map(o => o.index)).toEqual([0, 1])
+    yk.insertKey('K1')
+
+    await expect(verifyRecoveredVaultPqc(w, ADMIN, 'Check')).rejects.toMatchObject({ code: 'pqc-check-mismatch' })
+    expect(await vaultPqcStore.getMeta()).toBeNull()
+  })
+
+  test('a meta already exists: refused (pqc-exists) before any tap, the meta unchanged', async () => {
+    const meta = await setupVault()
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    const challenge = jest.spyOn(yk, 'otpChallenge')
+    const stored = await vaultPqcStore.getMeta()
+    yk.insertKey('K1')
+
+    await expect(verifyRecoveredVaultPqc(w, ADMIN, 'Check')).rejects.toMatchObject({ code: 'pqc-exists' })
+    expect(challenge).not.toHaveBeenCalled()
+    expect(await vaultPqcStore.getMeta()).toEqual(stored)
+    expect(stored?.vaultId).toBe(meta.vaultId)
+  })
+
+  test('a meta written during the tap: the create-only write refuses (pqc-exists) and keeps it', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    const raced = (await vaultPqcStore.getMeta()) as VaultPqcMeta
+    await loseThePhone()
+    await scanVaultPqc(w, ADMIN, lookup(), 'test')
+    yk.insertKey('K1')
+    // A concurrent setup stores its meta while the recovery tap runs.
+    const real = yk.otpChallenge.bind(yk)
+    let written = false
+    jest.spyOn(yk, 'otpChallenge').mockImplementation(async (serial: string, hex: string) => {
+      if (!written) {
+        written = true
+        await vaultPqcStore.writeMeta(vaultPqcStore.captureScopeToken(), raced, tagger)
+      }
+      return real(serial, hex)
+    })
+
+    await expect(verifyRecoveredVaultPqc(w, ADMIN, 'Check')).rejects.toMatchObject({ code: 'pqc-exists' })
+    expect(await vaultPqcStore.getMeta()).toEqual(raced)
+  })
+
+  test('nothing unspent on chain to check a key against: refused (vault-empty) and no meta written', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    yk.insertKey('K1')
+    await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+    await loseThePhone()
+    yk.insertKey('K1')
+
+    await expect(verifyRecoveredVaultPqc(w, ADMIN, 'Check')).rejects.toMatchObject({ code: 'vault-empty' })
+    expect(await vaultPqcStore.getMeta()).toBeNull()
+  })
+})

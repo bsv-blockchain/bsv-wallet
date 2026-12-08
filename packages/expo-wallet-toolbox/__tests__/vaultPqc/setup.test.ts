@@ -285,6 +285,34 @@ describe('setupVaultPqc', () => {
     expect(begin).not.toHaveBeenCalled()
   })
 
+  test('a meta stored during setup: the final create-only write refuses (pqc-exists) and keeps it', async () => {
+    const raced = {
+      v: 1 as const,
+      vaultId: 'cd'.repeat(32),
+      generation: 1,
+      createdAt: 1_700_000_000_000,
+      keys: [{ serial: 'Z', nickname: 'other', enrolledAt: 1 }],
+      check: 'ef'.repeat(40),
+      nextIndex: 1,
+      pool: [{ index: 0, wotsPublicKeyHash: '00'.repeat(20) }]
+    }
+    const events: VaultPqcSetupEvent[] = []
+    const next = presentNextKey(m, events)
+    const onProgress = async (e: VaultPqcSetupEvent) => {
+      next(e)
+      if (e.type === 'saving') {
+        await vaultPqcStore.writeMeta(vaultPqcStore.captureScopeToken(), raced, async () => 'tag')
+      }
+    }
+
+    await expect(setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], onProgress)).rejects.toMatchObject({
+      code: 'pqc-exists'
+    })
+    expect(await vaultPqcStore.getMeta()).toEqual(raced)
+    expect(await vaultPqcSerialRegistry.has('A')).toBe(false)
+    expect(events.some(e => e.type === 'saving')).toBe(true)
+  })
+
   test('takes the generation after the highest one with markers on chain', async () => {
     setVaultChainLookup(lookupWith(new Set([await markerScript(1)])))
     const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))

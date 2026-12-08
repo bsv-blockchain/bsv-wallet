@@ -268,6 +268,34 @@ describe('vaultPqcStore', () => {
   })
 })
 
+describe('vaultPqcStore.createMeta', () => {
+  it('writes the meta and tag and records the serials when no meta exists', async () => {
+    await vaultPqcSerialRegistry.clearAll()
+    const token = vaultPqcStore.captureScopeToken()
+    const meta = makeMeta()
+    await vaultPqcStore.createMeta(token, meta, tagger)
+    expect(await vaultPqcStore.getMeta(token)).toEqual(meta)
+    expect(await verifyVaultPqcMetaTag(wallet, ADMIN, meta, SCOPE, await vaultPqcStore.getMetaTag(token))).toBe(true)
+    expect(await vaultPqcSerialRegistry.has('K1')).toBe(true)
+    expect(await vaultPqcSerialRegistry.has('K2')).toBe(true)
+  })
+
+  it('refuses with pqc-exists when a meta exists, leaving meta, tag and registry untouched', async () => {
+    await vaultPqcSerialRegistry.clearAll()
+    const token = vaultPqcStore.captureScopeToken()
+    const existing = makeMeta({ keys: [{ serial: 'K9', nickname: 'nine', enrolledAt: 9 }] })
+    await vaultPqcStore.writeMeta(token, existing, tagger)
+    const tag = await vaultPqcStore.getMetaTag(token)
+    const t = jest.fn(tagger)
+
+    await expect(vaultPqcStore.createMeta(token, makeMeta(), t)).rejects.toMatchObject({ code: 'pqc-exists' })
+    expect(t).not.toHaveBeenCalled()
+    expect(await vaultPqcStore.getMeta(token)).toEqual(existing)
+    expect(await vaultPqcStore.getMetaTag(token)).toBe(tag)
+    expect(await vaultPqcSerialRegistry.has('K1')).toBe(false)
+  })
+})
+
 describe('tag tamper matrix', () => {
   const base = makeMeta()
   const k = (serial: string) => ({ serial, nickname: 'n', enrolledAt: 1 })

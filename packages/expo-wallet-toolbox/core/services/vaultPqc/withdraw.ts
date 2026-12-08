@@ -492,8 +492,9 @@ export async function resolveHeldVaultPqcWithdrawal(
 }
 
 /** Salts for the indices that bring the pool back to VAULT_PQC_POOL_SIZE,
- * contiguous from nextIndex. Derived before a tap so the tap only answers. */
-async function refillSaltsFor(
+ * contiguous from nextIndex. Derived before a tap so the tap only answers.
+ * Also used by chain recovery (recovery.ts) for the recovered Vault's pool. */
+export async function refillSaltsFor(
   w: VaultPqcDepositWallet,
   admin: string,
   meta: VaultPqcMeta
@@ -507,7 +508,7 @@ async function refillSaltsFor(
 }
 
 /** In a tap: the WOTS+ public-key hash for each salt. Only the hash is kept. */
-async function answerRefill(tap: PqcTap, salts: { index: number; salt: string }[]): Promise<VaultPqcPoolEntry[]> {
+export async function answerRefill(tap: PqcTap, salts: { index: number; salt: string }[]): Promise<VaultPqcPoolEntry[]> {
   const entries: VaultPqcPoolEntry[] = []
   for (const { index, salt } of salts) {
     const keys = wotsKeysFromM(await tap.challenge(salt))

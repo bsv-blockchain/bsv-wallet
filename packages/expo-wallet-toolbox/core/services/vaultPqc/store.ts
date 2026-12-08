@@ -271,6 +271,21 @@ export const vaultPqcStore = {
   },
 
   /**
+   * Create-only write (setup and chain recovery): refuses with `pqc-exists`
+   * when a meta is already stored, checked inside the mutation queue so a
+   * concurrent setup or recovery can never overwrite the other's Vault.
+   */
+  async createMeta(token: VaultScopeToken, meta: VaultPqcMeta, tagger: VaultPqcMetaTagger): Promise<void> {
+    return enqueueMutation(async () => {
+      if ((await readMeta(token)) !== null) {
+        throw new VaultError('pqc-exists', 'This wallet already has a Post-quantum Vault')
+      }
+      await writeMetaAndTag(token, meta, tagger)
+      for (const key of meta.keys) await vaultPqcSerialRegistry.record(key.serial)
+    })
+  },
+
+  /**
    * Removes the lowest-index pool entry and returns it with the meta as now
    * stored. `expected` is the meta snapshot the caller authenticated; the
    * stored meta must still equal it, so a meta replaced in storage is never
