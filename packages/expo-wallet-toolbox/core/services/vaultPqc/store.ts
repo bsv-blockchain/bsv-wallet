@@ -313,14 +313,18 @@ export const vaultPqcStore = {
     })
   },
 
-  /** Appends fresh entries and moves nextIndex past them. */
+  /** Appends fresh entries, moves nextIndex past them and returns the meta as
+   * now stored. `expected` is the caller's authenticated snapshot, as for
+   * takePoolEntry. */
   async addPoolEntries(
     token: VaultScopeToken,
     entries: readonly VaultPqcPoolEntry[],
+    expected: VaultPqcMeta,
     tagger: VaultPqcMetaTagger
-  ): Promise<void> {
+  ): Promise<VaultPqcMeta> {
     return enqueueMutation(async () => {
       const meta = await requireMeta(token)
+      requireAuthenticatedSnapshot(meta, expected)
       // Recovery scans indices without gaps, so new entries run on from nextIndex.
       entries.forEach((e, i) => {
         if (!isPoolEntry(e) || e.index !== meta.nextIndex + i) {
@@ -328,7 +332,9 @@ export const vaultPqcStore = {
         }
       })
       const nextIndex = meta.nextIndex + entries.length
-      await writeMetaAndTag(token, { ...meta, nextIndex, pool: [...meta.pool, ...entries] }, tagger)
+      const next = { ...meta, nextIndex, pool: sortedPool([...meta.pool, ...entries]) }
+      await writeMetaAndTag(token, next, tagger)
+      return next
     })
   },
 

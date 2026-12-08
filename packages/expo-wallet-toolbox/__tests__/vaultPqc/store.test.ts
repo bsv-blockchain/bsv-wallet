@@ -168,31 +168,47 @@ describe('vaultPqcStore', () => {
   it('adds pool entries and moves nextIndex past them', async () => {
     const token = vaultPqcStore.captureScopeToken()
     await vaultPqcStore.writeMeta(token, makeMeta(), tagger)
-    await vaultPqcStore.addPoolEntries(
+    const returned = await vaultPqcStore.addPoolEntries(
       token,
       [3, 4].map(i => ({ index: i, wotsPublicKeyHash: h40(i) })),
+      (await vaultPqcStore.getMeta(token))!,
       tagger
     )
     const meta = (await vaultPqcStore.getMeta(token))!
+    expect(returned).toEqual(meta)
     expect(meta.nextIndex).toBe(5)
     expect(meta.pool.map(p => p.index)).toEqual([0, 1, 2, 3, 4])
     expect(await verifyVaultPqcMetaTag(wallet, ADMIN, meta, SCOPE, await vaultPqcStore.getMetaTag(token))).toBe(true)
     await expect(
-      vaultPqcStore.addPoolEntries(token, [{ index: 4, wotsPublicKeyHash: h40(4) }], tagger)
+      vaultPqcStore.addPoolEntries(token, [{ index: 4, wotsPublicKeyHash: h40(4) }], meta, tagger)
     ).rejects.toMatchObject({ code: 'template-invalid' })
+  })
+
+  it('refuses to add pool entries when the stored meta differs from the snapshot', async () => {
+    const token = vaultPqcStore.captureScopeToken()
+    await vaultPqcStore.writeMeta(token, makeMeta(), tagger)
+    const stale = makeMeta({ pool: [] })
+    await expect(
+      vaultPqcStore.addPoolEntries(token, [{ index: 3, wotsPublicKeyHash: h40(3) }], stale, tagger)
+    ).rejects.toMatchObject({
+      code: 'template-invalid',
+      message: 'Vault metadata changed after authentication; reload and retry'
+    })
+    expect((await vaultPqcStore.getMeta(token))!.nextIndex).toBe(3)
   })
 
   it('rejects non-contiguous pool additions', async () => {
     const token = vaultPqcStore.captureScopeToken()
     await vaultPqcStore.writeMeta(token, makeMeta(), tagger)
     const e = (i: number) => ({ index: i, wotsPublicKeyHash: h40(i) })
-    await expect(vaultPqcStore.addPoolEntries(token, [e(4)], tagger)).rejects.toMatchObject({
+    const snap = (await vaultPqcStore.getMeta(token))!
+    await expect(vaultPqcStore.addPoolEntries(token, [e(4)], snap, tagger)).rejects.toMatchObject({
       code: 'template-invalid'
     })
-    await expect(vaultPqcStore.addPoolEntries(token, [e(3), e(5)], tagger)).rejects.toMatchObject({
+    await expect(vaultPqcStore.addPoolEntries(token, [e(3), e(5)], snap, tagger)).rejects.toMatchObject({
       code: 'template-invalid'
     })
-    await expect(vaultPqcStore.addPoolEntries(token, [e(4), e(3)], tagger)).rejects.toMatchObject({
+    await expect(vaultPqcStore.addPoolEntries(token, [e(4), e(3)], snap, tagger)).rejects.toMatchObject({
       code: 'template-invalid'
     })
     expect((await vaultPqcStore.getMeta(token))!.nextIndex).toBe(3)

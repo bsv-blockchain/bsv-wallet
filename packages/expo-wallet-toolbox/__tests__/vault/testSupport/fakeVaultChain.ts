@@ -40,6 +40,11 @@ import type { VaultChainLookup } from '../../../core/services/vault/markerLookup
  * test. */
 const FEE = 500
 
+/** Baskets this fake keeps: R1Comb's and the Post-quantum Vault's. */
+const R1C_BASKET = 'admin vault'
+const PQC_BASKET = 'admin vault pqc'
+const isVaultBasket = (basket: string | undefined): basket is string => basket === R1C_BASKET || basket === PQC_BASKET
+
 interface StoredOutput {
   satoshis: number
   lockingScript: string
@@ -141,7 +146,8 @@ interface PendingTx {
 export class FakeVaultWallet implements VaultWallet {
   readonly crypto: CompletedProtoWallet
   private readonly chain: FakeChain
-  /** outpoint ("txid.vout") -> stored output, for the 'admin vault' basket only. */
+  /** outpoint ("txid.vout") -> stored output, for the 'admin vault' and
+   * 'admin vault pqc' baskets (each output records its own basket). */
   private basket = new Map<string, StoredOutput>()
   private sourceTxByTxid = new Map<string, Transaction>()
   private pendingByReference = new Map<string, PendingTx>()
@@ -163,12 +169,23 @@ export class FakeVaultWallet implements VaultWallet {
   }
 
   hasLocalVaultOutputs(): boolean {
-    return this.basket.size > 0
+    return [...this.basket.values()].some(o => o.basket !== PQC_BASKET)
   }
 
   /** Outpoints ("txid.vout") currently in the 'admin vault' basket. */
   localVaultOutpoints(): string[] {
-    return [...this.basket.keys()].sort()
+    return [...this.basket.entries()]
+      .filter(([, o]) => o.basket !== PQC_BASKET)
+      .map(([outpoint]) => outpoint)
+      .sort()
+  }
+
+  /** Outpoints ("txid.vout") currently in the 'admin vault pqc' basket. */
+  localVaultPqcOutpoints(): string[] {
+    return [...this.basket.entries()]
+      .filter(([, o]) => o.basket === PQC_BASKET)
+      .map(([outpoint]) => outpoint)
+      .sort()
   }
 
   // ── crypto passthroughs (real) ─────────────────────────────────────────
@@ -217,14 +234,18 @@ export class FakeVaultWallet implements VaultWallet {
     return {}
   }
 
-  // ── listOutputs: the 'admin vault' basket only ─────────────────────────
+  // ── listOutputs: the 'admin vault' and 'admin vault pqc' baskets ───────
   async listOutputs(args: any): Promise<{
     outputs: { outpoint: string; satoshis: number; customInstructions?: string; lockingScript?: string }[]
     totalOutputs?: number
     BEEF?: number[]
   }> {
-    if (args?.basket !== 'admin vault') return { outputs: [], totalOutputs: 0 }
-    const entries = [...this.basket.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    if (!isVaultBasket(args?.basket)) return { outputs: [], totalOutputs: 0 }
+    // Rows without the PQC basket are R1Comb's, as before the PQC basket existed.
+    const wanted = (o: StoredOutput) => (args.basket === PQC_BASKET ? o.basket === PQC_BASKET : o.basket !== PQC_BASKET)
+    const entries = [...this.basket.entries()]
+      .filter(([, o]) => wanted(o))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     const offset = args.offset ?? 0
     const limit = args.limit ?? entries.length
     const page = entries.slice(offset, offset + limit)
@@ -369,13 +390,13 @@ export class FakeVaultWallet implements VaultWallet {
       if (sourceTxid) this.basket.delete(`${sourceTxid}.${input.sourceOutputIndex}`)
     }
     explicitMeta.forEach((meta, index) => {
-      if (meta.basket !== 'admin vault') return
+      if (!isVaultBasket(meta.basket)) return
       const output = tx.outputs[index]
       this.basket.set(`${txid}.${index}`, {
         satoshis: output.satoshis!,
         lockingScript: output.lockingScript.toHex(),
         customInstructions: meta.customInstructions,
-        basket: 'admin vault',
+        basket: meta.basket,
         tags: meta.tags ?? [],
         spendable: true
       })

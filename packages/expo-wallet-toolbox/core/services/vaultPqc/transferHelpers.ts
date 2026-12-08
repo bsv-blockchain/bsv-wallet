@@ -6,8 +6,11 @@
  * defaultPrivateBackupEnabled, requirePrivateBackup,
  * requireReleasedHeldTransaction, validateDepositPlan, isStandardP2PKH,
  * scanVaultActions, PENDING_ACTION_STATUSES, BROADCAST_ACTION_STATUSES and the
- * VaultOutputSpec / CreateActionResult shapes. Behaviour is unchanged, with
- * these differences:
+ * VaultOutputSpec / CreateActionResult shapes; for the withdrawal also
+ * canonicalVaultOutpoint, sameOutpoint, scanVaultOutputPages,
+ * requireWithdrawalAmount, VAULT_MAX_IMPLICIT_CHANGE and
+ * validateSignableVaultPlan (as validateSignableSpendPlan) with the
+ * ListOutputsResult shape. Behaviour is unchanged, with these differences:
  * - validateDepositPlan pins any number of leading outputs (the Post-quantum
  *   deposit pins two: vault and marker; R1Comb pins three).
  * - withVaultMutation has its own queue, so Post-quantum operations are
@@ -15,6 +18,11 @@
  *   different basket and different metadata).
  * - scanVaultActions asserts the Post-quantum store scope, lists the
  *   'vault-pqc' label by default, and has no failed-actions pass.
+ * - scanVaultOutputPages lists the basket it is given (the Post-quantum
+ *   basket) and asserts the Post-quantum store scope.
+ * - validateSignableSpendPlan takes the selected inputs, the explicit outputs
+ *   and the unlock length (VAULT_PQC_UNLOCK_LEN) instead of an R1Comb
+ *   selection, plan and R1C_UNLOCK_LEN.
  * Keep the copies in step with transfers.ts when its originals change.
  */
 import { LockingScript, Transaction } from '@bsv/sdk'
@@ -37,6 +45,17 @@ export interface VaultOutputSpec {
   basket?: string
   customInstructions?: string
   tags?: string[]
+}
+
+export interface ListOutputsResult {
+  outputs: {
+    outpoint: string
+    satoshis: number
+    customInstructions?: string
+    lockingScript?: string
+  }[]
+  totalOutputs?: number
+  BEEF?: number[]
 }
 
 export interface CreateActionResult {
@@ -276,5 +295,221 @@ export async function scanVaultActions(
       continue
     }
     if (actions.length < pageSize) break
+  }
+}
+
+// ── withdrawal ──────────────────────────────────────────────────────────
+
+const VAULT_LIST_PAGE = 64
+
+/** Accept the two outpoint separators used by wallet surfaces and keep one
+ * canonical spelling (lowercase txid, decimal vout, '.'). */
+export function canonicalVaultOutpoint(outpoint: string): string {
+  const match = /^([0-9a-fA-F]{64})[.:](0|[1-9][0-9]*)$/.exec(outpoint)
+  if (!match) throw new VaultError('no-transaction', `Vault output has invalid outpoint ${outpoint}`)
+  const vout = Number(match[2])
+  if (!Number.isSafeInteger(vout)) {
+    throw new VaultError('no-transaction', `Vault output has invalid outpoint ${outpoint}`)
+  }
+  return `${match[1].toLowerCase()}.${vout}`
+}
+
+/** One outpoint spelling. The toolbox writes `txid:vout` into error text and
+ * `txid.vout` into outpoint fields; both mean the same coin. */
+export const sameOutpoint = (outpoint: string): string => outpoint.trim().toLowerCase().replace(':', '.')
+
+/** Page the entire basket with authenticated pagination (stable total, no
+ * repeated rows), handing each page to `onPage`. */
+export async function scanVaultOutputPages(
+  w: VaultWallet,
+  adminOriginator: string,
+  basket: string,
+  include: 'locking scripts' | 'entire transactions',
+  onPage: (outputs: ListOutputsResult['outputs'], page: ListOutputsResult) => void | Promise<void>,
+  scopeToken: VaultScopeToken
+): Promise<number> {
+  const seen = new Set<string>()
+  let offset = 0
+  let expectedTotal: number | undefined
+  for (;;) {
+    vaultPqcStore.assertScope(scopeToken)
+    const page = (await w.listOutputs(
+      { basket, include, includeCustomInstructions: true, limit: VAULT_LIST_PAGE, offset },
+      adminOriginator
+    )) as ListOutputsResult
+    vaultPqcStore.assertScope(scopeToken)
+    if (!page || !Array.isArray(page.outputs)) {
+      throw new VaultError('no-transaction', 'Vault output listing returned an invalid page')
+    }
+    if (page.outputs.length > VAULT_LIST_PAGE) {
+      throw new VaultError('no-transaction', 'Vault output listing exceeded its requested page size')
+    }
+    if (page.totalOutputs !== undefined) {
+      if (!Number.isSafeInteger(page.totalOutputs) || page.totalOutputs < 0) {
+        throw new VaultError('no-transaction', 'Vault output listing returned an invalid total')
+      }
+      if (expectedTotal !== undefined && expectedTotal !== page.totalOutputs) {
+        throw new VaultError('no-transaction', 'Vault output listing changed while it was being read')
+      }
+      expectedTotal = page.totalOutputs
+    } else if (expectedTotal !== undefined) {
+      throw new VaultError('no-transaction', 'Vault output listing dropped its total while it was being read')
+    }
+    const outputs: ListOutputsResult['outputs'] = []
+    for (const rawOutput of page.outputs) {
+      const canonicalOutpoint = canonicalVaultOutpoint(rawOutput.outpoint)
+      if (seen.has(canonicalOutpoint)) {
+        throw new VaultError('no-transaction', `Vault output listing repeated ${rawOutput.outpoint}`)
+      }
+      seen.add(canonicalOutpoint)
+      outputs.push({ ...rawOutput, outpoint: canonicalOutpoint })
+    }
+    await onPage(outputs, page)
+    if (page.outputs.length === 0) {
+      if (expectedTotal !== undefined && offset < expectedTotal) {
+        throw new VaultError('no-transaction', 'Vault output listing made no progress before its reported total')
+      }
+      break
+    }
+    offset += page.outputs.length
+    if (expectedTotal !== undefined) {
+      if (offset > expectedTotal)
+        throw new VaultError('no-transaction', 'Vault output listing exceeded its reported total')
+      if (offset === expectedTotal) break
+      continue
+    }
+    if (page.outputs.length < VAULT_LIST_PAGE) break
+  }
+  return offset
+}
+
+/** Cheapest refusal first: NaN, 0, negatives and fractions are refused. */
+export function requireWithdrawalAmount(amount: number | 'all'): void {
+  if (amount !== 'all' && (!Number.isSafeInteger(amount) || amount <= 0)) {
+    throw new VaultError('below-dust', 'Withdrawal amount must be a positive integer number of satoshis')
+  }
+}
+
+/** How many implicit default-basket change outputs a vault spend may carry
+ * (the toolbox's maxChangeOutputsPerTransaction). */
+export const VAULT_MAX_IMPLICIT_CHANGE = 8
+
+/** A selected vault input with its authenticated source. */
+export interface SignableSpendInput {
+  outpoint: string
+  satoshis: number
+  lockingScript: LockingScript
+}
+
+/**
+ * Validate the wallet's proposed spend before any signature: exactly the
+ * selected inputs with their authenticated sources, the explicit outputs
+ * byte-exact at the leading indices, at most VAULT_MAX_IMPLICIT_CHANGE
+ * standard P2PKH change outputs after them, and a fee under the safety
+ * ceiling (unsigned size plus `unlockLen` per input).
+ */
+export function validateSignableSpendPlan(
+  tx: Transaction,
+  selected: readonly SignableSpendInput[],
+  outputs: readonly VaultOutputSpec[],
+  unlockLen: number
+): void {
+  const selectedByOutpoint = new Map<string, SignableSpendInput>()
+  for (const input of selected) {
+    const canonical = sameOutpoint(input.outpoint)
+    if (selectedByOutpoint.has(canonical)) {
+      throw new VaultError('no-transaction', `Duplicate selected vault input ${input.outpoint}`)
+    }
+    selectedByOutpoint.set(canonical, input)
+  }
+  if (tx.inputs.length !== selectedByOutpoint.size) {
+    throw new VaultError('no-transaction', 'Signable transaction changed the approved vault input set')
+  }
+
+  const seen = new Set<string>()
+  let inputValue = 0
+  for (const input of tx.inputs) {
+    const txid = (input.sourceTXID ?? input.sourceTransaction?.id('hex'))?.toLowerCase()
+    const vout = input.sourceOutputIndex
+    if (!txid || !Number.isSafeInteger(vout) || vout < 0) {
+      throw new VaultError('no-transaction', 'Signable transaction contains an invalid input outpoint')
+    }
+    const outpoint = `${txid}.${vout}`
+    const approved = selectedByOutpoint.get(outpoint)
+    if (!approved || seen.has(outpoint)) {
+      throw new VaultError(
+        'no-transaction',
+        `Signable transaction contains an unapproved or duplicate input ${outpoint}`
+      )
+    }
+    const source = input.sourceTransaction?.outputs[vout]
+    if (
+      !source ||
+      source.satoshis !== approved.satoshis ||
+      source.lockingScript.toHex() !== approved.lockingScript.toHex()
+    ) {
+      throw new VaultError('no-transaction', `Signable input ${outpoint} changed its authenticated source`)
+    }
+    seen.add(outpoint)
+    inputValue += approved.satoshis
+    if (!Number.isSafeInteger(inputValue)) throw new VaultError('no-transaction', 'Vault input value overflow')
+  }
+  if (seen.size !== selectedByOutpoint.size) {
+    throw new VaultError('no-transaction', 'Signable transaction omitted an approved vault input')
+  }
+
+  let explicitValue = 0
+  for (let i = 0; i < outputs.length; i++) {
+    const expected = outputs[i]
+    const actual = tx.outputs[i]
+    const actualSatoshis = actual?.satoshis
+    if (
+      !actual ||
+      typeof actualSatoshis !== 'number' ||
+      !Number.isSafeInteger(actualSatoshis) ||
+      actualSatoshis < 0 ||
+      actualSatoshis !== expected.satoshis ||
+      actual.lockingScript.toHex() !== expected.lockingScript
+    ) {
+      throw new VaultError('no-transaction', `Signable transaction changed approved output ${i}`)
+    }
+    explicitValue += expected.satoshis
+    if (!Number.isSafeInteger(explicitValue)) throw new VaultError('no-transaction', 'Approved output value overflow')
+  }
+
+  const implicit = tx.outputs.slice(outputs.length)
+  if (implicit.length > VAULT_MAX_IMPLICIT_CHANGE) {
+    throw new VaultError('no-transaction', 'Signable transaction injected an unexpected output')
+  }
+  let implicitValue = 0
+  for (const change of implicit) {
+    const changeSatoshis = change.satoshis
+    if (
+      typeof changeSatoshis !== 'number' ||
+      !Number.isSafeInteger(changeSatoshis) ||
+      changeSatoshis <= 0 ||
+      !isStandardP2PKH(change.lockingScript)
+    ) {
+      throw new VaultError('no-transaction', 'Signable transaction has invalid implicit wallet change')
+    }
+    implicitValue += changeSatoshis
+    if (!Number.isSafeInteger(implicitValue)) {
+      throw new VaultError('no-transaction', 'Implicit change value overflow')
+    }
+  }
+
+  if (explicitValue > inputValue || implicitValue > inputValue - explicitValue) {
+    throw new VaultError('no-transaction', 'Signable transaction outputs exceed approved vault inputs')
+  }
+  const fee = inputValue - explicitValue - implicitValue
+  // Empty unlock placeholders understate final size. Add the maximum unlocks,
+  // then allow twice the wallet's normal 100 sat/kB policy rate.
+  const signedSizeCeiling = tx.toBinary().length + selected.length * unlockLen
+  const maxFee = Math.max(200, Math.ceil(signedSizeCeiling / 1000) * 200)
+  if (!Number.isSafeInteger(fee) || fee < 0 || fee > maxFee) {
+    throw new VaultError('no-transaction', `Signable transaction fee ${fee} exceeds the Vault safety ceiling ${maxFee}`)
+  }
+  if (implicit.length === 0 && inputValue - explicitValue > maxFee) {
+    throw new VaultError('no-transaction', 'Signable transaction omitted expected wallet change')
   }
 }

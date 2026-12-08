@@ -1,0 +1,497 @@
+/**
+ * Post-quantum Vault withdraw: one tap, then per input the OTP value m_i, the
+ * lock recompute, the wallet's ECDSA signature and the WOTS+ signature; strict
+ * Spend of every input before signAction; a remainder re-lock with a marker;
+ * the pool refill in the same tap. Deposits are made with depositToVaultPqc
+ * against FakeVaultWallet, and the YubiKey is a MockYubiKey preset to the
+ * Vault's OTP secrets, so every lock and unlock here is real.
+ */
+jest.mock('@react-native-async-storage/async-storage', () => {
+  const store: Record<string, string> = {}
+  return {
+    __esModule: true,
+    default: {
+      getItem: async (k: string) => store[k] ?? null,
+      setItem: async (k: string, v: string) => {
+        store[k] = v
+      },
+      removeItem: async (k: string) => {
+        delete store[k]
+      },
+      getAllKeys: async () => Object.keys(store),
+      multiRemove: async (keys: string[]) => {
+        for (const k of keys) delete store[k]
+      },
+      clear: async () => {
+        for (const k of Object.keys(store)) delete store[k]
+      }
+    }
+  }
+})
+jest.mock('expo-secure-store', () => {
+  const store: Record<string, string> = {}
+  return {
+    WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'wutdo',
+    getItemAsync: jest.fn(async (k: string) => store[k] ?? null),
+    setItemAsync: jest.fn(async (k: string, v: string) => {
+      store[k] = v
+    }),
+    deleteItemAsync: jest.fn(async (k: string) => {
+      delete store[k]
+    }),
+    __clear: () => {
+      for (const k of Object.keys(store)) delete store[k]
+    }
+  }
+})
+// transfers.ts (imported for its exported constants) loads the R1Comb ceremony.
+jest.mock('../../core/services/vault/ceremonyHost', () => ({
+  requestVaultSigner: jest.fn(),
+  noteVaultProgress: jest.fn(),
+  openVaultSignerSession: jest.fn()
+}))
+jest.mock('../../core/toolboxConfig', () => ({
+  getBackupUrl: jest.fn(() => 'https://backup.example'),
+  isVaultEnabled: jest.fn(() => true),
+  isVaultAvailable: jest.fn(() => true)
+}))
+jest.mock('../../core/backup/preference', () => ({
+  isBackupPushEnabled: jest.fn(async () => true)
+}))
+
+import * as SecureStore from 'expo-secure-store'
+import { Hash, LockingScript, P2PKH, PublicKey, Transaction, Utils } from '@bsv/sdk'
+import { setMockDriver } from '../../core/services/vault/driver'
+import { MockYubiKey } from '../../core/services/vault/mockYubiKey'
+import { R1C_VERIFY_FLAGS, verifyVaultInput } from '../../core/services/vault/r1comb'
+import { getVaultBalance } from '../../core/services/vault/transfers'
+import { vaultStore } from '../../core/services/vault/vaultStore'
+import { FakeChain, FakeVaultWallet } from '../vault/testSupport/fakeVaultChain'
+import { depositToVaultPqc } from '../../core/services/vaultPqc/deposit'
+import {
+  checkChallenge,
+  deriveSalt,
+  deriveVaultId,
+  markerKeyId,
+  VAULT_PQC_KEY_PROTOCOL,
+  VAULT_PQC_MARKER_PROTOCOL,
+  wotsKeysFromM
+} from '../../core/services/vaultPqc/derive'
+import { computeVaultPqcMetaTag, verifyVaultPqcMetaTag } from '../../core/services/vaultPqc/metaAuthority'
+import { vaultPqcStore, type VaultPqcMeta } from '../../core/services/vaultPqc/store'
+import { PostQuantumWallet, VAULT_PQC_UNLOCK_LEN } from '../../core/services/vaultPqc/template'
+import { withdrawFromVaultPqc } from '../../core/services/vaultPqc/withdraw'
+
+const ADMIN = 'admin.test'
+const PRIMARY = Array.from({ length: 32 }, (_, k) => (k * 17 + 3) & 0xff)
+const GENERATION = 1
+const CREATED_AT = 1_700_000_000_000
+const SECRET_1 = '0b'.repeat(20)
+const SECRET_2 = '0c'.repeat(20)
+
+let w: FakeVaultWallet
+let chain: FakeChain
+let yk: MockYubiKey
+let scope: { identityKey: string; chain: 'test' }
+let vaultId: string
+const tagger = (m: VaultPqcMeta) => computeVaultPqcMetaTag(w as any, ADMIN, m, scope)
+
+/** The key's answer for index i: what a tap gives for salt_i. */
+async function mOf(i: number, serial = 'K1'): Promise<string> {
+  const salt = Utils.toHex(await deriveSalt(w as any, ADMIN, vaultId, i))
+  yk.insertKey(serial)
+  return yk.otpChallenge(serial, salt)
+}
+
+async function wotsHashOf(i: number): Promise<string> {
+  return Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(wotsKeysFromM(await mOf(i)).publicKey))
+}
+
+/** A Vault whose check value and pool come from K1's real answers. K1 and K2
+ * share the secret; K3 is listed but holds another secret. */
+async function setupVault(poolSize = 20): Promise<VaultPqcMeta> {
+  vaultId = await deriveVaultId(w as any, ADMIN, GENERATION)
+  yk.insertKey('K1')
+  const check = await yk.otpChallenge('K1', checkChallenge(vaultId))
+  const pool = []
+  for (let i = 0; i < poolSize; i++) pool.push({ index: i, wotsPublicKeyHash: await wotsHashOf(i) })
+  const meta: VaultPqcMeta = {
+    v: 1,
+    vaultId,
+    generation: GENERATION,
+    createdAt: CREATED_AT,
+    keys: [
+      { serial: 'K1', nickname: 'one', enrolledAt: 1 },
+      { serial: 'K2', nickname: 'two', enrolledAt: 2 },
+      { serial: 'K3', nickname: 'other', enrolledAt: 3 }
+    ],
+    check,
+    nextIndex: poolSize,
+    pool
+  }
+  await vaultPqcStore.writeMeta(vaultPqcStore.captureScopeToken(), meta, tagger)
+  return meta
+}
+
+const currentMeta = async () => (await vaultPqcStore.getMeta()) as VaultPqcMeta
+
+async function ecdsaPk(i: number): Promise<string> {
+  return (
+    await w.crypto.getPublicKey({
+      protocolID: [...VAULT_PQC_KEY_PROTOCOL],
+      keyID: `${GENERATION}-${i}`,
+      counterparty: 'self'
+    })
+  ).publicKey
+}
+
+async function lockFor(i: number, wotsHashHex?: string): Promise<string> {
+  const lock = new PostQuantumWallet().lock(
+    Hash.hash160(Utils.toArray(await ecdsaPk(i), 'hex') as number[]),
+    Utils.toArray(wotsHashHex ?? (await wotsHashOf(i)), 'hex') as number[]
+  )
+  return LockingScript.fromBinary(lock.toBinary()).toHex()
+}
+
+async function markerFor(i: number): Promise<string> {
+  const { publicKey } = await w.crypto.getPublicKey({
+    protocolID: [...VAULT_PQC_MARKER_PROTOCOL],
+    keyID: markerKeyId('test', GENERATION, i),
+    counterparty: 'self'
+  })
+  return new P2PKH().lock(PublicKey.fromString(publicKey).toAddress()).toHex()
+}
+
+/** Every input of a published spend passes Spend with R1C_VERIFY_FLAGS. */
+function expectEveryInputSpends(tx: Transaction): void {
+  tx.inputs.forEach((input, inputIndex) => {
+    const source = input.sourceTransaction!.outputs[input.sourceOutputIndex]
+    expect(PostQuantumWallet.isPostQuantumWallet(source.lockingScript as any)).toBe(true)
+    expect(input.unlockingScript!.toBinary().length).toBeLessThanOrEqual(VAULT_PQC_UNLOCK_LEN)
+    expect(
+      verifyVaultInput({
+        tx,
+        inputIndex,
+        sourceSatoshis: source.satoshis!,
+        lockingScript: source.lockingScript,
+        unlockingScript: input.unlockingScript!
+      })
+    ).toBe(true)
+  })
+  expect(R1C_VERIFY_FLAGS).toContain('CLEANSTACK')
+}
+
+/** createAction calls that build a transaction (not the sendWith release). */
+const buildCalls = (spy: jest.SpyInstance) => spy.mock.calls.filter(([args]) => !(args as any)?.options?.sendWith)
+
+/** Put a confirmed output with `lockHex` into `admin vault pqc` under index `i`. */
+async function plantOutput(i: number, lockHex: string, satoshis: number): Promise<string> {
+  const tx = new Transaction(1, [], [{ satoshis, lockingScript: LockingScript.fromHex(lockHex) }], 0)
+  chain.publish(tx)
+  await w.internalizeAction({
+    tx: tx.toAtomicBEEF(),
+    outputs: [
+      {
+        outputIndex: 0,
+        insertionRemittance: {
+          basket: 'admin vault pqc',
+          customInstructions: JSON.stringify({ v: 1, type: 'PQC', generation: GENERATION, index: i, createdAt: CREATED_AT })
+        }
+      }
+    ]
+  })
+  return `${tx.id('hex')}.0`
+}
+
+beforeEach(async () => {
+  ;(SecureStore as any).__clear()
+  jest.clearAllMocks()
+  chain = new FakeChain()
+  w = new FakeVaultWallet(PRIMARY, chain)
+  const { publicKey } = await w.crypto.getPublicKey({ identityKey: true })
+  scope = { identityKey: publicKey, chain: 'test' }
+  vaultPqcStore.configureScope(scope)
+  yk = new MockYubiKey()
+  yk.presetOtpSlots('K1', SECRET_1, SECRET_2)
+  yk.presetOtpSlots('K2', SECRET_1, SECRET_2)
+  yk.presetOtpSlots('K3', '01'.repeat(20), '02'.repeat(20))
+  setMockDriver(yk)
+})
+afterEach(() => {
+  setMockDriver(null)
+  vaultPqcStore.clearScope()
+  vaultStore.clearScope()
+})
+
+describe('withdrawFromVaultPqc', () => {
+  test('withdraws all of two deposits in one transaction to the default basket', async () => {
+    await setupVault()
+    const small = await depositToVaultPqc(w, ADMIN, 200_000)
+    const large = await depositToVaultPqc(w, ADMIN, 300_000)
+    expect(w.localVaultPqcOutpoints()).toHaveLength(2)
+    const create = jest.spyOn(w, 'createAction')
+    const sign = jest.spyOn(w, 'signAction')
+    const createSignature = jest.spyOn(w, 'createSignature')
+    yk.insertKey('K2')
+
+    const result = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+
+    expect(result).toEqual({
+      txid: expect.stringMatching(/^[0-9a-f]{64}$/),
+      cappedInputs: 0,
+      unreachable: { count: 0, satoshis: 0, keys: [] }
+    })
+    const builds = buildCalls(create)
+    expect(builds).toHaveLength(1)
+    const [args] = builds[0] as [any]
+    expect(args.version).toBe(1)
+    expect(args.labels).toEqual(['vault', 'vault-withdraw', 'vault-pqc'])
+    expect(args.outputs).toEqual([])
+    expect(args.inputBEEF?.length).toBeGreaterThan(0)
+    expect(args.options).toEqual({ randomizeOutputs: false, acceptDelayedBroadcast: false, trustSelf: 'known' })
+    expect(args.inputs).toHaveLength(2)
+    for (const input of args.inputs) expect(input.unlockingScriptLength).toBe(VAULT_PQC_UNLOCK_LEN)
+    // Largest first.
+    expect(args.inputs.map((i: any) => i.outpoint)).toEqual([`${large.txid}.0`, `${small.txid}.0`])
+    expect(createSignature).toHaveBeenCalledTimes(2)
+    for (const [sigArgs] of createSignature.mock.calls as any[]) {
+      expect(sigArgs.protocolID).toEqual([2, 'vault pqc'])
+      expect(sigArgs.counterparty).toBe('self')
+      expect(sigArgs.hashToDirectlySign).toHaveLength(32)
+    }
+    expect(createSignature.mock.calls.map(([a]: any) => a.keyID).sort()).toEqual(['1-0', '1-1'])
+    // No new Vault output: signAction broadcasts directly.
+    expect(sign).toHaveBeenCalledWith(expect.objectContaining({ options: { acceptDelayedBroadcast: false } }), ADMIN)
+
+    const tx = chain.tx(result.txid)!
+    expect(tx.inputs).toHaveLength(2)
+    expectEveryInputSpends(tx)
+    // Every output is wallet change (P2PKH in the default basket); none is a Vault output.
+    for (const output of tx.outputs) expect(output.lockingScript.toBinary()).toHaveLength(25)
+    expect(w.localVaultPqcOutpoints()).toEqual([])
+  })
+
+  test('a partial withdrawal re-locks the remainder to a new index with a marker; it is spendable later', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 300_000)
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    const create = jest.spyOn(w, 'createAction')
+    const sign = jest.spyOn(w, 'signAction')
+    yk.insertKey('K1')
+
+    const result = await withdrawFromVaultPqc(w, ADMIN, 150_000, 'Withdraw')
+
+    const [args] = buildCalls(create)[0] as [any]
+    expect(args.labels).toEqual(['vault', 'vault-withdraw', 'vault-pqc'])
+    expect(args.outputs).toHaveLength(2)
+    const [vault, marker] = args.outputs
+    expect(vault.satoshis).toBe(350_000)
+    expect(vault.basket).toBe('admin vault pqc')
+    expect(vault.lockingScript).toBe(await lockFor(2))
+    expect(JSON.parse(vault.customInstructions)).toEqual({
+      v: 1,
+      type: 'PQC',
+      generation: GENERATION,
+      index: 2,
+      createdAt: CREATED_AT
+    })
+    expect(marker).toEqual(expect.objectContaining({ satoshis: 1, lockingScript: await markerFor(2) }))
+    expect(marker.basket).toBeUndefined()
+    // A new Vault output: signed into noSend, then released with sendWith.
+    expect(sign).toHaveBeenCalledWith(expect.objectContaining({ options: { noSend: true } }), ADMIN)
+    const release = create.mock.calls.find(([a]) => (a as any)?.options?.sendWith)![0] as any
+    expect(release.options.sendWith).toEqual([result.txid])
+
+    const tx = chain.tx(result.txid)!
+    expectEveryInputSpends(tx)
+    expect(tx.outputs[0].lockingScript.toHex()).toBe(vault.lockingScript)
+    expect(tx.outputs[1].lockingScript.toHex()).toBe(marker.lockingScript)
+    expect((await currentMeta()).pool.map(p => p.index)).toEqual([...Array(17).keys()].map(k => k + 3))
+    expect(w.localVaultPqcOutpoints()).toEqual([`${result.txid}.0`])
+
+    // The re-locked remainder is itself spendable.
+    const again = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+    const next = chain.tx(again.txid)!
+    expect(next.inputs).toHaveLength(1)
+    expect(next.inputs[0].sourceTransaction!.id('hex')).toBe(result.txid)
+    expectEveryInputSpends(next)
+    expect(w.localVaultPqcOutpoints()).toEqual([])
+  })
+
+  test('refuses an output whose lock differs', async () => {
+    await setupVault()
+    // Index 0 leaves the pool as a deposit would, but its output carries
+    // another WOTS+ hash: the ECDSA half matches, the tap-time recompute does not.
+    const token = vaultPqcStore.captureScopeToken()
+    await vaultPqcStore.takePoolEntry(token, await currentMeta(), tagger)
+    await plantOutput(0, await lockFor(0, '11'.repeat(20)), 400_000)
+    const createSignature = jest.spyOn(w, 'createSignature')
+    const sign = jest.spyOn(w, 'signAction')
+    const abort = jest.spyOn(w, 'abortAction')
+    yk.insertKey('K1')
+
+    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({
+      code: 'template-invalid'
+    })
+    expect(createSignature).not.toHaveBeenCalled()
+    expect(sign).not.toHaveBeenCalled()
+    expect(abort).toHaveBeenCalledWith({ reference: expect.any(String) }, ADMIN)
+  })
+
+  test('refuses an output whose ECDSA half is not the wallet key for its index, before createAction', async () => {
+    await setupVault()
+    const token = vaultPqcStore.captureScopeToken()
+    await vaultPqcStore.takePoolEntry(token, await currentMeta(), tagger)
+    // Index 1's lock filed under index 0.
+    await plantOutput(0, await lockFor(1), 400_000)
+    const create = jest.spyOn(w, 'createAction')
+    yk.insertKey('K1')
+
+    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({
+      code: 'template-invalid'
+    })
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  test('a key from another set is pqc-check-mismatch before any signature', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 300_000)
+    const createSignature = jest.spyOn(w, 'createSignature')
+    const sign = jest.spyOn(w, 'signAction')
+    const abort = jest.spyOn(w, 'abortAction')
+    const challenge = jest.spyOn(yk, 'otpChallenge')
+    yk.insertKey('K3')
+
+    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({
+      code: 'pqc-check-mismatch'
+    })
+    // Only the check challenge went to the key.
+    expect(challenge).toHaveBeenCalledTimes(1)
+    expect(createSignature).not.toHaveBeenCalled()
+    expect(sign).not.toHaveBeenCalled()
+    expect(abort).toHaveBeenCalled()
+    expect(w.localVaultPqcOutpoints()).toHaveLength(1)
+  })
+
+  test('the pool falls below 5: refilled to 20 in the same tap', async () => {
+    await setupVault(6)
+    await depositToVaultPqc(w, ADMIN, 300_000)
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    expect((await currentMeta()).pool).toHaveLength(4)
+    const challenge = jest.spyOn(yk, 'otpChallenge')
+    yk.insertKey('K2')
+
+    await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+
+    // One tap: the check, two inputs, sixteen new indices.
+    expect(challenge).toHaveBeenCalledTimes(1 + 2 + 16)
+    const meta = await currentMeta()
+    expect(meta.nextIndex).toBe(22)
+    expect(meta.pool.map(p => p.index)).toEqual([...Array(20).keys()].map(k => k + 2))
+    for (const entry of meta.pool.slice(4)) expect(entry.wotsPublicKeyHash).toBe(await wotsHashOf(entry.index))
+    const token = vaultPqcStore.captureScopeToken()
+    expect(await verifyVaultPqcMetaTag(w as any, ADMIN, meta, scope, await vaultPqcStore.getMetaTag(token))).toBe(true)
+  })
+
+  test('does not refill a pool of 5 or more', async () => {
+    await setupVault(7)
+    await depositToVaultPqc(w, ADMIN, 300_000)
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    const challenge = jest.spyOn(yk, 'otpChallenge')
+    yk.insertKey('K1')
+
+    await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+
+    expect(challenge).toHaveBeenCalledTimes(1 + 2)
+    expect((await currentMeta()).pool.map(p => p.index)).toEqual([2, 3, 4, 5, 6])
+  })
+
+  test('returns the remainder index when the tap fails before signAction', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 300_000)
+    yk.insertKey('K3')
+
+    await expect(withdrawFromVaultPqc(w, ADMIN, 100_000, 'Withdraw')).rejects.toMatchObject({
+      code: 'pqc-check-mismatch'
+    })
+    expect((await currentMeta()).pool[0].index).toBe(1)
+  })
+
+  test('refuses while a signed Post-quantum withdrawal is held', async () => {
+    await setupVault()
+    const outpoint = (await depositToVaultPqc(w, ADMIN, 300_000)).txid + '.0'
+    jest.spyOn(w, 'listActions').mockResolvedValue({
+      actions: [
+        {
+          txid: 'ab'.repeat(32),
+          reference: 'held-withdraw',
+          status: 'nosend',
+          labels: ['vault', 'vault-withdraw', 'vault-pqc'],
+          inputs: [{ sourceOutpoint: outpoint, sourceSatoshis: 300_000 }],
+          outputs: []
+        }
+      ],
+      totalActions: 1
+    })
+    const create = jest.spyOn(w, 'createAction')
+    yk.insertKey('K1')
+
+    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({ code: 'action-pending' })
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  test('refuses an amount above the balance and a bad amount before any tap', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 300_000)
+    const challenge = jest.spyOn(yk, 'otpChallenge')
+    yk.insertKey('K1')
+
+    await expect(withdrawFromVaultPqc(w, ADMIN, 400_000, 'Withdraw')).rejects.toMatchObject({
+      code: 'amount-exceeds-balance'
+    })
+    await expect(withdrawFromVaultPqc(w, ADMIN, 0, 'Withdraw')).rejects.toMatchObject({ code: 'below-dust' })
+    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw', { isOnline: async () => false })).rejects.toMatchObject({
+      code: 'requires-online'
+    })
+    expect(challenge).not.toHaveBeenCalled()
+  })
+
+  test('an empty Post-quantum Vault is vault-empty', async () => {
+    await setupVault()
+    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({ code: 'vault-empty' })
+  })
+})
+
+describe('R1Comb isolation', () => {
+  test('a held Post-quantum withdrawal does not make R1Comb refuse', async () => {
+    await setupVault()
+    const { txid } = await depositToVaultPqc(w, ADMIN, 300_000)
+    const source = chain.tx(txid)!.outputs[0]
+    const held = {
+      txid: 'ab'.repeat(32),
+      reference: 'held-withdraw',
+      status: 'nosend',
+      labels: ['vault', 'vault-withdraw', 'vault-pqc'],
+      inputs: [
+        { sourceOutpoint: `${txid}.0`, sourceSatoshis: 300_000, sourceLockingScript: source.lockingScript.toHex() }
+      ],
+      outputs: [
+        {
+          satoshis: 150_000,
+          spendable: true,
+          lockingScript: await lockFor(1),
+          outputIndex: 0,
+          basket: 'admin vault pqc'
+        }
+      ]
+    }
+    const listActions = jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [held], totalActions: 1 })
+    vaultStore.configureScope(scope)
+
+    await expect(getVaultBalance(w, ADMIN)).resolves.toBe(0)
+
+    // The same action without the label is an R1Comb spend R1Comb cannot read.
+    listActions.mockResolvedValue({ actions: [{ ...held, labels: ['vault', 'vault-withdraw'] }], totalActions: 1 })
+    await expect(getVaultBalance(w, ADMIN)).rejects.toMatchObject({ code: 'template-invalid' })
+  })
+})

@@ -1,0 +1,695 @@
+/**
+ * Post-quantum Vault withdrawal, mirroring R1Comb's withdrawFromVault
+ * (vault/transfers.ts: selectVaultInputs, createSignableVaultTx,
+ * spendVaultOutputs).
+ *
+ * Order: select and authenticate the inputs (no tap) → build the signable
+ * transaction → one tap of any enrolled key, check value first → per input,
+ * in order: m_i = challenge(salt_i), recompute lock_i and compare it with the
+ * real script, ECDSA signature from the wallet over HASH256(preimage), WOTS+
+ * signature over that ECDSA signature, unlocking script; m_i and the seeds are
+ * dropped after each input → pool refill in the same tap when fewer than 5
+ * entries remain → strict local Spend of every input → signAction.
+ *
+ * The value goes to the wallet's default basket only (implicit change). A
+ * remainder of at least VAULT_DEPOSIT_MIN re-locks to a pool entry plus a
+ * marker, signed into noSend, checked again and released with sendWith.
+ *
+ * One signature per WOTS+ key: every check that needs no m_i runs before
+ * createAction (instructions, generation, the template, the ECDSA half of
+ * each lock, one output per index), and a withdrawal refuses while a signed
+ * Post-quantum spend is held, so a reservation heal never aborts a spend whose
+ * WOTS+ signatures may have left the device. Nothing is aborted once
+ * signAction begins. A failure before signAction aborts the action; signatures
+ * made for it never leave the device.
+ *
+ * Unlike R1Comb's P-256 OP_PUSH_TX script, the PostQuantumWallet lock puts no
+ * condition on the preimage, so there is no pushTxDerCheck sequence retry.
+ */
+import { Beef, Hash, LockingScript, Transaction, TransactionSignature, UnlockingScript, Utils } from '@bsv/sdk'
+import {
+  freeReservedInputs,
+  VAULT_DEPOSIT_MIN,
+  VAULT_HARD_MAX_INPUTS,
+  VAULT_MAX_INPUTS,
+  type VaultSpendResult,
+  type VaultTransferOptions
+} from '../vault/transfers'
+import { VAULT_PQC_ACTION_LABEL } from '../vault/pqcLabel'
+import { verifyVaultInput } from '../vault/r1comb'
+import { VaultError } from '../vault/types'
+import type { VaultScopeToken } from '../vault/vaultStore'
+import {
+  buildVaultPqcPoolLock,
+  requireNoHeldVaultPqcDeposit,
+  VAULT_PQC_BASKET,
+  vaultPqcMetaTagger,
+  type VaultPqcDepositWallet
+} from './deposit'
+import { buildLock, deriveEcdsaPublicKey, deriveSalt, ecdsaKeyId, VAULT_PQC_KEY_PROTOCOL, wotsKeysFromM } from './derive'
+import { verifyVaultPqcMetaTag, type HmacCapableWallet } from './metaAuthority'
+import { deriveVaultPqcMarkerScript } from './recovery'
+import { VAULT_PQC_POOL_SIZE } from './setup'
+import { vaultPqcStore, type VaultPqcMeta, type VaultPqcPoolEntry } from './store'
+import { withPqcTap } from './tap'
+import { PostQuantumWallet, VAULT_PQC_LOCK_LEN, VAULT_PQC_UNLOCK_LEN, wotsPlusSign } from './template'
+import {
+  BROADCAST_ACTION_STATUSES,
+  PENDING_ACTION_STATUSES,
+  requireOnline,
+  requirePrivateBackup,
+  requireReleased,
+  requireReleasedHeldTransaction,
+  requireWithdrawalAmount,
+  sameOutpoint,
+  scanVaultActions,
+  scanVaultOutputPages,
+  validateSignableSpendPlan,
+  withVaultMutation,
+  type CreateActionResult,
+  type SignableSpendInput,
+  type VaultOutputSpec
+} from './transferHelpers'
+
+/** As R1Comb: a remainder re-lock is part of the withdrawal action. */
+const WITHDRAW_LABELS = ['vault', 'vault-withdraw', VAULT_PQC_ACTION_LABEL]
+const DESCRIPTION = 'Post-quantum Vault withdrawal'
+
+/** Refill the pool at a tap when fewer than this many entries remain. */
+const REFILL_BELOW = 5
+
+const CI_KEYS = ['v', 'type', 'generation', 'index', 'createdAt']
+
+/** A listed output this withdrawal will spend, with its real lock. */
+interface SelectedPqcOutput extends SignableSpendInput {
+  index: number
+  /** The wallet's ECDSA key for (generation, index), compressed hex. */
+  ecdsaPublicKey: string
+}
+
+interface PqcSelection {
+  /** Largest first, capped. */
+  selected: SelectedPqcOutput[]
+  acc: number
+  cappedInputs: number
+  unreachable: VaultSpendResult['unreachable']
+  beef: number[]
+}
+
+function asHmacWallet(w: VaultPqcDepositWallet): HmacCapableWallet {
+  return w as unknown as HmacCapableWallet
+}
+
+/** `{ v: 1, type: 'PQC', generation, index, createdAt }` exactly, or null. */
+function parseInstructions(raw: string | undefined): { generation: number; index: number } | null {
+  if (!raw) return null
+  let ci: Record<string, unknown>
+  try {
+    ci = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (
+    ci === null ||
+    typeof ci !== 'object' ||
+    Array.isArray(ci) ||
+    Object.keys(ci).length !== CI_KEYS.length ||
+    !CI_KEYS.every(k => k in ci) ||
+    ci.v !== 1 ||
+    ci.type !== 'PQC' ||
+    !Number.isSafeInteger(ci.generation) ||
+    (ci.generation as number) < 1 ||
+    !Number.isSafeInteger(ci.index) ||
+    (ci.index as number) < 0 ||
+    !Number.isSafeInteger(ci.createdAt)
+  ) {
+    return null
+  }
+  return { generation: ci.generation as number, index: ci.index as number }
+}
+
+/** The stored meta and whether its wallet-root authority tag verifies. As in
+ * R1Comb, only a step that writes the store or creates a Vault output needs an
+ * authentic meta: a forged one can make a plain withdrawal refuse (its locks
+ * would not match), never pay anyone else. */
+async function readPqcMeta(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  token: VaultScopeToken
+): Promise<{ meta: VaultPqcMeta; authentic: boolean }> {
+  const scope = vaultPqcStore.getScope()
+  if (!scope) throw new VaultError('pqc-not-enrolled', 'Wallet post-quantum vault scope is not configured')
+  const meta = await vaultPqcStore.getMeta(token)
+  if (!meta) throw new VaultError('pqc-not-enrolled', 'No post-quantum vault is set up')
+  const tag = await vaultPqcStore.getMetaTag(token)
+  const authentic = await verifyVaultPqcMetaTag(asHmacWallet(w), admin, meta, scope, tag)
+  vaultPqcStore.assertScope(token)
+  return { meta, authentic }
+}
+
+/**
+ * List `admin vault pqc` with the entire source transactions, authenticate
+ * every output against its real source (value, template, ECDSA half), and
+ * pick this generation's outputs largest first, capped. Outputs of another
+ * generation are reported as unreachable. Nothing is reserved or tapped, so
+ * every refusal is free. Refuses (template-invalid) an output whose index the
+ * meta does not count as used, two outputs with one index, and an ECDSA half
+ * that is not the wallet's key for its index.
+ */
+async function selectVaultPqcInputs(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  meta: VaultPqcMeta,
+  amount: number | 'all',
+  token: VaultScopeToken
+): Promise<PqcSelection> {
+  const cap = Math.min(VAULT_MAX_INPUTS, VAULT_HARD_MAX_INPUTS)
+  const add = (current: number, value: number): number => {
+    const next = current + value
+    if (!Number.isSafeInteger(next)) throw new VaultError('no-transaction', 'Vault value exceeds the safe integer range')
+    return next
+  }
+  const unused = new Set(meta.pool.map(p => p.index))
+  const seenIndices = new Set<number>()
+  const candidates: { output: SelectedPqcOutput; sourceBeef: number[] }[] = []
+  let listed = 0
+  let total = 0
+  let mine = 0
+  let reachable = 0
+  let otherCount = 0
+  let otherSatoshis = 0
+
+  await scanVaultOutputPages(
+    w,
+    admin,
+    VAULT_PQC_BASKET,
+    'entire transactions',
+    async (rows, page) => {
+      if (rows.length === 0) return
+      if (!page.BEEF?.length) {
+        throw new VaultError('no-transaction', 'Vault output listing did not include source transactions')
+      }
+      let sources: Beef
+      try {
+        sources = Beef.fromBinary(page.BEEF)
+      } catch {
+        throw new VaultError('no-transaction', 'Vault output listing returned malformed source transactions')
+      }
+      for (const row of rows) {
+        const ci = parseInstructions(row.customInstructions)
+        if (!ci) {
+          throw new VaultError('template-invalid', `Post-quantum Vault output ${row.outpoint} has invalid instructions`)
+        }
+        const [txid, voutText] = row.outpoint.split('.')
+        const vout = Number(voutText)
+        const sourceTx = sources.findTxid(txid)?.tx
+        const source = sourceTx?.outputs[vout]
+        if (!sourceTx || !source || sourceTx.id('hex') !== txid) {
+          throw new VaultError('no-transaction', `Vault output ${row.outpoint} has no authenticated source`)
+        }
+        if (!Number.isSafeInteger(row.satoshis) || row.satoshis <= 0 || source.satoshis !== row.satoshis) {
+          throw new VaultError('no-transaction', `Vault output ${row.outpoint} disagrees with its source value`)
+        }
+        const bytes = source.lockingScript.toBinary()
+        if (row.lockingScript && row.lockingScript.toLowerCase() !== Utils.toHex(bytes)) {
+          throw new VaultError('no-transaction', `Vault output ${row.outpoint} disagrees with its source script`)
+        }
+        let ecdsaPublicKeyHash: number[]
+        try {
+          if (bytes.length !== VAULT_PQC_LOCK_LEN) throw new Error('size')
+          const view = Uint8Array.from(bytes)
+          ecdsaPublicKeyHash = PostQuantumWallet.decode({ toUint8Array: () => view } as never).ecdsaPublicKeyHash
+        } catch {
+          throw new VaultError('template-invalid', `Vault output ${row.outpoint} is not a Post-quantum Vault lock`)
+        }
+        listed++
+        total = add(total, row.satoshis)
+        if (ci.generation !== meta.generation) {
+          otherCount++
+          otherSatoshis = add(otherSatoshis, row.satoshis)
+          continue
+        }
+        // An index the meta still offers (or never handed out) would be locked
+        // to again; two outputs under one index would sign one WOTS+ key twice.
+        if (ci.index >= meta.nextIndex || unused.has(ci.index)) {
+          throw new VaultError(
+            'template-invalid',
+            `Vault output ${row.outpoint} uses index ${ci.index}, which the Vault record does not count as used; recover the Vault`
+          )
+        }
+        if (seenIndices.has(ci.index)) {
+          throw new VaultError('template-invalid', `Two Post-quantum Vault outputs use index ${ci.index}`)
+        }
+        seenIndices.add(ci.index)
+        const ecdsaPublicKey = await deriveEcdsaPublicKey(w, admin, meta.generation, ci.index)
+        vaultPqcStore.assertScope(token)
+        if (
+          Utils.toHex(Hash.hash160(Utils.toArray(ecdsaPublicKey, 'hex') as number[])) !==
+          Utils.toHex(ecdsaPublicKeyHash)
+        ) {
+          throw new VaultError('template-invalid', `Vault output ${row.outpoint} is not locked to this wallet's key`)
+        }
+        mine++
+        reachable = add(reachable, row.satoshis)
+
+        // R1Comb's stable largest-first top-N, keeping a source proof only for
+        // rows that enter it.
+        let position = candidates.findIndex(c => c.output.satoshis < row.satoshis)
+        if (position < 0) position = candidates.length
+        if (position >= cap && candidates.length >= cap) continue
+        let sourceBeef: number[]
+        try {
+          sourceBeef = sources.toBinaryAtomic(txid)
+        } catch {
+          throw new VaultError('no-transaction', `Vault output ${row.outpoint} has no complete source proof`)
+        }
+        candidates.splice(position, 0, {
+          output: {
+            outpoint: row.outpoint,
+            satoshis: row.satoshis,
+            lockingScript: LockingScript.fromBinary(bytes),
+            index: ci.index,
+            ecdsaPublicKey
+          },
+          sourceBeef
+        })
+        if (candidates.length > cap) candidates.pop()
+      }
+    },
+    token
+  )
+
+  if (listed === 0) throw new VaultError('vault-empty', 'Vault is empty')
+  if (mine === 0) {
+    throw new VaultError('key-cannot-cover', 'The Post-quantum Vault outputs belong to an earlier Vault', undefined, {
+      reachable: 0,
+      total
+    })
+  }
+  const merged = new Beef()
+  try {
+    for (const c of candidates) merged.mergeBeef(c.sourceBeef)
+  } catch {
+    throw new VaultError('no-transaction', 'Selected Vault inputs have malformed source proofs')
+  }
+  const selected = candidates.map(c => c.output)
+  const acc = selected.reduce((sum, o) => add(sum, o.satoshis), 0)
+  if (amount !== 'all') {
+    if (amount > total) throw new VaultError('amount-exceeds-balance', 'Withdrawal exceeds vault balance')
+    if (amount > reachable) {
+      throw new VaultError(
+        'key-cannot-cover',
+        `This Vault can open ${reachable} of the ${total} satoshis listed`,
+        undefined,
+        { reachable, total }
+      )
+    }
+    if (amount > acc) {
+      throw new VaultError(
+        'too-many-inputs',
+        `Withdrawing ${amount} satoshis would need more than ${cap} vault inputs; withdraw a smaller amount first`
+      )
+    }
+  }
+  return {
+    selected,
+    acc,
+    cappedInputs: mine - selected.length,
+    unreachable: { count: otherCount, satoshis: otherSatoshis, keys: [] },
+    beef: merged.toBinary()
+  }
+}
+
+/**
+ * Refuse while a signed but unbroadcast Post-quantum spend is held (any held
+ * row other than an unsigned one without a txid) that claims a Vault spend or
+ * names a selected outpoint. Its WOTS+ signatures may already be out (a crash
+ * during sendWith); aborting it and signing the same outputs again would sign
+ * a WOTS+ key twice. An unsigned, txid-less row was never signed, so
+ * createAction's reservation heal may abort it.
+ */
+async function requireNoHeldSignedPqcSpend(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  token: VaultScopeToken,
+  outpoints: ReadonlySet<string>
+): Promise<void> {
+  let held = false
+  await scanVaultActions(
+    w,
+    admin,
+    { labels: [VAULT_PQC_ACTION_LABEL], includeLabels: true, includeInputs: true },
+    action => {
+      if (!PENDING_ACTION_STATUSES.has(action.status) || BROADCAST_ACTION_STATUSES.has(action.status)) return
+      if (action.status === 'unsigned' && !action.txid) return
+      const labels = new Set(action.labels ?? [])
+      if (
+        labels.has('vault-withdraw') ||
+        labels.has('vault-relock') ||
+        (action.inputs ?? []).some(i => i.sourceOutpoint !== undefined && outpoints.has(sameOutpoint(i.sourceOutpoint)))
+      ) {
+        held = true
+      }
+    },
+    token
+  )
+  if (held) {
+    throw new VaultError('action-pending', 'A signed Post-quantum Vault withdrawal is held; it must be sent first')
+  }
+}
+
+/** The PostQuantumWallet preimage for one input, checked against this
+ * package's own SDK (the template links another @bsv/sdk copy). */
+function pqcPreimage(tx: Transaction, inputIndex: number, input: SelectedPqcOutput): number[] {
+  const preimage = PostQuantumWallet.sighashPreimage(tx as never, inputIndex, input.satoshis, input.lockingScript as never)
+  const txInput = tx.inputs[inputIndex]
+  const own = TransactionSignature.format({
+    sourceTXID: (txInput.sourceTXID ?? txInput.sourceTransaction!.id('hex')).toLowerCase(),
+    sourceOutputIndex: txInput.sourceOutputIndex,
+    sourceSatoshis: input.satoshis,
+    transactionVersion: tx.version,
+    otherInputs: tx.inputs.filter((_, i) => i !== inputIndex),
+    outputs: tx.outputs,
+    inputIndex,
+    subscript: input.lockingScript,
+    inputSequence: txInput.sequence ?? 0xffffffff,
+    lockTime: tx.lockTime,
+    scope: TransactionSignature.SIGHASH_ALL | TransactionSignature.SIGHASH_FORKID
+  })
+  if (Utils.toHex(Array.from(own)) !== Utils.toHex(Array.from(preimage))) {
+    throw new VaultError('template-invalid', 'Post-quantum Vault preimage disagrees with the transaction')
+  }
+  return Array.from(preimage)
+}
+
+/**
+ * Withdraw from the Post-quantum Vault with one tap of any enrolled key.
+ * `amount: 'all'` withdraws everything one transaction can carry; untouched
+ * outputs are reported as `cappedInputs`, outputs of an earlier Vault as
+ * `unreachable` (without keys: a Post-quantum Vault has one key set).
+ */
+export async function withdrawFromVaultPqc(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  amount: number | 'all',
+  reason: string,
+  opts?: VaultTransferOptions
+): Promise<VaultSpendResult> {
+  const token = vaultPqcStore.captureScopeToken()
+  return await withVaultMutation(async () => {
+    vaultPqcStore.assertScope(token)
+    requireWithdrawalAmount(amount)
+    // An offline user is never asked to present a key.
+    await requireOnline(opts)
+    vaultPqcStore.assertScope(token)
+    const { meta, authentic } = await readPqcMeta(w, admin, token)
+    const sel = await selectVaultPqcInputs(w, admin, meta, amount, token)
+    const outpoints = sel.selected.map(o => o.outpoint)
+    await requireNoHeldSignedPqcSpend(w, admin, token, new Set(outpoints.map(sameOutpoint)))
+    const want = amount === 'all' ? sel.acc : amount
+    const remainder = sel.acc - want
+    const tagger = vaultPqcMetaTagger(w, admin)
+
+    /** The stored meta as last authenticated or written here; null when the
+     * stored meta did not authenticate (then nothing is written). */
+    let current: VaultPqcMeta | null = authentic ? meta : null
+    let taken: VaultPqcPoolEntry | undefined
+    if (remainder >= VAULT_DEPOSIT_MIN) {
+      // Re-locking creates a Vault output: the deposit gates apply.
+      requireReleased(opts, token, 'Re-locking a Post-quantum Vault remainder')
+      await requirePrivateBackup(opts, 'Re-locking a Post-quantum Vault remainder')
+      vaultPqcStore.assertScope(token)
+      if (!current) {
+        throw new VaultError(
+          'template-invalid',
+          'Post-quantum Vault metadata could not be authenticated; recover the Vault or withdraw everything'
+        )
+      }
+      await requireNoHeldVaultPqcDeposit(w, admin, token)
+      if (current.pool.length === 0) {
+        throw new VaultError('pqc-pool-empty', 'The post-quantum vault has no unused indices; withdraw everything')
+      }
+      const took = await vaultPqcStore.takePoolEntry(token, current, tagger)
+      taken = took.entry
+      current = took.meta
+    }
+
+    let reference: string | undefined
+    let actionCreated = false
+    let signAttempted = false
+    try {
+      const outputs: VaultOutputSpec[] = []
+      if (taken) {
+        const lockingScript = await buildVaultPqcPoolLock(w, admin, meta.generation, taken)
+        vaultPqcStore.assertScope(token)
+        const markerScript = await deriveVaultPqcMarkerScript(w, admin, token.chain, meta.generation, taken.index)
+        vaultPqcStore.assertScope(token)
+        outputs.push(
+          {
+            satoshis: remainder,
+            lockingScript: lockingScript.toHex(),
+            outputDescription: 'Post-quantum Vault change',
+            basket: VAULT_PQC_BASKET,
+            customInstructions: JSON.stringify({
+              v: 1,
+              type: 'PQC',
+              generation: meta.generation,
+              index: taken.index,
+              createdAt: meta.createdAt
+            }),
+            tags: ['vault']
+          },
+          { satoshis: 1, lockingScript: markerScript, outputDescription: 'Post-quantum Vault marker' }
+        )
+      }
+
+      // Salts before the tap, so the tap only answers challenges.
+      const salts: string[] = []
+      for (const o of sel.selected) salts.push(Utils.toHex(await deriveSalt(w, admin, meta.vaultId, o.index)))
+      const refillSalts: { index: number; salt: string }[] = []
+      if (current && current.pool.length < REFILL_BELOW) {
+        for (let k = 0; k < VAULT_PQC_POOL_SIZE - current.pool.length; k++) {
+          const index = current.nextIndex + k
+          refillSalts.push({ index, salt: Utils.toHex(await deriveSalt(w, admin, meta.vaultId, index)) })
+        }
+      }
+      vaultPqcStore.assertScope(token)
+
+      // ── build ─────────────────────────────────────────────────────────
+      const caArgs = {
+        description: DESCRIPTION,
+        version: 1,
+        inputs: sel.selected.map(o => ({
+          outpoint: o.outpoint,
+          unlockingScriptLength: VAULT_PQC_UNLOCK_LEN,
+          inputDescription: DESCRIPTION
+        })),
+        outputs,
+        labels: WITHDRAW_LABELS,
+        // Required: inputs without unlocking scripts take their sources from it.
+        inputBEEF: sel.beef,
+        options: { randomizeOutputs: false, acceptDelayedBroadcast: false, trustSelf: 'known' }
+      }
+      const createOnce = async (): Promise<CreateActionResult> => {
+        vaultPqcStore.assertScope(token)
+        const result = await w.createAction(caArgs, admin)
+        actionCreated = true
+        reference = result.signableTransaction?.reference
+        vaultPqcStore.assertScope(token)
+        return result
+      }
+      let created: CreateActionResult
+      try {
+        created = await createOnce()
+      } catch (e) {
+        if (actionCreated) throw e
+        // A previous failed attempt can leave an input reserved by an unsigned
+        // orphan; free it and retry once, as R1Comb does. Signed holds were
+        // refused above.
+        vaultPqcStore.assertScope(token)
+        const freed = await freeReservedInputs(w, admin, e, outpoints, opts?.findSpendingReferences)
+        vaultPqcStore.assertScope(token)
+        if (freed === 0) throw e
+        created = await createOnce()
+      }
+      if (!created.signableTransaction) {
+        if (created.txid || created.tx) {
+          throw new VaultError('no-transaction', 'createAction returned a signed transaction for vault inputs; refusing')
+        }
+        throw new VaultError('no-transaction', 'Vault spend produced no transaction')
+      }
+      const tx = Transaction.fromAtomicBEEF(created.signableTransaction.tx)
+      if (tx.version !== 1) {
+        throw new VaultError('bad-version', `Signable transaction is version ${tx.version}; expected 1`)
+      }
+      validateSignableSpendPlan(tx, sel.selected, outputs, VAULT_PQC_UNLOCK_LEN)
+      const prepared = sel.selected.map(o => {
+        const [txid, voutText] = o.outpoint.split('.')
+        const vout = Number(voutText)
+        const inputIndex = tx.inputs.findIndex(
+          i => (i.sourceTXID ?? i.sourceTransaction?.id('hex'))?.toLowerCase() === txid && i.sourceOutputIndex === vout
+        )
+        if (inputIndex < 0) {
+          throw new VaultError('no-transaction', `Vault input ${o.outpoint} missing from the signable transaction`)
+        }
+        return { inputIndex, preimage: pqcPreimage(tx, inputIndex, o) }
+      })
+
+      // ── the tap ───────────────────────────────────────────────────────
+      const { unlocks, refill } = await withPqcTap(
+        reason,
+        meta.keys.map(k => k.serial),
+        meta.check,
+        meta.vaultId,
+        async tap => {
+          const unlocks: UnlockingScript[] = []
+          for (let k = 0; k < sel.selected.length; k++) {
+            const input = sel.selected[k]
+            const { preimage } = prepared[k]
+            const keys = wotsKeysFromM(await tap.challenge(salts[k]))
+            try {
+              if (buildLock(input.ecdsaPublicKey, keys.publicKey).toHex() !== input.lockingScript.toHex()) {
+                throw new VaultError(
+                  'template-invalid',
+                  `Vault output ${input.outpoint} does not match this Vault's lock for index ${input.index}`,
+                  undefined,
+                  { outpoint: input.outpoint, index: input.index }
+                )
+              }
+              vaultPqcStore.assertScope(token)
+              const { signature: der } = await w.createSignature(
+                {
+                  hashToDirectlySign: Hash.hash256(preimage),
+                  protocolID: [...VAULT_PQC_KEY_PROTOCOL],
+                  keyID: ecdsaKeyId(meta.generation, input.index),
+                  counterparty: 'self'
+                },
+                admin
+              )
+              vaultPqcStore.assertScope(token)
+              const ecdsaPublicKey = Utils.toArray(input.ecdsaPublicKey, 'hex') as number[]
+              // Throws unless the wallet's signature verifies, so a bad signer
+              // result never reaches the WOTS+ key.
+              const ecdsaSignature = PostQuantumWallet.ecdsaChecksigSignature(der, preimage, ecdsaPublicKey)
+              const wotsSignature = wotsPlusSign(
+                Uint8Array.from(ecdsaSignature),
+                Uint8Array.from(keys.seed),
+                Uint8Array.from(keys.pubSeed)
+              )
+              const unlock = PostQuantumWallet.unlockingScript({
+                ecdsaSignature,
+                ecdsaPublicKey,
+                wotsSignature,
+                wotsPublicKey: keys.publicKey
+              })
+              // Re-wrap with this package's @bsv/sdk.
+              const script = UnlockingScript.fromBinary(unlock.toBinary())
+              if (script.toBinary().length > VAULT_PQC_UNLOCK_LEN) {
+                throw new VaultError('template-invalid', 'Post-quantum Vault unlock exceeds its declared length')
+              }
+              unlocks.push(script)
+            } finally {
+              keys.seed.fill(0)
+              keys.pubSeed.fill(0)
+            }
+          }
+          const refill: VaultPqcPoolEntry[] = []
+          for (const { index, salt } of refillSalts) {
+            const keys = wotsKeysFromM(await tap.challenge(salt))
+            keys.seed.fill(0)
+            keys.pubSeed.fill(0)
+            refill.push({ index, wotsPublicKeyHash: Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(keys.publicKey)) })
+          }
+          return { unlocks, refill }
+        }
+      )
+      vaultPqcStore.assertScope(token)
+
+      // The refill is public data from this tap; it stands whatever happens to
+      // the spend. A failed write only leaves the pool low until the next tap.
+      if (refill.length > 0 && current) {
+        try {
+          current = await vaultPqcStore.addPoolEntries(token, refill, current, tagger)
+        } catch (err) {
+          console.log('[vault-pqc] pool refill not stored:', (err as Error)?.message)
+        }
+      }
+
+      // ── strict local Spend per input ──────────────────────────────────
+      sel.selected.forEach((input, k) => {
+        verifyVaultInput({
+          tx,
+          inputIndex: prepared[k].inputIndex,
+          sourceSatoshis: input.satoshis,
+          lockingScript: input.lockingScript,
+          unlockingScript: unlocks[k]
+        })
+      })
+
+      const spends: Record<number, { unlockingScript: string }> = {}
+      prepared.forEach((p, k) => {
+        spends[p.inputIndex] = { unlockingScript: unlocks[k].toHex() }
+      })
+
+      // PAST THE POINT OF NO ABORT: a throw from here on may follow a
+      // broadcast, so neither the inputs nor the remainder's index are freed.
+      vaultPqcStore.assertScope(token)
+      const createsVaultOutput = outputs.some(o => o.basket === VAULT_PQC_BASKET)
+      signAttempted = true
+      const signed = await w.signAction(
+        {
+          reference,
+          spends,
+          options: createsVaultOutput ? { noSend: true } : { acceptDelayedBroadcast: false }
+        },
+        admin
+      )
+      vaultPqcStore.assertScope(token)
+      let txid = signed.txid ?? (signed.tx ? Transaction.fromAtomicBEEF(signed.tx).id('hex') : undefined)
+      if (!txid) throw new VaultError('no-transaction', 'Vault spend produced no transaction')
+      txid = txid.toLowerCase()
+
+      if (createsVaultOutput) {
+        if (!signed.tx) {
+          throw new VaultError('no-transaction', 'Held Vault spend returned no inspectable signed transaction')
+        }
+        const signedTx = Transaction.fromAtomicBEEF(signed.tx)
+        if (signedTx.id('hex') !== txid) {
+          throw new VaultError('no-transaction', 'Held Vault spend transaction ID disagrees with its signed transaction')
+        }
+        validateSignableSpendPlan(signedTx, sel.selected, outputs, VAULT_PQC_UNLOCK_LEN)
+        prepared.forEach((p, k) => {
+          if (signedTx.inputs[p.inputIndex]?.unlockingScript?.toHex() !== unlocks[k].toHex()) {
+            throw new VaultError('no-transaction', 'Wallet changed a verified Vault unlocking script while signing')
+          }
+        })
+        vaultPqcStore.assertScope(token)
+        const released = await w.createAction(
+          { description: `Broadcast ${DESCRIPTION}`, options: { sendWith: [txid] } },
+          admin
+        )
+        vaultPqcStore.assertScope(token)
+        requireReleasedHeldTransaction(released, txid, DESCRIPTION)
+      }
+      return { txid, cappedInputs: sel.cappedInputs, unreachable: sel.unreachable }
+    } catch (e) {
+      if (!signAttempted) {
+        // Nothing reached signAction: release the reservation. The remainder's
+        // index goes back only when no action can survive that locks to it.
+        let freed = !actionCreated
+        if (actionCreated && reference) {
+          freed = await w.abortAction({ reference }, admin).then(
+            () => true,
+            () => false
+          )
+        }
+        if (freed && taken && current) {
+          await vaultPqcStore.returnPoolEntry(token, taken, current, tagger).catch(err => {
+            console.log('[vault-pqc] pool index not returned:', (err as Error)?.message)
+          })
+        }
+      }
+      throw e
+    }
+  })
+}

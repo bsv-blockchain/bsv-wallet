@@ -64,7 +64,8 @@ function asHmacWallet(w: VaultPqcDepositWallet): HmacCapableWallet {
   return w as unknown as HmacCapableWallet
 }
 
-const metaTagger = (w: VaultPqcDepositWallet, admin: string) => {
+/** The store tagger: the wallet-root authority tag of the meta about to be written. */
+export const vaultPqcMetaTagger = (w: VaultPqcDepositWallet, admin: string) => {
   const scope = vaultPqcStore.getScope()
   if (!scope) throw new VaultError('pqc-not-enrolled', 'Wallet post-quantum vault scope is not configured')
   return (next: VaultPqcMeta) => computeVaultPqcMetaTag(asHmacWallet(w), admin, next, scope)
@@ -93,7 +94,7 @@ async function requireAuthenticatedPqcMeta(
 }
 
 /** lock_i from the wallet's ECDSA key for (g, i) and a WOTS+ public-key hash. */
-async function buildPoolLock(
+export async function buildVaultPqcPoolLock(
   w: VaultPqcDepositWallet,
   admin: string,
   generation: number,
@@ -202,7 +203,7 @@ async function heldPqcDepositEntry(
     const bytes = Uint8Array.from(Utils.toArray(vault.lockingScript, 'hex') as number[])
     const decoded = PostQuantumWallet.decode({ toUint8Array: () => bytes } as never)
     entry = { index, wotsPublicKeyHash: Utils.toHex(Array.from(decoded.wotsPublicKeyHash)) }
-    const rebuilt = await buildPoolLock(w, admin, meta.generation, entry)
+    const rebuilt = await buildVaultPqcPoolLock(w, admin, meta.generation, entry)
     if (rebuilt.toHex() !== vault.lockingScript.toLowerCase()) return null
     if (marker.basket || marker.satoshis !== 1 || !marker.lockingScript) return null
     const expectedMarker = await deriveVaultPqcMarkerScript(w, admin, chain, meta.generation, index)
@@ -225,7 +226,7 @@ async function heldPqcDepositEntry(
 }
 
 /** Refuse while any Post-quantum deposit is held (not yet broadcast). */
-async function requireNoHeldPqcDeposit(w: VaultPqcDepositWallet, admin: string, token: VaultScopeToken) {
+export async function requireNoHeldVaultPqcDeposit(w: VaultPqcDepositWallet, admin: string, token: VaultScopeToken) {
   let held = false
   await scanVaultActions(
     w,
@@ -264,11 +265,11 @@ export async function depositToVaultPqc(
     await requirePrivateBackup(opts, 'Post-quantum Vault deposit')
     vaultPqcStore.assertScope(token)
     const meta = await requireAuthenticatedPqcMeta(w, admin, token)
-    await requireNoHeldPqcDeposit(w, admin, token)
+    await requireNoHeldVaultPqcDeposit(w, admin, token)
     if (meta.pool.length === 0) {
       throw new VaultError('pqc-pool-empty', 'The post-quantum vault has no unused indices')
     }
-    const tagger = metaTagger(w, admin)
+    const tagger = vaultPqcMetaTagger(w, admin)
 
     // The store refuses unless the stored meta still equals the one just authenticated.
     const { entry, meta: afterTake } = await vaultPqcStore.takePoolEntry(token, meta, tagger)
@@ -277,7 +278,7 @@ export async function depositToVaultPqc(
     let actionCreated = false
     let broadcastAttempted = false
     try {
-      const lockingScript = await buildPoolLock(w, admin, meta.generation, entry)
+      const lockingScript = await buildVaultPqcPoolLock(w, admin, meta.generation, entry)
       vaultPqcStore.assertScope(token)
       const markerScript = await deriveVaultPqcMarkerScript(w, admin, token.chain, meta.generation, entry.index)
       vaultPqcStore.assertScope(token)
