@@ -54,4 +54,30 @@ export interface YubiKeyPiv extends HybridObject<{ ios: 'swift'; android: 'kotli
    * RESET — so the card's retry counters are spent regardless of outcome.
    * Needs neither a verified PIN nor an authenticated management key. */
   resetPivApplication(expectedSerial: string): Promise<string> // JSON {ok:true}
+
+  /** Which of the two OTP slots hold a configuration, answered by the card.
+   * Serial-checked on the same connection before any OTP command. `touch`
+   * mirrors the slot's button flag. JSON
+   * {"slot1":{"configured":bool,"touch":bool},"slot2":{...}} */
+  otpSlotState(expectedSerial: string): Promise<string>
+  /** Generate new 20-byte secrets S1 and S2 from the platform CSPRNG, replacing
+   * and zeroing any earlier pair. The secrets stay in native memory only: they
+   * never cross the JS bridge and never reach logs, storage or crash reports.
+   * JSON {"ok":true} */
+  beginOtpEnrollment(): Promise<string>
+  /** Write S1 to slot 1 and S2 to slot 2 as HMAC-SHA1 challenge-response,
+   * HMAC_LT64, with NO touch flag and no access code. Then verify each slot
+   * with a fresh random 32-byte challenge against the native HMAC. Serial-
+   * checked on the same connection before any OTP command. Fails with
+   * `otp-no-enrollment` (no begin), `otp-slot-protected` or `otp-verify-failed`.
+   * JSON {"ok":true} */
+  writeOtpEnrollment(expectedSerial: string): Promise<string>
+  /** Zero S1 and S2. Native also zeroes them when the app goes to the
+   * background. */
+  endOtpEnrollment(): void
+  /** HMAC-SHA1 challenge-response on both slots. `challenge` is exactly 32
+   * bytes (64 lowercase hex chars); otherwise `otp-bad-challenge`. No touch
+   * is required. Serial-checked on the same connection before any OTP command.
+   * JSON {"response":"<80 hex>"}: HMAC1 followed by HMAC2, 40 bytes. */
+  otpChallenge(expectedSerial: string, challenge: string): Promise<string>
 }

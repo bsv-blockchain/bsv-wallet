@@ -67,6 +67,14 @@ dependencies {
   implementation 'com.yubico.yubikit:android:3.1.0'
   implementation 'com.yubico.yubikit:piv:3.1.0'
   implementation 'com.yubico.yubikit:core:3.1.0'
+  implementation 'com.yubico.yubikit:yubiotp:3.1.0'
+  // ManagementSession reads the serial over the USB OTP HID interface, where
+  // there is no PIV (OtpTransport).
+  implementation 'com.yubico.yubikit:management:3.1.0'
+  // yubikit logs the APDUs it sends through slf4j, and the OTP slot write
+  // APDU carries the secret. There is no slf4j provider today, so nothing is
+  // logged. Do not add one (directly or through another dependency) without
+  // silencing com.yubico.yubikit connection logging.
   implementation project(':react-native-nitro-modules')
   // For < 0.71, this will be from the local maven repo; for > 0.71 this is
   // replaced by `com.facebook.react:react-android:$version` by the react
@@ -76,6 +84,8 @@ dependencies {
   //noinspection GradleDynamicVersion
   implementation "com.facebook.react:react-native:+"
   testImplementation 'junit:junit:4.13.2'
+  // The android.jar org.json is a stub in unit tests.
+  testImplementation 'org.json:json:20240303'
 }
 
 // Nitro's generated sources, CMake wiring, and package registration.

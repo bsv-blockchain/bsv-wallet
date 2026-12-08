@@ -1,0 +1,22 @@
+{
+  "placeholder": [
+    { "version": "4.3.7", "nfc": true, "placeholder": false },
+    { "version": "4.4.9", "nfc": true, "placeholder": false },
+    { "version": "5.0.0", "nfc": true, "placeholder": true },
+    { "version": "5.1.2", "nfc": true, "placeholder": true },
+    { "version": "5.2.4", "nfc": true, "placeholder": true },
+    { "version": "5.2.5", "nfc": true, "placeholder": false },
+    { "version": "5.4.3", "nfc": true, "placeholder": false },
+    { "version": "5.7.1", "nfc": true, "placeholder": false },
+    { "version": "5.2.4", "nfc": false, "placeholder": false },
+    { "version": "5.0.0", "nfc": false, "placeholder": false }
+  ],
+  "writeOutcome": [
+    { "name": "empty slot written", "configuredBefore": false, "refusedWithStatus": false, "holdsNewKey": true, "code": "ok" },
+    { "name": "configured slot written", "configuredBefore": true, "refusedWithStatus": false, "holdsNewKey": true, "code": "ok" },
+    { "name": "configured slot refused with status", "configuredBefore": true, "refusedWithStatus": true, "holdsNewKey": false, "code": "otp-slot-protected" },
+    { "name": "empty slot refused with status", "configuredBefore": false, "refusedWithStatus": true, "holdsNewKey": false, "code": "otp-slot-protected" },
+    { "name": "configured slot silently kept", "configuredBefore": true, "refusedWithStatus": false, "holdsNewKey": false, "code": "otp-slot-protected" },
+    { "name": "empty slot does not answer", "configuredBefore": false, "refusedWithStatus": false, "holdsNewKey": false, "code": "otp-verify-failed" }
+  ]
+}
