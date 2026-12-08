@@ -4,22 +4,31 @@
  * COPIED from core/services/vault/transfers.ts (R1Comb), where they are not
  * exported: withVaultMutation, requireOnline, requireReleased,
  * defaultPrivateBackupEnabled, requirePrivateBackup,
- * requireReleasedHeldTransaction, validateDepositPlan, isStandardP2PKH and the
+ * requireReleasedHeldTransaction, validateDepositPlan, isStandardP2PKH,
+ * scanVaultActions, PENDING_ACTION_STATUSES, BROADCAST_ACTION_STATUSES and the
  * VaultOutputSpec / CreateActionResult shapes. Behaviour is unchanged, with
- * two differences:
+ * these differences:
  * - validateDepositPlan pins any number of leading outputs (the Post-quantum
  *   deposit pins two: vault and marker; R1Comb pins three).
  * - withVaultMutation has its own queue, so Post-quantum operations are
  *   serialised with each other but not with R1Comb operations (they use a
  *   different basket and different metadata).
+ * - scanVaultActions asserts the Post-quantum store scope, lists the
+ *   'vault-pqc' label by default, and has no failed-actions pass.
  * Keep the copies in step with transfers.ts when its originals change.
  */
 import { LockingScript, Transaction } from '@bsv/sdk'
 import { isBackupPushEnabled } from '../../backup/preference'
 import { getBackupUrl, isVaultAvailable, isVaultEnabled } from '../../toolboxConfig'
-import { VAULT_HARD_MAX_INPUTS, type VaultTransferOptions } from '../vault/transfers'
+import {
+  VAULT_HARD_MAX_INPUTS,
+  type VaultActionRow,
+  type VaultTransferOptions,
+  type VaultWallet
+} from '../vault/transfers'
 import { VaultError } from '../vault/types'
 import type { VaultScopeToken } from '../vault/vaultStore'
+import { vaultPqcStore } from './store'
 
 export interface VaultOutputSpec {
   satoshis: number
@@ -197,5 +206,75 @@ export function validateDepositPlan(tx: Transaction, expected: readonly VaultOut
   }
   if (implicit.length === 0 && inputValue - explicitValue > maxFee) {
     throw new VaultError('no-transaction', 'Vault deposit omitted expected wallet change')
+  }
+}
+
+/** Statuses in which an action holds a reservation or is in flight. */
+export const PENDING_ACTION_STATUSES = new Set(['unsigned', 'nosend', 'nonfinal', 'unprocessed', 'sending', 'unproven'])
+
+/** Statuses in which the transaction has already been handed to the network. */
+export const BROADCAST_ACTION_STATUSES = new Set(['sending', 'unproven'])
+
+const VAULT_ACTION_PAGE = 200
+const VAULT_SCRIPT_ACTION_PAGE = 8
+
+/** Page through the wallet's actions with authenticated pagination (stable
+ * total, no repeated or unidentified rows), one action at a time. */
+export async function scanVaultActions(
+  w: VaultWallet,
+  adminOriginator: string,
+  details: Record<string, unknown>,
+  onAction: (action: VaultActionRow) => void | Promise<void>,
+  scopeToken: VaultScopeToken
+): Promise<void> {
+  if (!w.listActions) throw new VaultError('no-transaction', 'Wallet cannot inspect pending vault actions')
+  const seen = new Set<string>()
+  const pageSize =
+    details.includeInputSourceLockingScripts || details.includeOutputLockingScripts
+      ? VAULT_SCRIPT_ACTION_PAGE
+      : VAULT_ACTION_PAGE
+  let expectedTotal: number | undefined
+  let offset = 0
+  for (;;) {
+    vaultPqcStore.assertScope(scopeToken)
+    const page = await w.listActions({ labels: ['vault-pqc'], limit: pageSize, offset, ...details }, adminOriginator)
+    vaultPqcStore.assertScope(scopeToken)
+    const actions = page?.actions
+    if (!Array.isArray(actions)) throw new VaultError('no-transaction', 'Vault action listing returned an invalid page')
+    if (actions.length > pageSize) {
+      throw new VaultError('no-transaction', 'Vault action listing exceeded its requested page size')
+    }
+    if (page.totalActions !== undefined) {
+      if (!Number.isSafeInteger(page.totalActions) || page.totalActions < 0) {
+        throw new VaultError('no-transaction', 'Vault action listing returned an invalid total')
+      }
+      if (expectedTotal !== undefined && expectedTotal !== page.totalActions) {
+        throw new VaultError('no-transaction', 'Vault action listing changed while it was being read')
+      }
+      expectedTotal = page.totalActions
+    } else if (expectedTotal !== undefined) {
+      throw new VaultError('no-transaction', 'Vault action listing dropped its total while it was being read')
+    }
+    for (const action of actions) {
+      const identity = action.reference ?? action.txid
+      if (!identity) throw new VaultError('no-transaction', 'Vault action listing returned an unidentified row')
+      if (seen.has(identity)) throw new VaultError('no-transaction', `Vault action listing repeated ${identity}`)
+      seen.add(identity)
+      await onAction(action)
+    }
+    if (actions.length === 0) {
+      if (expectedTotal !== undefined && offset < expectedTotal) {
+        throw new VaultError('no-transaction', 'Vault action listing made no progress before its reported total')
+      }
+      break
+    }
+    offset += actions.length
+    if (expectedTotal !== undefined) {
+      if (offset > expectedTotal)
+        throw new VaultError('no-transaction', 'Vault action listing exceeded its reported total')
+      if (offset === expectedTotal) break
+      continue
+    }
+    if (actions.length < pageSize) break
   }
 }

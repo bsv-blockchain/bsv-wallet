@@ -11,20 +11,36 @@
  * Pool index rule: the index is taken before createAction. A failure before
  * the broadcast attempt puts it back (and aborts the held action); after the
  * broadcast attempt it stays used, because the transaction may be on chain.
+ *
+ * Every Post-quantum action carries the 'vault-pqc' label. R1Comb's action
+ * scans skip such actions, and a held Post-quantum deposit is resolved here
+ * only (resolveHeldVaultPqcDeposit).
  */
 import { Hash, LockingScript, Transaction, Utils } from '@bsv/sdk'
-import { VAULT_DEPOSIT_MIN, type VaultTransferOptions, type VaultWallet } from '../vault/transfers'
+import {
+  VAULT_DEPOSIT_MIN,
+  VAULT_HARD_MAX_INPUTS,
+  type VaultActionRow,
+  type VaultDepositResolution,
+  type VaultTransferOptions,
+  type VaultWallet
+} from '../vault/transfers'
 import { VaultError } from '../vault/types'
+import type { VaultScopeToken } from '../vault/vaultStore'
 import { deriveEcdsaPublicKey, type PqcWallet } from './derive'
 import { computeVaultPqcMetaTag, verifyVaultPqcMetaTag, type HmacCapableWallet } from './metaAuthority'
 import { deriveVaultPqcMarkerScript } from './recovery'
 import { vaultPqcStore, type VaultPqcMeta, type VaultPqcPoolEntry } from './store'
 import { PostQuantumWallet, VAULT_PQC_LOCK_LEN } from './template'
 import {
+  BROADCAST_ACTION_STATUSES,
+  PENDING_ACTION_STATUSES,
+  isStandardP2PKH,
   requireOnline,
   requirePrivateBackup,
   requireReleased,
   requireReleasedHeldTransaction,
+  scanVaultActions,
   validateDepositPlan,
   withVaultMutation,
   type VaultOutputSpec
@@ -33,7 +49,17 @@ import {
 /** Admin-reserved basket of Post-quantum Vault outputs. */
 export const VAULT_PQC_BASKET = 'admin vault pqc'
 
+/** Label on every Post-quantum Vault action. transfers.ts keeps its own copy
+ * (it cannot import from here) to skip these actions in R1Comb scans. */
+export const VAULT_PQC_ACTION_LABEL = 'vault-pqc'
+
+const DEPOSIT_LABELS = ['vault', 'vault-deposit', VAULT_PQC_ACTION_LABEL]
+
 export type VaultPqcDepositWallet = VaultWallet & PqcWallet
+
+/** R1Comb's resolution kinds, plus `aborted` for unsigned held deposits that
+ * were aborted (their pool indices are returned). */
+export type VaultPqcDepositResolution = VaultDepositResolution | { kind: 'aborted'; indices: number[] }
 
 /** VaultWallet types createHmac/verifyHmac with a required originator; every
  * call here supplies it. */
@@ -41,11 +67,17 @@ function asHmacWallet(w: VaultPqcDepositWallet): HmacCapableWallet {
   return w as unknown as HmacCapableWallet
 }
 
+const metaTagger = (w: VaultPqcDepositWallet, admin: string) => {
+  const scope = vaultPqcStore.getScope()
+  if (!scope) throw new VaultError('pqc-not-enrolled', 'Wallet post-quantum vault scope is not configured')
+  return (next: VaultPqcMeta) => computeVaultPqcMetaTag(asHmacWallet(w), admin, next, scope)
+}
+
 /** The stored meta, refused unless its wallet-root authority tag verifies. */
 async function requireAuthenticatedPqcMeta(
   w: VaultPqcDepositWallet,
   admin: string,
-  token: ReturnType<typeof vaultPqcStore.captureScopeToken>
+  token: VaultScopeToken
 ): Promise<VaultPqcMeta> {
   vaultPqcStore.assertScope(token)
   const scope = vaultPqcStore.getScope()
@@ -63,7 +95,7 @@ async function requireAuthenticatedPqcMeta(
   return meta
 }
 
-/** lock_i from the wallet's ECDSA key for (g, i) and the pool's WOTS+ hash. */
+/** lock_i from the wallet's ECDSA key for (g, i) and a WOTS+ public-key hash. */
 async function buildPoolLock(
   w: VaultPqcDepositWallet,
   admin: string,
@@ -83,10 +115,137 @@ async function buildPoolLock(
   return script
 }
 
+function isPqcDepositAction(action: VaultActionRow): boolean {
+  const labels = new Set(action.labels ?? [])
+  return (
+    labels.has(VAULT_PQC_ACTION_LABEL) &&
+    labels.has('vault-deposit') &&
+    !labels.has('vault-withdraw') &&
+    !labels.has('vault-relock')
+  )
+}
+
+/** Pending and not yet handed to the network: a reservation that blocks. */
+const isHeld = (action: VaultActionRow): boolean =>
+  PENDING_ACTION_STATUSES.has(action.status) && !BROADCAST_ACTION_STATUSES.has(action.status)
+
+const CI_KEYS = ['v', 'type', 'generation', 'index', 'createdAt']
+
+/**
+ * The pool entry a held Post-quantum deposit action used, or null when the
+ * action does not have the exact shape depositToVaultPqc builds: ordinary
+ * P2PKH funding, output 0 in `admin vault pqc` with this Vault's instructions
+ * and a lock whose ECDSA half is the wallet's key for (g, i), output 1 the
+ * marker for (chain, g, i), and at most one P2PKH change output after them.
+ * The WOTS+ hash is read from the action's own lock (it left the pool when
+ * the deposit took it).
+ */
+async function heldPqcDepositEntry(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  action: VaultActionRow,
+  meta: VaultPqcMeta,
+  chain: VaultScopeToken['chain']
+): Promise<VaultPqcPoolEntry | null> {
+  if (!isPqcDepositAction(action) || !action.reference) return null
+  if (action.status === 'unsigned') {
+    if (action.txid) return null
+  } else if (action.status === 'nosend') {
+    if (!action.txid || !/^[0-9a-fA-F]{64}$/.test(action.txid)) return null
+  } else {
+    return null
+  }
+  const inputs = action.inputs ?? []
+  if (inputs.length === 0 || inputs.length > VAULT_HARD_MAX_INPUTS) return null
+  for (const input of inputs) {
+    if (!input.sourceOutpoint || !/^[0-9a-fA-F]{64}[.:]\d+$/.test(input.sourceOutpoint)) return null
+    if (!input.sourceLockingScript) return null
+    try {
+      if (!isStandardP2PKH(LockingScript.fromHex(input.sourceLockingScript))) return null
+    } catch {
+      return null
+    }
+  }
+
+  const outputs = action.outputs ?? []
+  if (outputs.length < 2 || outputs.length > 3) return null
+  if (new Set(outputs.map(o => o.outputIndex)).size !== outputs.length) return null
+  const at = (i: number) => outputs.find(o => o.outputIndex === i)
+  const vault = at(0)
+  const marker = at(1)
+  if (!vault || !marker) return null
+  if (vault.basket !== VAULT_PQC_BASKET || !vault.lockingScript || !vault.customInstructions) return null
+  if (!Number.isSafeInteger(vault.satoshis) || vault.satoshis < VAULT_DEPOSIT_MIN) return null
+  let ci: Record<string, unknown>
+  try {
+    ci = JSON.parse(vault.customInstructions)
+  } catch {
+    return null
+  }
+  if (
+    ci === null ||
+    typeof ci !== 'object' ||
+    Object.keys(ci).length !== CI_KEYS.length ||
+    !CI_KEYS.every(k => k in ci) ||
+    ci.v !== 1 ||
+    ci.type !== 'PQC' ||
+    ci.generation !== meta.generation ||
+    ci.createdAt !== meta.createdAt ||
+    !Number.isSafeInteger(ci.index) ||
+    (ci.index as number) < 0 ||
+    (ci.index as number) >= meta.nextIndex
+  ) {
+    return null
+  }
+  const index = ci.index as number
+  let entry: VaultPqcPoolEntry
+  try {
+    const bytes = Uint8Array.from(Utils.toArray(vault.lockingScript, 'hex') as number[])
+    const decoded = PostQuantumWallet.decode({ toUint8Array: () => bytes } as never)
+    entry = { index, wotsPublicKeyHash: Utils.toHex(Array.from(decoded.wotsPublicKeyHash)) }
+    const rebuilt = await buildPoolLock(w, admin, meta.generation, entry)
+    if (rebuilt.toHex() !== vault.lockingScript.toLowerCase()) return null
+    if (marker.basket || marker.satoshis !== 1 || !marker.lockingScript) return null
+    const expectedMarker = await deriveVaultPqcMarkerScript(w, admin, chain, meta.generation, index)
+    if (marker.lockingScript.toLowerCase() !== expectedMarker) return null
+  } catch {
+    return null
+  }
+  if (outputs.length === 3) {
+    const change = at(2)
+    if (!change || !change.lockingScript || !Number.isSafeInteger(change.satoshis) || change.satoshis <= 0) {
+      return null
+    }
+    try {
+      if (!isStandardP2PKH(LockingScript.fromHex(change.lockingScript))) return null
+    } catch {
+      return null
+    }
+  }
+  return entry
+}
+
+/** Refuse while any Post-quantum deposit is held (not yet broadcast). */
+async function requireNoHeldPqcDeposit(w: VaultPqcDepositWallet, admin: string, token: VaultScopeToken) {
+  let held = false
+  await scanVaultActions(
+    w,
+    admin,
+    { labels: [VAULT_PQC_ACTION_LABEL], includeLabels: true },
+    action => {
+      if (isPqcDepositAction(action) && isHeld(action)) held = true
+    },
+    token
+  )
+  if (held) {
+    throw new VaultError('action-pending', 'A Post-quantum Vault deposit is held; resolve it before depositing again')
+  }
+}
+
 /**
  * Move `satoshis` from the default basket into the Post-quantum Vault. Every
  * refusal (release, mainnet, profile 0, minimum, online, private backup,
- * meta authority, empty pool) comes before createAction.
+ * meta authority, held deposit, empty pool) comes before createAction.
  */
 export async function depositToVaultPqc(
   w: VaultPqcDepositWallet,
@@ -106,16 +265,14 @@ export async function depositToVaultPqc(
     await requirePrivateBackup(opts, 'Post-quantum Vault deposit')
     vaultPqcStore.assertScope(token)
     const meta = await requireAuthenticatedPqcMeta(w, admin, token)
-    const expectedEntry = [...meta.pool].sort((a, b) => a.index - b.index)[0]
-    if (!expectedEntry) throw new VaultError('pqc-pool-empty', 'The post-quantum vault has no unused indices')
-    const scope = vaultPqcStore.getScope()!
-    const tagger = (next: VaultPqcMeta) => computeVaultPqcMetaTag(asHmacWallet(w), admin, next, scope)
-
-    const entry = await vaultPqcStore.takePoolEntry(token, tagger)
-    // takePoolEntry re-reads storage: the entry must be the one just authenticated.
-    if (entry.index !== expectedEntry.index || entry.wotsPublicKeyHash !== expectedEntry.wotsPublicKeyHash) {
-      throw new VaultError('template-invalid', 'Post-quantum Vault metadata changed during the deposit')
+    await requireNoHeldPqcDeposit(w, admin, token)
+    if (meta.pool.length === 0) {
+      throw new VaultError('pqc-pool-empty', 'The post-quantum vault has no unused indices')
     }
+    const tagger = metaTagger(w, admin)
+
+    // The store refuses unless the stored meta still equals the one just authenticated.
+    const { entry, meta: afterTake } = await vaultPqcStore.takePoolEntry(token, meta, tagger)
 
     let reference: string | undefined
     let broadcastAttempted = false
@@ -149,7 +306,7 @@ export async function depositToVaultPqc(
           description: 'Post-quantum Vault deposit',
           version: 1,
           outputs: [...output],
-          labels: ['vault', 'vault-deposit'],
+          labels: DEPOSIT_LABELS,
           options: { randomizeOutputs: false, noSend: true, signAndProcess: false }
         },
         admin
@@ -192,12 +349,93 @@ export async function depositToVaultPqc(
     } catch (e) {
       if (!broadcastAttempted) {
         if (reference) await w.abortAction({ reference }, admin).catch(() => {})
-        await vaultPqcStore.returnPoolEntry(token, entry, tagger).catch(err => {
+        await vaultPqcStore.returnPoolEntry(token, entry, afterTake, tagger).catch(err => {
           // The index is only skipped; recovery's gap covers it.
           console.log('[vault-pqc] pool index not returned:', (err as Error)?.message)
         })
       }
       throw e
+    }
+  })
+}
+
+/**
+ * Resolve held Post-quantum deposits ('vault-pqc' actions only), mirroring
+ * R1Comb's resolveHeldVaultDeposit and the abort rule of its
+ * reconcileHeldVaultDeposits:
+ * - An unsigned deposit (no txid) was never signed, so it cannot have reached
+ *   the network: it is aborted and its pool index is returned.
+ * - A signed `nosend` deposit may already have been broadcast (a crash during
+ *   sendWith): it is never aborted. Its exact signed bytes are released again
+ *   with the same sendWith call, and its index stays used.
+ * - More than one signed held deposit is ambiguous and is reported as failed.
+ * Never throws: a failure is `{ kind: 'failed', error }`.
+ */
+export async function resolveHeldVaultPqcDeposit(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  scopeToken?: VaultScopeToken
+): Promise<VaultPqcDepositResolution> {
+  return await withVaultMutation(async () => {
+    try {
+      const token = scopeToken ?? vaultPqcStore.captureScopeToken()
+      let meta = await requireAuthenticatedPqcMeta(w, admin, token)
+      const tagger = metaTagger(w, admin)
+      const unsigned: { reference: string; entry: VaultPqcPoolEntry }[] = []
+      const signed: { txid: string }[] = []
+      await scanVaultActions(
+        w,
+        admin,
+        {
+          labels: [VAULT_PQC_ACTION_LABEL],
+          includeLabels: true,
+          includeInputs: true,
+          includeInputSourceLockingScripts: true,
+          includeOutputs: true,
+          includeOutputLockingScripts: true
+        },
+        async action => {
+          if (!isHeld(action)) return
+          const entry = await heldPqcDepositEntry(w, admin, action, meta, token.chain)
+          if (!entry) return
+          if (action.status === 'unsigned') unsigned.push({ reference: action.reference!, entry })
+          else signed.push({ txid: action.txid! })
+        },
+        token
+      )
+      vaultPqcStore.assertScope(token)
+      if (signed.length > 1) {
+        throw new VaultError('action-pending', 'Multiple signed Post-quantum Vault deposits need manual reconciliation')
+      }
+
+      const returned: number[] = []
+      for (const { reference, entry } of unsigned) {
+        vaultPqcStore.assertScope(token)
+        await w.abortAction({ reference }, admin)
+        vaultPqcStore.assertScope(token)
+        // Only an index that is not already free goes back (never twice).
+        if (!meta.pool.some(p => p.index === entry.index)) {
+          meta = await vaultPqcStore.returnPoolEntry(token, entry, meta, tagger)
+          returned.push(entry.index)
+        }
+      }
+
+      if (signed.length === 1) {
+        const { txid } = signed[0]
+        vaultPqcStore.assertScope(token)
+        const released = await w.createAction(
+          { description: 'Broadcast Post-quantum Vault deposit', options: { sendWith: [txid] } },
+          admin
+        )
+        vaultPqcStore.assertScope(token)
+        requireReleasedHeldTransaction(released, txid, 'Post-quantum Vault deposit')
+        const status = released.sendWithResults?.find(r => r.txid?.toLowerCase() === txid.toLowerCase())?.status
+        return { kind: status === 'unproven' ? 'already-known' : 'broadcast' }
+      }
+      if (unsigned.length > 0) return { kind: 'aborted', indices: returned }
+      return { kind: 'nothing-held' }
+    } catch (error) {
+      return { kind: 'failed', error }
     }
   })
 }

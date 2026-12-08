@@ -201,6 +201,14 @@ async function writeMetaAndTag(token: VaultScopeToken, meta: VaultPqcMeta, tagge
   assertScope(token)
 }
 
+/** As vault/vaultStore.ts's requireAuthenticatedSnapshot: the meta read inside
+ * the mutation must be JSON-equal to the snapshot its caller authenticated. */
+function requireAuthenticatedSnapshot(meta: VaultPqcMeta, expected: VaultPqcMeta): void {
+  if (JSON.stringify(meta) !== JSON.stringify(expected)) {
+    throw new VaultError('template-invalid', 'Vault metadata changed after authentication; reload and retry')
+  }
+}
+
 async function requireMeta(token: VaultScopeToken): Promise<VaultPqcMeta> {
   const meta = await readMeta(token)
   if (!meta) throw new VaultError('pqc-not-enrolled', 'No post-quantum vault is set up')
@@ -262,26 +270,46 @@ export const vaultPqcStore = {
     })
   },
 
-  /** Returns and removes the lowest-index pool entry. */
-  async takePoolEntry(token: VaultScopeToken, tagger: VaultPqcMetaTagger): Promise<VaultPqcPoolEntry> {
+  /**
+   * Removes the lowest-index pool entry and returns it with the meta as now
+   * stored. `expected` is the meta snapshot the caller authenticated; the
+   * stored meta must still equal it, so a meta replaced in storage is never
+   * re-tagged.
+   */
+  async takePoolEntry(
+    token: VaultScopeToken,
+    expected: VaultPqcMeta,
+    tagger: VaultPqcMetaTagger
+  ): Promise<{ entry: VaultPqcPoolEntry; meta: VaultPqcMeta }> {
     return enqueueMutation(async () => {
       const meta = await requireMeta(token)
+      requireAuthenticatedSnapshot(meta, expected)
       const pool = sortedPool(meta.pool)
       const taken = pool.shift()
       if (!taken) throw new VaultError('pqc-pool-empty', 'The post-quantum vault has no unused indices')
-      await writeMetaAndTag(token, { ...meta, pool }, tagger)
-      return taken
+      const next = { ...meta, pool }
+      await writeMetaAndTag(token, next, tagger)
+      return { entry: taken, meta: next }
     })
   },
 
-  /** Puts a taken entry back (the spend that took it did not go out). */
-  async returnPoolEntry(token: VaultScopeToken, entry: VaultPqcPoolEntry, tagger: VaultPqcMetaTagger): Promise<void> {
+  /** Puts a taken entry back (the spend that took it did not go out).
+   * `expected` is the caller's authenticated snapshot, as for takePoolEntry. */
+  async returnPoolEntry(
+    token: VaultScopeToken,
+    entry: VaultPqcPoolEntry,
+    expected: VaultPqcMeta,
+    tagger: VaultPqcMetaTagger
+  ): Promise<VaultPqcMeta> {
     return enqueueMutation(async () => {
       const meta = await requireMeta(token)
+      requireAuthenticatedSnapshot(meta, expected)
       if (!isPoolEntry(entry) || entry.index >= meta.nextIndex || meta.pool.some(p => p.index === entry.index)) {
         throw new VaultError('template-invalid', 'Pool entry cannot be returned')
       }
-      await writeMetaAndTag(token, { ...meta, pool: [...meta.pool, entry] }, tagger)
+      const next = { ...meta, pool: sortedPool([...meta.pool, entry]) }
+      await writeMetaAndTag(token, next, tagger)
+      return next
     })
   },
 

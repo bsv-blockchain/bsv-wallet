@@ -64,14 +64,14 @@ import { getBackupUrl, isVaultAvailable, isVaultEnabled } from '../../core/toolb
 import { VAULT_DEPOSIT_MIN } from '../../core/services/vault/transfers'
 import { VaultError } from '../../core/services/vault/types'
 import { FakeChain, FakeVaultWallet } from '../vault/testSupport/fakeVaultChain'
-import { depositToVaultPqc, VAULT_PQC_BASKET } from '../../core/services/vaultPqc/deposit'
+import { depositToVaultPqc, resolveHeldVaultPqcDeposit, VAULT_PQC_BASKET } from '../../core/services/vaultPqc/deposit'
 import {
   markerKeyId,
   VAULT_PQC_KEY_PROTOCOL,
   VAULT_PQC_MARKER_PROTOCOL,
   wotsKeysFromM
 } from '../../core/services/vaultPqc/derive'
-import { computeVaultPqcMetaTag } from '../../core/services/vaultPqc/metaAuthority'
+import { computeVaultPqcMetaTag, verifyVaultPqcMetaTag } from '../../core/services/vaultPqc/metaAuthority'
 import { vaultPqcStore, type VaultPqcMeta } from '../../core/services/vaultPqc/store'
 import { PostQuantumWallet, VAULT_PQC_LOCK_LEN } from '../../core/services/vaultPqc/template'
 
@@ -136,6 +136,55 @@ async function expectedMarker(i: number): Promise<string> {
   return new P2PKH().lock(PublicKey.fromString(publicKey).toAddress()).toHex()
 }
 
+/** A held deposit action as listActions reports it, built like
+ * depositToVaultPqc builds one for pool index `i`. `lockIndex` lets a test
+ * put another index's lock (wrong ECDSA half) under index `i`. */
+async function heldAction(status: 'unsigned' | 'nosend', i: number, lockIndex = i, txid = 'f1'.repeat(32)) {
+  return {
+    ...(status === 'unsigned' ? {} : { txid }),
+    reference: `held-${status}-${i}-${txid.slice(0, 4)}`,
+    status,
+    labels: ['vault', 'vault-deposit', 'vault-pqc'],
+    inputs: [
+      {
+        sourceOutpoint: `${'f2'.repeat(32)}.0`,
+        sourceSatoshis: 300_000,
+        sourceLockingScript: new P2PKH().lock(Utils.toArray('f3'.repeat(20), 'hex')).toHex()
+      }
+    ],
+    outputs: [
+      {
+        satoshis: 250_000,
+        spendable: true,
+        customInstructions: JSON.stringify({
+          v: 1,
+          type: 'PQC',
+          generation: GENERATION,
+          index: i,
+          createdAt: CREATED_AT
+        }),
+        lockingScript: await expectedLock(lockIndex),
+        outputIndex: 0,
+        basket: 'admin vault pqc'
+      },
+      { satoshis: 1, spendable: true, lockingScript: await expectedMarker(i), outputIndex: 1, basket: '' },
+      {
+        satoshis: 49_000,
+        spendable: true,
+        lockingScript: new P2PKH().lock(Utils.toArray('f4'.repeat(20), 'hex')).toHex(),
+        outputIndex: 2,
+        basket: 'default'
+      }
+    ]
+  }
+}
+
+/** Take index 0 as a deposit does, leaving the pool at [1, 2]. */
+async function takeIndexZero(): Promise<void> {
+  const token = vaultPqcStore.captureScopeToken()
+  await vaultPqcStore.takePoolEntry(token, (await vaultPqcStore.getMeta(token))!, tagger)
+}
+
 /** createAction calls that build a transaction (not the sendWith release). */
 const buildCalls = (spy: jest.SpyInstance) => spy.mock.calls.filter(([args]) => !(args as any)?.options?.sendWith)
 
@@ -165,7 +214,7 @@ describe('depositToVaultPqc', () => {
     expect(await poolIndices()).toEqual([1, 2])
     const [args] = buildCalls(create)[0] as [any]
     expect(args.version).toBe(1)
-    expect(args.labels).toEqual(['vault', 'vault-deposit'])
+    expect(args.labels).toEqual(['vault', 'vault-deposit', 'vault-pqc'])
     expect(args.options).toEqual({ randomizeOutputs: false, noSend: true, signAndProcess: false })
     expect(args.outputs).toHaveLength(2)
     const [vault, marker] = args.outputs
@@ -282,19 +331,43 @@ describe('depositToVaultPqc', () => {
     expect(await poolIndices()).toEqual([0, 1, 2])
   })
 
-  test('refuses when the taken pool entry is not the authenticated one', async () => {
+  test('refuses when the stored meta changes after it was authenticated', async () => {
     await seedMeta()
-    const take = jest
-      .spyOn(vaultPqcStore, 'takePoolEntry')
-      .mockResolvedValueOnce({ index: 0, wotsPublicKeyHash: '11'.repeat(20) })
-    const create = jest.spyOn(w, 'createAction')
-    try {
-      await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'template-invalid' })
-      expect(create).not.toHaveBeenCalled()
-    } finally {
-      take.mockRestore()
+    const token = vaultPqcStore.captureScopeToken()
+    const forged = {
+      ...makeMeta(),
+      pool: [{ index: 0, wotsPublicKeyHash: '11'.repeat(20) }, ...makeMeta().pool.slice(1)]
     }
+    // The held-deposit scan runs between authentication and the take.
+    jest.spyOn(w, 'listActions').mockImplementationOnce(async () => {
+      await SecureStore.setItemAsync(token.storageKey, JSON.stringify(forged))
+      return { actions: [], totalActions: 0 }
+    })
+    const create = jest.spyOn(w, 'createAction')
+
+    await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({
+      code: 'template-invalid',
+      message: 'Vault metadata changed after authentication; reload and retry'
+    })
+    expect(create).not.toHaveBeenCalled()
+    // The forged meta was not re-tagged.
+    expect(await verifyVaultPqcMetaTag(w as any, ADMIN, forged, scope, await vaultPqcStore.getMetaTag(token))).toBe(
+      false
+    )
   })
+
+  test.each(['nosend', 'unsigned'] as const)(
+    'refuses with action-pending while a Post-quantum deposit is held (%s)',
+    async status => {
+      await seedMeta()
+      jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [await heldAction(status, 0)], totalActions: 1 })
+      const create = jest.spyOn(w, 'createAction')
+
+      await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'action-pending' })
+      expect(create).not.toHaveBeenCalled()
+      expect(await poolIndices()).toEqual([0, 1, 2])
+    }
+  )
 
   test('refuses without a Post-quantum Vault', async () => {
     await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'pqc-not-enrolled' })
@@ -325,5 +398,118 @@ describe('depositToVaultPqc', () => {
     await seedMeta()
     await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toBeInstanceOf(VaultError)
     await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'not-released' })
+  })
+})
+
+describe('resolveHeldVaultPqcDeposit', () => {
+  test('reports nothing-held when no deposit is held', async () => {
+    await seedMeta()
+    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toEqual({ kind: 'nothing-held' })
+  })
+
+  test('aborts an unsigned held deposit and returns its index to the pool', async () => {
+    await seedMeta()
+    await takeIndexZero()
+    const held = await heldAction('unsigned', 0)
+    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [held], totalActions: 1 })
+    const abort = jest.spyOn(w, 'abortAction')
+    const create = jest.spyOn(w, 'createAction')
+
+    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toEqual({ kind: 'aborted', indices: [0] })
+    expect(abort).toHaveBeenCalledWith({ reference: held.reference }, ADMIN)
+    expect(create).not.toHaveBeenCalled()
+    expect(await poolIndices()).toEqual([0, 1, 2])
+    // The returned entry carries the authenticated hash, and the meta re-tags validly.
+    const token = vaultPqcStore.captureScopeToken()
+    const meta = (await vaultPqcStore.getMeta(token))!
+    expect(meta.pool[0]).toEqual({ index: 0, wotsPublicKeyHash: wotsHashFor(0) })
+    expect(await verifyVaultPqcMetaTag(w as any, ADMIN, meta, scope, await vaultPqcStore.getMetaTag(token))).toBe(true)
+  })
+
+  test('re-sends a signed held deposit, never aborts it, and keeps its index used', async () => {
+    await seedMeta()
+    await takeIndexZero()
+    const held = await heldAction('nosend', 0)
+    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [held], totalActions: 1 })
+    const create = jest
+      .spyOn(w, 'createAction')
+      .mockImplementation(async (args: any) => ({
+        sendWithResults: [{ txid: args.options.sendWith[0], status: 'sending' }]
+      }))
+    const abort = jest.spyOn(w, 'abortAction')
+
+    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toEqual({ kind: 'broadcast' })
+    expect(create).toHaveBeenCalledWith(
+      { description: 'Broadcast Post-quantum Vault deposit', options: { sendWith: [held.txid] } },
+      ADMIN
+    )
+    expect(abort).not.toHaveBeenCalled()
+    expect(await poolIndices()).toEqual([1, 2])
+  })
+
+  test('reports already-known when the wallet says the re-sent deposit is already accepted', async () => {
+    await seedMeta()
+    await takeIndexZero()
+    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [await heldAction('nosend', 0)], totalActions: 1 })
+    jest
+      .spyOn(w, 'createAction')
+      .mockImplementation(async (args: any) => ({
+        sendWithResults: [{ txid: args.options.sendWith[0], status: 'unproven' }]
+      }))
+    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toEqual({ kind: 'already-known' })
+  })
+
+  test('reports failed, without aborting, when the release is not confirmed', async () => {
+    await seedMeta()
+    await takeIndexZero()
+    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [await heldAction('nosend', 0)], totalActions: 1 })
+    jest.spyOn(w, 'createAction').mockResolvedValue({})
+    const abort = jest.spyOn(w, 'abortAction')
+
+    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toMatchObject({
+      kind: 'failed',
+      error: expect.objectContaining({ code: 'no-transaction' })
+    })
+    expect(abort).not.toHaveBeenCalled()
+    expect(await poolIndices()).toEqual([1, 2])
+  })
+
+  test('refuses two signed held deposits', async () => {
+    await seedMeta()
+    await takeIndexZero()
+    jest.spyOn(w, 'listActions').mockResolvedValue({
+      actions: [await heldAction('nosend', 0), await heldAction('nosend', 0, 0, 'f5'.repeat(32))],
+      totalActions: 2
+    })
+    const create = jest.spyOn(w, 'createAction')
+    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toMatchObject({
+      kind: 'failed',
+      error: expect.objectContaining({ code: 'action-pending' })
+    })
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  test('ignores a held action whose lock is not the wallet key for its index', async () => {
+    await seedMeta()
+    await takeIndexZero()
+    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [await heldAction('unsigned', 0, 1)], totalActions: 1 })
+    const abort = jest.spyOn(w, 'abortAction')
+
+    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toEqual({ kind: 'nothing-held' })
+    expect(abort).not.toHaveBeenCalled()
+    expect(await poolIndices()).toEqual([1, 2])
+  })
+
+  test('after an unsigned held deposit is resolved, the next deposit uses its index', async () => {
+    await seedMeta()
+    await takeIndexZero()
+    const listed = jest
+      .spyOn(w, 'listActions')
+      .mockResolvedValue({ actions: [await heldAction('unsigned', 0)], totalActions: 1 })
+    await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'action-pending' })
+
+    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toEqual({ kind: 'aborted', indices: [0] })
+    listed.mockResolvedValue({ actions: [], totalActions: 0 })
+    expect((await depositToVaultPqc(w, ADMIN, 200_000)).index).toBe(0)
   })
 })
