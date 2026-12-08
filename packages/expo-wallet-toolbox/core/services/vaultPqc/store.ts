@@ -1,0 +1,317 @@
+/**
+ * Post-quantum Vault store: public metadata only (no OTP secret, no m_i, no
+ * seed). Mirrors vault/vaultStore.ts's mechanics: a SecureStore item scoped to
+ * wallet identity + chain, a scope token checked around every operation, one
+ * serialised mutation queue, and a wallet-root authority tag kept in a
+ * separate item (metaAuthority.ts) that is computed before the meta write, so
+ * a tagger failure leaves storage untouched.
+ */
+import * as SecureStore from 'expo-secure-store'
+import { VaultError } from '../vault/types'
+import { isAppChain } from '../../networks'
+import type { VaultScopeToken, VaultStoreScope } from '../vault/vaultStore'
+import { vaultPqcSerialRegistry } from './serialRegistry'
+
+const META_KEY_PREFIX = 'vault_pqc_meta_v1'
+const META_TAG_KEY_PREFIX = 'vault_pqc_meta_authority_tag_v1'
+const SECURE_OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY
+}
+/** A Vault recovered from chain holds only the tapped key; setup enforces 2 to 5. */
+const MIN_KEYS = 1
+const MAX_KEYS = 5
+
+export interface VaultPqcPoolEntry {
+  index: number
+  wotsPublicKeyHash: string
+}
+
+export interface VaultPqcKeyRecord {
+  serial: string
+  nickname: string
+  enrolledAt: number
+}
+
+export interface VaultPqcMeta {
+  v: 1
+  vaultId: string
+  generation: number
+  createdAt: number
+  keys: VaultPqcKeyRecord[]
+  check: string
+  nextIndex: number
+  pool: VaultPqcPoolEntry[]
+}
+
+/** Computes the authority tag over the exact meta about to be written. */
+export type VaultPqcMetaTagger = (next: VaultPqcMeta) => Promise<string>
+
+let activeScope: VaultStoreScope | null = null
+let scopeGeneration = 0
+let mutationTail: Promise<void> = Promise.resolve()
+const scopeListeners = new Set<() => void>()
+
+function notifyScopeChange(): void {
+  for (const listener of scopeListeners) listener()
+}
+
+/** Serialise every scoped write. A rejected mutation never poisons the queue. */
+function enqueueMutation<T>(operation: () => Promise<T>): Promise<T> {
+  const result = mutationTail.then(operation, operation)
+  mutationTail = result.then(
+    () => undefined,
+    () => undefined
+  )
+  return result
+}
+
+function normalizeScope(scope: VaultStoreScope): VaultStoreScope {
+  if (typeof scope.identityKey !== 'string' || !/^0[23][0-9a-f]{64}$/.test(scope.identityKey)) {
+    throw new VaultError('template-invalid', 'Vault scope requires a canonical wallet identity key')
+  }
+  if (!isAppChain(scope.chain)) {
+    throw new VaultError('template-invalid', 'Vault scope requires a supported chain')
+  }
+  const profileIndex = scope.profileIndex ?? 0
+  if (!Number.isInteger(profileIndex) || profileIndex < 0) {
+    throw new VaultError('template-invalid', 'Vault scope requires a valid profile index')
+  }
+  return { identityKey: scope.identityKey, chain: scope.chain, profileIndex }
+}
+
+function scopedKey(scope = activeScope): string | null {
+  return scope ? `${META_KEY_PREFIX}_${scope.chain}_${scope.identityKey}` : null
+}
+
+const SCOPE_KEY_PATTERN = /^vault_pqc_meta_v1_(main|test|teratest|scaletest)_(0[23][0-9a-f]{64})$/
+
+function metaTagKey(token: VaultScopeToken): string {
+  const match = SCOPE_KEY_PATTERN.exec(token.storageKey)
+  if (!match) throw new VaultError('template-invalid', 'Invalid captured vault scope')
+  return `${META_TAG_KEY_PREFIX}_${match[1]}_${match[2]}`
+}
+
+function captureScope(required: true): VaultScopeToken
+function captureScope(required: false): VaultScopeToken | null
+function captureScope(required: boolean): VaultScopeToken | null {
+  const storageKey = scopedKey()
+  if (!storageKey) {
+    if (required) throw new VaultError('not-enrolled', 'Wallet vault scope is not configured')
+    return null
+  }
+  return {
+    generation: scopeGeneration,
+    storageKey,
+    chain: activeScope!.chain,
+    profileIndex: activeScope!.profileIndex ?? 0
+  }
+}
+
+function assertScope(token: VaultScopeToken): void {
+  if (
+    token.generation !== scopeGeneration ||
+    token.storageKey !== scopedKey() ||
+    token.chain !== activeScope?.chain ||
+    (token.profileIndex ?? 0) !== (activeScope?.profileIndex ?? 0)
+  ) {
+    throw new VaultError('scope-changed', 'Wallet or network changed during the vault operation')
+  }
+}
+
+function isSafeInt(value: unknown, min: number): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= min
+}
+
+function isPoolEntry(value: unknown): value is VaultPqcPoolEntry {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const e = value as Record<string, unknown>
+  if (Object.keys(e).some(k => k !== 'index' && k !== 'wotsPublicKeyHash')) return false
+  return isSafeInt(e.index, 0) && typeof e.wotsPublicKeyHash === 'string' && /^[0-9a-f]{40}$/.test(e.wotsPublicKeyHash)
+}
+
+function isKeyRecord(value: unknown): value is VaultPqcKeyRecord {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const k = value as Record<string, unknown>
+  if (Object.keys(k).some(n => n !== 'serial' && n !== 'nickname' && n !== 'enrolledAt')) return false
+  return (
+    typeof k.serial === 'string' &&
+    /^[A-Za-z0-9._:-]{1,64}$/.test(k.serial) &&
+    typeof k.nickname === 'string' &&
+    k.nickname.length <= 64 &&
+    isSafeInt(k.enrolledAt, 0)
+  )
+}
+
+export function isVaultPqcMeta(value: unknown): value is VaultPqcMeta {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const m = value as Record<string, unknown>
+  const allowed = ['v', 'vaultId', 'generation', 'createdAt', 'keys', 'check', 'nextIndex', 'pool']
+  if (Object.keys(m).some(n => !allowed.includes(n))) return false
+  if (m.v !== 1) return false
+  if (typeof m.vaultId !== 'string' || !/^[0-9a-f]{64}$/.test(m.vaultId)) return false
+  if (!isSafeInt(m.generation, 1) || !isSafeInt(m.createdAt, 1)) return false
+  if (typeof m.check !== 'string' || !/^[0-9a-f]{80}$/.test(m.check)) return false
+  if (!Array.isArray(m.keys) || m.keys.length < MIN_KEYS || m.keys.length > MAX_KEYS) return false
+  if (!m.keys.every(isKeyRecord)) return false
+  if (new Set((m.keys as VaultPqcKeyRecord[]).map(k => k.serial)).size !== m.keys.length) return false
+  if (!isSafeInt(m.nextIndex, 0) || !Array.isArray(m.pool) || !m.pool.every(isPoolEntry)) return false
+  const indices = (m.pool as VaultPqcPoolEntry[]).map(p => p.index)
+  if (new Set(indices).size !== indices.length) return false
+  return indices.every(i => i < (m.nextIndex as number))
+}
+
+function parseStoredMeta(raw: string | null): VaultPqcMeta | null {
+  if (!raw) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new VaultError('template-invalid', 'Stored post-quantum vault metadata is corrupt')
+  }
+  if (!isVaultPqcMeta(parsed)) {
+    throw new VaultError('template-invalid', 'Stored post-quantum vault metadata is corrupt')
+  }
+  return parsed
+}
+
+async function readMeta(token: VaultScopeToken): Promise<VaultPqcMeta | null> {
+  assertScope(token)
+  const raw = await SecureStore.getItemAsync(token.storageKey, SECURE_OPTIONS)
+  assertScope(token)
+  return parseStoredMeta(raw)
+}
+
+function sortedPool(pool: readonly VaultPqcPoolEntry[]): VaultPqcPoolEntry[] {
+  return pool.map(p => ({ index: p.index, wotsPublicKeyHash: p.wotsPublicKeyHash })).sort((a, b) => a.index - b.index)
+}
+
+/** Tag first, then meta, then tag: a tagger failure leaves storage untouched. */
+async function writeMetaAndTag(token: VaultScopeToken, meta: VaultPqcMeta, tagger: VaultPqcMetaTagger): Promise<void> {
+  if (!isVaultPqcMeta(meta)) throw new VaultError('template-invalid', 'Invalid post-quantum vault metadata')
+  const next: VaultPqcMeta = { ...meta, pool: sortedPool(meta.pool) }
+  const tag = await tagger(next)
+  if (typeof tag !== 'string' || tag.length === 0) {
+    throw new VaultError('template-invalid', 'Invalid vault meta authority tag')
+  }
+  assertScope(token)
+  await SecureStore.setItemAsync(token.storageKey, JSON.stringify(next), SECURE_OPTIONS)
+  await SecureStore.setItemAsync(metaTagKey(token), tag, SECURE_OPTIONS)
+  // The write targeted the captured namespace; its caller must not continue as
+  // though it updated a newly active wallet.
+  assertScope(token)
+}
+
+async function requireMeta(token: VaultScopeToken): Promise<VaultPqcMeta> {
+  const meta = await readMeta(token)
+  if (!meta) throw new VaultError('pqc-not-enrolled', 'No post-quantum vault is set up')
+  return meta
+}
+
+export const vaultPqcStore = {
+  configureScope(scope: VaultStoreScope): void {
+    activeScope = normalizeScope(scope)
+    scopeGeneration++
+    notifyScopeChange()
+  },
+
+  clearScope(): void {
+    activeScope = null
+    scopeGeneration++
+    notifyScopeChange()
+  },
+
+  onScopeChange(cb: () => void): () => void {
+    scopeListeners.add(cb)
+    return () => {
+      scopeListeners.delete(cb)
+    }
+  },
+
+  getScope(): VaultStoreScope | null {
+    return activeScope ? { ...activeScope } : null
+  },
+
+  captureScopeToken(): VaultScopeToken {
+    return captureScope(true)
+  },
+
+  assertScope(token: VaultScopeToken): void {
+    assertScope(token)
+  },
+
+  async getMeta(scopeToken?: VaultScopeToken): Promise<VaultPqcMeta | null> {
+    const token = scopeToken ?? captureScope(false)
+    return token ? readMeta(token) : null
+  },
+
+  async getMetaTag(scopeToken?: VaultScopeToken): Promise<string | null> {
+    const token = scopeToken ?? captureScope(true)
+    return (await SecureStore.getItemAsync(metaTagKey(token), SECURE_OPTIONS)) || null
+  },
+
+  /** True when a meta is on file for the active scope. Corrupt counts as enrolled-but-broken: it throws. */
+  async isEnrolled(): Promise<boolean> {
+    return (await this.getMeta()) !== null
+  },
+
+  async writeMeta(token: VaultScopeToken, meta: VaultPqcMeta, tagger: VaultPqcMetaTagger): Promise<void> {
+    return enqueueMutation(async () => {
+      assertScope(token)
+      await writeMetaAndTag(token, meta, tagger)
+      for (const key of meta.keys) await vaultPqcSerialRegistry.record(key.serial)
+    })
+  },
+
+  /** Returns and removes the lowest-index pool entry. */
+  async takePoolEntry(token: VaultScopeToken, tagger: VaultPqcMetaTagger): Promise<VaultPqcPoolEntry> {
+    return enqueueMutation(async () => {
+      const meta = await requireMeta(token)
+      const pool = sortedPool(meta.pool)
+      const taken = pool.shift()
+      if (!taken) throw new VaultError('pqc-pool-empty', 'The post-quantum vault has no unused indices')
+      await writeMetaAndTag(token, { ...meta, pool }, tagger)
+      return taken
+    })
+  },
+
+  /** Puts a taken entry back (the spend that took it did not go out). */
+  async returnPoolEntry(token: VaultScopeToken, entry: VaultPqcPoolEntry, tagger: VaultPqcMetaTagger): Promise<void> {
+    return enqueueMutation(async () => {
+      const meta = await requireMeta(token)
+      if (!isPoolEntry(entry) || entry.index >= meta.nextIndex || meta.pool.some(p => p.index === entry.index)) {
+        throw new VaultError('template-invalid', 'Pool entry cannot be returned')
+      }
+      await writeMetaAndTag(token, { ...meta, pool: [...meta.pool, entry] }, tagger)
+    })
+  },
+
+  /** Appends fresh entries and moves nextIndex past them. */
+  async addPoolEntries(
+    token: VaultScopeToken,
+    entries: readonly VaultPqcPoolEntry[],
+    tagger: VaultPqcMetaTagger
+  ): Promise<void> {
+    return enqueueMutation(async () => {
+      const meta = await requireMeta(token)
+      const seen = new Set<number>()
+      for (const e of entries) {
+        if (!isPoolEntry(e) || e.index < meta.nextIndex || seen.has(e.index)) {
+          throw new VaultError('template-invalid', 'Pool entry cannot be added')
+        }
+        seen.add(e.index)
+      }
+      const nextIndex = entries.reduce((max, e) => Math.max(max, e.index + 1), meta.nextIndex)
+      await writeMetaAndTag(token, { ...meta, nextIndex, pool: [...meta.pool, ...entries] }, tagger)
+    })
+  },
+
+  /** Forget the local setup of the scope: meta and tag. Does not touch the chain. */
+  async clear(token: VaultScopeToken): Promise<void> {
+    return enqueueMutation(async () => {
+      assertScope(token)
+      await SecureStore.deleteItemAsync(token.storageKey, SECURE_OPTIONS)
+      await SecureStore.deleteItemAsync(metaTagKey(token), SECURE_OPTIONS)
+      assertScope(token)
+    })
+  }
+}
