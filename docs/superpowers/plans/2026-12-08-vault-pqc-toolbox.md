@@ -322,12 +322,14 @@
 
 **Files:**
 - Modify: `core/toolboxConfig.ts` (field `vaultPqcEnabled`, `isVaultPqcAvailable(chain, profileIndex)`), `core/index.ts` (export the `vaultPqc` modules)
+- Modify: `core/context/WalletContext.tsx`: call `vaultPqcStore.configureScope` / `clearScope` at every site that configures or clears `vaultStore` (about lines 2852, 3180, 3228, 4062, 4074 and 4183).
 - Test: `__tests__/vaultPqc/gating.test.ts`
 
 - [ ] **Step 1: Write the failing test:**
   - `isVaultPqcAvailable` is false unless `vaultEnabled` and `vaultPqcEnabled` are both true, the chain is `main` and the profile is 0.
   - `depositToVaultPqc` and `setupVaultPqc` refuse with `not-released` when it is false.
   - Every `vaultPqc` export is importable from `core/index.ts`.
+  - Configuring and clearing the wallet scope configures and clears `vaultPqcStore` too, so that a wallet switch leaves no stale scope behind.
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement.** Add the gate check to setup, deposit and withdraw.
 - [ ] **Step 4: Run** `pnpm test:unit` and `pnpm tsc --noEmit -p packages/expo-wallet-toolbox` (or the repo's typecheck script). Expected: all pass.
