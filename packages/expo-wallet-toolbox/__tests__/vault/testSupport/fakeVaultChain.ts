@@ -188,6 +188,11 @@ export class FakeVaultWallet implements VaultWallet {
     return await this.crypto.createHmac(args as never)
   }
 
+  /** Post-quantum Vault spends sign the ECDSA half with the wallet key. */
+  async createSignature(args: unknown): Promise<{ signature: number[] }> {
+    return await this.crypto.createSignature(args as never)
+  }
+
   // XR-002: requireAuthenticatedMeta verifies vault-meta authority tags. No
   // explicit return type: @bsv/sdk's own VerifyHmacResult types `valid` as
   // the literal `true` (a mismatch REJECTS rather than resolving `false` —
