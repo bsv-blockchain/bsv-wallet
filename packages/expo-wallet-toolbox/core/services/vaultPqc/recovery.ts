@@ -24,6 +24,15 @@
  * answer, whatever its output turned out to be (spent, unconfirmed, foreign):
  * a spent index already has a WOTS+ signature out and is never handed out
  * again.
+ *
+ * An index is uncertain when the lookup could not say what one of its marker
+ * transactions is or whether its vault output is spent (fetch failure, no or
+ * malformed bytes, bytes of another transaction, spend status unknown). That
+ * transaction could be the real output, already spent, so the scan takes no
+ * output at that index (a copy there would be signed with a key that has
+ * signed) and reports it in `uncertainIndices` for a later scan. What a
+ * stranger can plant (a foreign ECDSA half, an unconfirmed output) is not
+ * uncertainty: it must not block real funds.
  */
 import { Hash, P2PKH, PublicKey, Transaction, Utils } from '@bsv/sdk'
 import type { AppChain } from '../../config'
@@ -138,6 +147,9 @@ export interface VaultPqcScanResult {
   /** Indices whose marker could not be fully read or whose output was not
    * taken (unconfirmed, not this wallet's lock, internalize failure). */
   problems: { index: number; reason: string }[]
+  /** Indices where the lookup could not read a marker transaction or the
+   * spend status of its vault output. Nothing is taken there; scan again. */
+  uncertainIndices: number[]
 }
 
 interface ScannedOutput extends VaultPqcRecoveredOutput {
@@ -151,7 +163,9 @@ type Candidate =
   | { kind: 'skip' }
   /** This wallet's lock at this index, already spent: its WOTS+ key has signed. */
   | { kind: 'spent' }
-  | { kind: 'problem'; reason: string }
+  /** `uncertain`: the lookup failed, so this could be a spent output of this
+   * wallet's lock. Not set for what a stranger can plant. */
+  | { kind: 'problem'; reason: string; uncertain?: true }
 
 /** The vault output before index i's marker in one transaction, checked
  * without a tap. Never throws. */
@@ -166,9 +180,9 @@ async function inspectCandidate(
   try {
     entry = await lookup.transactionForTxid(txid)
   } catch {
-    return { kind: 'problem', reason: 'chain lookup failed to fetch transaction bytes' }
+    return { kind: 'problem', reason: 'chain lookup failed to fetch transaction bytes', uncertain: true }
   }
-  if (!entry) return { kind: 'problem', reason: 'no transaction bytes available' }
+  if (!entry) return { kind: 'problem', reason: 'no transaction bytes available', uncertain: true }
   let tx: Transaction
   try {
     tx = Transaction.fromAtomicBEEF(entry.beef)
@@ -176,10 +190,12 @@ async function inspectCandidate(
     try {
       tx = Transaction.fromBEEF(entry.beef)
     } catch {
-      return { kind: 'problem', reason: 'malformed transaction bytes' }
+      return { kind: 'problem', reason: 'malformed transaction bytes', uncertain: true }
     }
   }
-  if (tx.id('hex') !== txid) return { kind: 'problem', reason: 'transaction bytes do not match their txid' }
+  if (tx.id('hex') !== txid) {
+    return { kind: 'problem', reason: 'transaction bytes do not match their txid', uncertain: true }
+  }
 
   const markerIndex = tx.outputs.findIndex(o => o.lockingScript.toHex() === markerScriptHex)
   // Structural noise: anyone can pay a marker address.
@@ -210,7 +226,9 @@ async function inspectCandidate(
     status = 'unknown'
   }
   if (status === 'spent') return { kind: 'spent' }
-  if (status === 'unknown') return { kind: 'problem', reason: 'could not confirm the vault output is unspent' }
+  if (status === 'unknown') {
+    return { kind: 'problem', reason: 'could not confirm the vault output is unspent', uncertain: true }
+  }
   if (!entry.confirmed) return { kind: 'problem', reason: 'pending confirmation' }
   return {
     kind: 'ready',
@@ -263,12 +281,15 @@ async function scanCore(
   vaultPqcStore.assertScope(token)
   const problems: VaultPqcScanResult['problems'] = []
   if (generation === 0) {
-    return { result: { generation, outputs: [], highestIndex: -1, problems }, scanned: [] }
+    return { result: { generation, outputs: [], highestIndex: -1, problems, uncertainIndices: [] }, scanned: [] }
   }
 
   const ready: { output: ScannedOutput; beef: number[] }[] = []
   /** Indices with a spent output of this wallet's lock. */
   const spentIndices = new Set<number>()
+  /** Indices with a marker transaction the lookup could not read or whose
+   * spend status it could not give. */
+  const uncertain = new Set<number>()
   let highestIndex = -1
   let consecutiveMisses = 0
   let consecutiveProblems = 0
@@ -325,8 +346,10 @@ async function scanCore(
     for (const txid of rows) {
       const candidate = await inspectCandidate(lookup, txid, markerScriptHex, i, ecdsaHashHex)
       vaultPqcStore.assertScope(token)
-      if (candidate.kind === 'problem') problems.push({ index: i, reason: candidate.reason })
-      else if (candidate.kind === 'spent') spentHere = true
+      if (candidate.kind === 'problem') {
+        problems.push({ index: i, reason: candidate.reason })
+        if (candidate.uncertain) uncertain.add(i)
+      } else if (candidate.kind === 'spent') spentHere = true
       else if (candidate.kind === 'ready') {
         const outpoint = `${candidate.output.txid}.${candidate.output.vout}`
         if (!ready.some(r => `${r.output.txid}.${r.output.vout}` === outpoint)) ready.push(candidate)
@@ -335,11 +358,15 @@ async function scanCore(
     if (spentHere) spentIndices.add(i)
     i++
   }
+  // A spent index is settled: no later scan can change it.
+  for (const index of spentIndices) uncertain.delete(index)
 
   // One output per index: two spends of one index would need two WOTS+
   // signatures of one one-time key, and anyone can pay a copy of a published
   // lock and marker.
   // - An index whose lock was already spent keeps nothing: its key has signed.
+  // - An uncertain index keeps nothing: the transaction the lookup could not
+  //   read may be that spent output.
   // - Of outputs with the same lock, the largest is kept.
   // - Outputs of one index with different locks are all kept for the verify
   //   tap, which rebuilds the one real lock and relinquishes the others. (The
@@ -353,6 +380,10 @@ async function scanCore(
   for (const [index, rs] of byIndex) {
     if (spentIndices.has(index)) {
       for (const r of rs) notTaken(r, 'an output of this index was already spent')
+      continue
+    }
+    if (uncertain.has(index)) {
+      for (const r of rs) notTaken(r, 'the lookup could not show that this index was never spent; scan again')
       continue
     }
     const byLock = new Map<string, { output: ScannedOutput; beef: number[] }>()
@@ -419,7 +450,8 @@ async function scanCore(
       generation,
       outputs: scanned.map(({ lockingScriptHex: _lock, ...o }) => o),
       highestIndex,
-      problems
+      problems,
+      uncertainIndices: [...uncertain].sort((a, b) => a - b)
     },
     scanned
   }
@@ -454,7 +486,8 @@ export async function scanVaultPqc(
  * withdrawal selects it, and used for nothing but the conservative
  * nextIndex. Then the pool is filled to 20 from highestIndex + 1 in the same
  * tap and the meta is written create-only, with the tapped key alone
- * ("Recovered key").
+ * ("Recovered key"). An uncertain index gives no output to check; it is
+ * reported and stays below nextIndex (highestIndex counts it).
  */
 export async function verifyRecoveredVaultPqc(
   w: VaultPqcDepositWallet,
@@ -466,6 +499,9 @@ export async function verifyRecoveredVaultPqc(
   outputs: (VaultPqcRecoveredOutput & { verified: true })[]
   /** Found outputs whose lock this key does not rebuild: not this Vault's. */
   excluded: (VaultPqcRecoveredOutput & { verified: false })[]
+  /** Indices the scan could not read: nothing taken there, counted as used
+   * in nextIndex. A later scanVaultPqc can find their outputs. */
+  uncertainIndices: number[]
 }> {
   const { gap = VAULT_PQC_RECOVERY_GAP, ...tapOpts } = opts ?? {}
   const token = vaultPqcStore.captureScopeToken()
@@ -545,6 +581,7 @@ export async function verifyRecoveredVaultPqc(
   return {
     meta,
     outputs: tapped.matched.map(o => ({ ...publicOf(o), verified: true as const })),
-    excluded: tapped.mismatched.map(publicOf)
+    excluded: tapped.mismatched.map(publicOf),
+    uncertainIndices: result.uncertainIndices
   }
 }

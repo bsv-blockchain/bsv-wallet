@@ -337,6 +337,85 @@ describe('scanVaultPqc', () => {
     expect(w.localVaultPqcOutpoints()).toEqual([])
   })
 
+  test('spend status unknown for the spent real output: a copy at that index is not taken and the index is reported uncertain', async () => {
+    await setupVault()
+    const a = await depositToVaultPqc(w, ADMIN, 200_000)
+    yk.insertKey('K1')
+    await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+    await loseThePhone()
+    const copy = plantOnChain(chain.tx(a.txid)!.outputs[0].lockingScript, await markerFor(1, 0), 500_000)
+    const base = lookup()
+    const unsure: VaultChainLookup = {
+      ...base,
+      outputStatus: async o => (o.txid === a.txid ? 'unknown' : base.outputStatus(o))
+    }
+    const internalize = jest.spyOn(w, 'internalizeAction')
+
+    const found = await scanVaultPqc(w, ADMIN, unsure, 'test')
+
+    expect(found.outputs).toEqual([])
+    expect(found.uncertainIndices).toEqual([0])
+    expect(found.highestIndex).toBe(0)
+    expect(internalize).not.toHaveBeenCalled()
+    expect(w.localVaultPqcOutpoints()).toEqual([])
+    expect(found.problems).toEqual(
+      expect.arrayContaining([expect.objectContaining({ index: 0, reason: expect.stringContaining(`${copy}.0`) })])
+    )
+
+    // A later scan with a clear answer: the index is spent, no longer uncertain.
+    const again = await scanVaultPqc(w, ADMIN, base, 'test')
+    expect(again.outputs).toEqual([])
+    expect(again.uncertainIndices).toEqual([])
+    expect(w.localVaultPqcOutpoints()).toEqual([])
+  })
+
+  test.each([
+    ['the fetch fails', async () => Promise.reject(new Error('offline'))],
+    ['there are no bytes', async () => null],
+    ['the bytes are malformed', async () => ({ beef: [1, 2, 3], confirmed: true })],
+    [
+      'the bytes are another transaction',
+      async (other: string) => ({ beef: chain.tx(other)!.toAtomicBEEF(), confirmed: true })
+    ]
+  ] as [string, (other: string) => Promise<{ beef: number[]; confirmed: boolean } | null>][])(
+    'the spent real transaction cannot be read (%s): a copy at that index is not taken',
+    async (_name, answer) => {
+      await setupVault()
+      const a = await depositToVaultPqc(w, ADMIN, 200_000)
+      yk.insertKey('K1')
+      await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+      await loseThePhone()
+      const copy = plantOnChain(chain.tx(a.txid)!.outputs[0].lockingScript, await markerFor(1, 0), 500_000)
+      const base = lookup()
+      const unsure: VaultChainLookup = {
+        ...base,
+        transactionForTxid: async txid => (txid === a.txid ? answer(copy) : base.transactionForTxid(txid))
+      }
+
+      const found = await scanVaultPqc(w, ADMIN, unsure, 'test')
+
+      expect(found.outputs).toEqual([])
+      expect(found.uncertainIndices).toEqual([0])
+      expect(w.localVaultPqcOutpoints()).toEqual([])
+    }
+  )
+
+  test('an output a stranger controls (foreign ECDSA half, or unconfirmed) does not make its index uncertain', async () => {
+    await setupVault()
+    const a = await depositToVaultPqc(w, ADMIN, 200_000)
+    const b = await depositToVaultPqc(w, ADMIN, 300_000)
+    await loseThePhone()
+    plantOnChain(pqcLock(await ecdsaPkHash(1, 7), await wotsHashOf(1, 0)), await markerFor(1, 0), 500_000)
+    const pending = plantOnChain(chain.tx(b.txid)!.outputs[0].lockingScript, await markerFor(1, 1), 500_000)
+    chain.setConfirmed(pending, false)
+
+    const found = await scanVaultPqc(w, ADMIN, lookup(), 'test')
+
+    expect(found.uncertainIndices).toEqual([])
+    expect(found.outputs.map(o => o.txid)).toEqual([a.txid, b.txid])
+    expect(w.localVaultPqcOutpoints()).toEqual([`${a.txid}.0`, `${b.txid}.0`].sort())
+  })
+
   test('a generation with markers only at index 3 is found', async () => {
     await setupVault()
     await loseThePhone()
@@ -407,6 +486,31 @@ describe('verifyRecoveredVaultPqc', () => {
     yk.insertKey('K2')
     await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
     expect(w.localVaultPqcOutpoints()).toEqual([])
+  })
+
+  test('an uncertain index gives nothing to verify, is reported, and still counts as used in nextIndex', async () => {
+    await setupVault()
+    const a = await depositToVaultPqc(w, ADMIN, 200_000)
+    const b = await depositToVaultPqc(w, ADMIN, 300_000)
+    await loseThePhone()
+    plantOnChain(chain.tx(b.txid)!.outputs[0].lockingScript, await markerFor(1, 1), 500_000)
+    const base = lookup()
+    // verify reads the configured lookup.
+    setVaultChainLookup({
+      ...base,
+      outputStatus: async o => (o.txid === b.txid ? 'unknown' : base.outputStatus(o))
+    })
+    yk.insertKey('K1')
+
+    const result = await verifyRecoveredVaultPqc(w, ADMIN, 'Check')
+
+    expect(result.outputs).toEqual([{ txid: a.txid, vout: 0, satoshis: 200_000, index: 0, verified: true }])
+    expect(result.excluded).toEqual([])
+    expect(result.uncertainIndices).toEqual([1])
+    expect(w.localVaultPqcOutpoints()).toEqual([`${a.txid}.0`])
+    // Index 1 is used: the pool starts at 2.
+    expect(result.meta.pool.map(p => p.index)).toEqual(Array.from({ length: 20 }, (_, k) => 2 + k))
+    expect(result.meta.nextIndex).toBe(22)
   })
 
   test('a key with another secret: refused (pqc-check-mismatch) and no meta written', async () => {
