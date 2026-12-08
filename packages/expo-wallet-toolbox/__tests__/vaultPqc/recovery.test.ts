@@ -306,6 +306,50 @@ describe('scanVaultPqc', () => {
     expect(w.localVaultPqcOutpoints()).toEqual([])
   })
 
+  test('an exact copy of a lock at one index: only the largest output is taken', async () => {
+    await setupVault()
+    const a = await depositToVaultPqc(w, ADMIN, 200_000)
+    await loseThePhone()
+    const lock0 = chain.tx(a.txid)!.outputs[0].lockingScript
+    const copy = plantOnChain(lock0, await markerFor(1, 0), 500_000)
+
+    const found = await scanVaultPqc(w, ADMIN, lookup(), 'test')
+
+    expect(found.outputs).toEqual([{ txid: copy, vout: 0, satoshis: 500_000, index: 0, verified: false }])
+    expect(found.problems).toEqual(
+      expect.arrayContaining([expect.objectContaining({ index: 0, reason: expect.stringContaining(`${a.txid}.0`) })])
+    )
+    expect(w.localVaultPqcOutpoints()).toEqual([`${copy}.0`])
+  })
+
+  test('a copy of a lock whose index was already spent is never taken', async () => {
+    await setupVault()
+    const a = await depositToVaultPqc(w, ADMIN, 200_000)
+    yk.insertKey('K1')
+    await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+    await loseThePhone()
+    plantOnChain(chain.tx(a.txid)!.outputs[0].lockingScript, await markerFor(1, 0), 500_000)
+
+    const found = await scanVaultPqc(w, ADMIN, lookup(), 'test')
+
+    expect(found.outputs).toEqual([])
+    expect(found.highestIndex).toBe(0)
+    expect(w.localVaultPqcOutpoints()).toEqual([])
+  })
+
+  test('a generation with markers only at index 3 is found', async () => {
+    await setupVault()
+    await loseThePhone()
+    const lock3 = pqcLock(await ecdsaPkHash(1, 3), await wotsHashOf(1, 3))
+    const txid = plantOnChain(lock3, await markerFor(1, 3))
+
+    const found = await scanVaultPqc(w, ADMIN, lookup(), 'test')
+
+    expect(found.generation).toBe(1)
+    expect(found.highestIndex).toBe(3)
+    expect(found.outputs).toEqual([{ txid, vout: 0, satoshis: 200_000, index: 3, verified: false }])
+  })
+
   test('a persistent unclear lookup fails the scan with chain-scan-failed', async () => {
     await setupVault()
     await depositToVaultPqc(w, ADMIN, 200_000)
@@ -377,18 +421,50 @@ describe('verifyRecoveredVaultPqc', () => {
     expect(await vaultPqcSerialRegistry.has('K3')).toBe(false)
   })
 
-  test('one found lock whose WOTS+ half does not recompute: refused and no meta written', async () => {
+  test('a found lock whose WOTS+ half does not recompute is excluded and relinquished; the matching ones prove the key', async () => {
     await setupVault()
-    await depositToVaultPqc(w, ADMIN, 200_000)
+    const a = await depositToVaultPqc(w, ADMIN, 200_000)
     await loseThePhone()
     // Index 1: the wallet's ECDSA half (passes the scan), a foreign WOTS+ hash.
-    plantOnChain(pqcLock(await ecdsaPkHash(1, 1), 'ab'.repeat(20)), await markerFor(1, 1))
+    const foreign = plantOnChain(pqcLock(await ecdsaPkHash(1, 1), 'ab'.repeat(20)), await markerFor(1, 1))
     const found = await scanVaultPqc(w, ADMIN, lookup(), 'test')
     expect(found.outputs.map(o => o.index)).toEqual([0, 1])
+    expect(w.localVaultPqcOutpoints()).toContain(`${foreign}.0`)
+    const relinquish = jest.spyOn(w, 'relinquishOutput')
     yk.insertKey('K1')
 
-    await expect(verifyRecoveredVaultPqc(w, ADMIN, 'Check')).rejects.toMatchObject({ code: 'pqc-check-mismatch' })
-    expect(await vaultPqcStore.getMeta()).toBeNull()
+    const result = await verifyRecoveredVaultPqc(w, ADMIN, 'Check')
+
+    expect(result.outputs).toEqual([{ txid: a.txid, vout: 0, satoshis: 200_000, index: 0, verified: true }])
+    expect(result.excluded).toEqual([{ txid: foreign, vout: 0, satoshis: 200_000, index: 1, verified: false }])
+    expect(relinquish).toHaveBeenCalledWith({ basket: 'admin vault pqc', output: `${foreign}.0` }, ADMIN)
+    expect(w.localVaultPqcOutpoints()).toEqual([`${a.txid}.0`])
+    // The excluded index still counts as used.
+    expect(result.meta.nextIndex).toBe(22)
+    expect(result.meta.pool[0].index).toBe(2)
+
+    yk.insertKey('K1')
+    const out = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+    expect(chain.tx(out.txid)!.inputs.map(i => i.sourceTransaction!.id('hex'))).toEqual([a.txid])
+  })
+
+  test('a larger foreign-WOTS+ copy at the index of a real output does not hide it', async () => {
+    await setupVault()
+    const a = await depositToVaultPqc(w, ADMIN, 200_000)
+    await loseThePhone()
+    const foreign = plantOnChain(pqcLock(await ecdsaPkHash(1, 0), 'ab'.repeat(20)), await markerFor(1, 0), 900_000)
+    const found = await scanVaultPqc(w, ADMIN, lookup(), 'test')
+    expect(found.outputs.map(o => o.txid).sort()).toEqual([a.txid, foreign].sort())
+    yk.insertKey('K2')
+
+    const result = await verifyRecoveredVaultPqc(w, ADMIN, 'Check')
+
+    expect(result.outputs.map(o => o.txid)).toEqual([a.txid])
+    expect(result.excluded.map(o => o.txid)).toEqual([foreign])
+    expect(w.localVaultPqcOutpoints()).toEqual([`${a.txid}.0`])
+    yk.insertKey('K2')
+    await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+    expect(w.localVaultPqcOutpoints()).toEqual([])
   })
 
   test('a meta already exists: refused (pqc-exists) before any tap, the meta unchanged', async () => {

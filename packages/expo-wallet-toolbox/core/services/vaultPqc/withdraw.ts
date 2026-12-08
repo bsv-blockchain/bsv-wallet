@@ -99,6 +99,8 @@ interface PqcSelection {
   cappedInputs: number
   unreachable: VaultSpendResult['unreachable']
   beef: number[]
+  /** Smaller outputs of an index another output keeps: never spendable. */
+  duplicates: string[]
 }
 
 function asHmacWallet(w: VaultPqcDepositWallet): HmacCapableWallet {
@@ -158,8 +160,11 @@ async function readPqcMeta(
  * pick this generation's outputs largest first, capped. Outputs of another
  * generation are reported as unreachable. Nothing is reserved or tapped, so
  * every refusal is free. Refuses (template-invalid) an output whose index the
- * meta does not count as used, two outputs with one index, and an ECDSA half
- * that is not the wallet's key for its index.
+ * meta does not count as used and an ECDSA half that is not the wallet's key
+ * for its index. Of several outputs with one index (anyone can pay a copy of a
+ * published lock) only the largest is selectable; the others are reported as
+ * unreachable and never spent, since two spends of one index would need two
+ * WOTS+ signatures of one one-time key.
  */
 async function selectVaultPqcInputs(
   w: VaultPqcDepositWallet,
@@ -175,7 +180,9 @@ async function selectVaultPqcInputs(
     return next
   }
   const unused = new Set(meta.pool.map(p => p.index))
-  const seenIndices = new Set<number>()
+  /** The output kept for each index: the one with the most satoshis. */
+  const keptByIndex = new Map<number, { outpoint: string; satoshis: number }>()
+  const duplicates: string[] = []
   const candidates: { output: SelectedPqcOutput; sourceBeef: number[] }[] = []
   let listed = 0
   let total = 0
@@ -235,17 +242,13 @@ async function selectVaultPqcInputs(
           continue
         }
         // An index the meta still offers (or never handed out) would be locked
-        // to again; two outputs under one index would sign one WOTS+ key twice.
+        // to again.
         if (ci.index >= meta.nextIndex || unused.has(ci.index)) {
           throw new VaultError(
             'template-invalid',
             `Vault output ${row.outpoint} uses index ${ci.index}, which the Vault record does not count as used; recover the Vault`
           )
         }
-        if (seenIndices.has(ci.index)) {
-          throw new VaultError('template-invalid', `Two Post-quantum Vault outputs use index ${ci.index}`)
-        }
-        seenIndices.add(ci.index)
         const ecdsaPublicKey = await deriveEcdsaPublicKey(w, admin, meta.generation, ci.index)
         vaultPqcStore.assertScope(token)
         if (
@@ -254,6 +257,26 @@ async function selectVaultPqcInputs(
         ) {
           throw new VaultError('template-invalid', `Vault output ${row.outpoint} is not locked to this wallet's key`)
         }
+        // One output per index: the smaller of two is unreachable. A kept
+        // output that loses its place leaves the selection; the larger one
+        // takes it, so the top-N loses nothing.
+        const kept = keptByIndex.get(ci.index)
+        if (kept) {
+          if (row.satoshis <= kept.satoshis) {
+            duplicates.push(row.outpoint)
+            otherCount++
+            otherSatoshis = add(otherSatoshis, row.satoshis)
+            continue
+          }
+          const at = candidates.findIndex(c => c.output.outpoint === kept.outpoint)
+          if (at >= 0) candidates.splice(at, 1)
+          duplicates.push(kept.outpoint)
+          mine--
+          reachable -= kept.satoshis
+          otherCount++
+          otherSatoshis = add(otherSatoshis, kept.satoshis)
+        }
+        keptByIndex.set(ci.index, { outpoint: row.outpoint, satoshis: row.satoshis })
         mine++
         reachable = add(reachable, row.satoshis)
 
@@ -321,7 +344,8 @@ async function selectVaultPqcInputs(
     acc,
     cappedInputs: mine - selected.length,
     unreachable: { count: otherCount, satoshis: otherSatoshis, keys: [] },
-    beef: merged.toBinary()
+    beef: merged.toBinary(),
+    duplicates
   }
 }
 
@@ -494,7 +518,7 @@ export async function resolveHeldVaultPqcWithdrawal(
 /** Salts for the indices that bring the pool back to VAULT_PQC_POOL_SIZE,
  * contiguous from nextIndex. Derived before a tap so the tap only answers.
  * Also used by chain recovery (recovery.ts) for the recovered Vault's pool. */
-export async function refillSaltsFor(
+export async function vaultPqcRefillSaltsFor(
   w: VaultPqcDepositWallet,
   admin: string,
   meta: VaultPqcMeta
@@ -508,7 +532,10 @@ export async function refillSaltsFor(
 }
 
 /** In a tap: the WOTS+ public-key hash for each salt. Only the hash is kept. */
-export async function answerRefill(tap: PqcTap, salts: { index: number; salt: string }[]): Promise<VaultPqcPoolEntry[]> {
+export async function vaultPqcAnswerRefill(
+  tap: PqcTap,
+  salts: { index: number; salt: string }[]
+): Promise<VaultPqcPoolEntry[]> {
   const entries: VaultPqcPoolEntry[] = []
   for (const { index, salt } of salts) {
     const keys = wotsKeysFromM(await tap.challenge(salt))
@@ -543,14 +570,14 @@ export async function refillVaultPqcPool(
       )
     }
     if (meta.pool.length >= VAULT_PQC_POOL_SIZE) return 0
-    const salts = await refillSaltsFor(w, admin, meta)
+    const salts = await vaultPqcRefillSaltsFor(w, admin, meta)
     vaultPqcStore.assertScope(token)
     const entries = await withPqcTap(
       reason,
       meta.keys.map(k => k.serial),
       meta.check,
       meta.vaultId,
-      tap => answerRefill(tap, salts)
+      tap => vaultPqcAnswerRefill(tap, salts)
     )
     vaultPqcStore.assertScope(token)
     await vaultPqcStore.addPoolEntries(token, entries, meta, vaultPqcMetaTagger(w, admin))
@@ -605,6 +632,14 @@ export async function withdrawFromVaultPqc(
     const { meta, authentic } = await readPqcMeta(w, admin, token)
     await repairHeldPqcSpends(w, admin, token)
     const sel = await selectVaultPqcInputs(w, admin, meta, amount, token)
+    // A duplicate left in the basket would be selected once its index's kept
+    // output is spent: a second WOTS+ signature of one one-time key. It leaves
+    // the basket before anything is built; a failure refuses the withdrawal.
+    for (const outpoint of sel.duplicates) {
+      vaultPqcStore.assertScope(token)
+      await w.relinquishOutput({ basket: VAULT_PQC_BASKET, output: outpoint }, admin)
+    }
+    vaultPqcStore.assertScope(token)
     const want = amount === 'all' ? sel.acc : amount
     const remainder = sel.acc - want
     const tagger = vaultPqcMetaTagger(w, admin)
@@ -666,7 +701,7 @@ export async function withdrawFromVaultPqc(
       const salts: string[] = []
       for (const o of sel.selected) salts.push(Utils.toHex(await deriveSalt(w, admin, meta.vaultId, o.index)))
       const refillSalts =
-        current && current.pool.length < REFILL_BELOW ? await refillSaltsFor(w, admin, current) : []
+        current && current.pool.length < REFILL_BELOW ? await vaultPqcRefillSaltsFor(w, admin, current) : []
       vaultPqcStore.assertScope(token)
 
       // ── build ─────────────────────────────────────────────────────────
@@ -795,7 +830,7 @@ export async function withdrawFromVaultPqc(
             }
             derived.length = 0
           }
-          const refill = await answerRefill(tap, refillSalts)
+          const refill = await vaultPqcAnswerRefill(tap, refillSalts)
           return { unlocks, refill }
         }
       )

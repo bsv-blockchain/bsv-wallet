@@ -502,21 +502,25 @@ describe('withdrawFromVaultPqc', () => {
     expect(w.localVaultPqcOutpoints()).toHaveLength(1)
   })
 
-  test('refuses two outputs with one index before createAction', async () => {
+  test('two outputs with one index: spends only the largest, reports and relinquishes the other', async () => {
     await setupVault()
     const token = vaultPqcStore.captureScopeToken()
     await vaultPqcStore.takePoolEntry(token, await currentMeta(), tagger)
     const lock = await lockFor(0)
-    await plantOutput(0, lock, 400_000)
-    await plantOutput(0, lock, 300_000)
-    const create = jest.spyOn(w, 'createAction')
+    const large = await plantOutput(0, lock, 400_000)
+    const small = await plantOutput(0, lock, 300_000)
+    const relinquish = jest.spyOn(w, 'relinquishOutput')
     yk.insertKey('K1')
 
-    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({
-      code: 'template-invalid',
-      message: 'Two Post-quantum Vault outputs use index 0'
-    })
-    expect(create).not.toHaveBeenCalled()
+    const result = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+
+    expect(result.unreachable).toEqual({ count: 1, satoshis: 300_000, keys: [] })
+    const tx = chain.tx(result.txid)!
+    expect(tx.inputs.map(i => `${i.sourceTransaction!.id('hex')}.${i.sourceOutputIndex}`)).toEqual([large])
+    expectEveryInputSpends(tx)
+    expect(relinquish).toHaveBeenCalledWith({ basket: 'admin vault pqc', output: small }, ADMIN)
+    // Index 0 has signed once; the smaller copy can never be selected again.
+    expect(w.localVaultPqcOutpoints()).toEqual([])
   })
 
   test('never aborts once the remainder broadcast was attempted, and keeps its index used', async () => {

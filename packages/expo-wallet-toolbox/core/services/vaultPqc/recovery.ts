@@ -13,9 +13,12 @@
  *   VAULT_SCAN_MIN_SATS. The WOTS+ half cannot be checked without the key, so
  *   every output is reported `verified: false`.
  * - verifyRecoveredVaultPqc runs the scan again, then one tap of any key:
- *   it recomputes every found lock from the key's answers, and only when all
- *   of them match writes the meta (create-only) with the tapped key, the check
- *   value and a pool refilled above the highest used index.
+ *   it recomputes every found lock from the key's answers. At least one must
+ *   match (that proves the key); outputs that do not match are excluded and
+ *   relinquished. Then it writes the meta (create-only) with the tapped key,
+ *   the check value and a pool refilled above the highest used index.
+ * - One output per index: of several outputs with one index (anyone can pay
+ *   a copy of a published lock and marker) the largest is kept.
  *
  * highestIndex counts every index whose marker has history or an unclear
  * answer, whatever its output turned out to be (spent, unconfirmed, foreign):
@@ -50,7 +53,7 @@ import { vaultPqcStore, type VaultPqcMeta } from './store'
 import { withPqcTap, type PqcTapOptions } from './tap'
 import { PostQuantumWallet, VAULT_PQC_LOCK_LEN } from './template'
 import { scanVaultOutputPages } from './transferHelpers'
-import { answerRefill, refillSaltsFor } from './withdraw'
+import { vaultPqcAnswerRefill, vaultPqcRefillSaltsFor } from './withdraw'
 
 /** Backstop against a lookup that answers "found" for every script. */
 const MAX_GENERATIONS = 1000
@@ -75,10 +78,17 @@ export async function deriveVaultPqcMarkerScript(
   return new P2PKH().lock(PublicKey.fromString(publicKey).toAddress()).toHex()
 }
 
+/** Recovery gap: pool size + 20 consecutive indices without marker history. */
+export const VAULT_PQC_RECOVERY_GAP = 40
+
 /**
- * The last generation g = 1, 2, … whose index-0 marker has chain history (0
- * when none). An unclear lookup answer with no rows throws `lookup-unknown`:
- * reading it as "none" could hand a used generation to a new Vault.
+ * The last generation g = 1, 2, … with chain history at any of its first
+ * VAULT_PQC_RECOVERY_GAP markers (0 when none). Not index 0 alone: a
+ * generation whose index 0 never reached the chain (an index left used by a
+ * failed deposit) would look unused, and a new setup would reuse its salts
+ * and with them its one-time WOTS+ keys. An unclear lookup answer with no
+ * rows throws `lookup-unknown`: reading it as "none" could hand a used
+ * generation to a new Vault.
  */
 export async function findHighestGeneration(
   w: PqcWallet,
@@ -87,22 +97,23 @@ export async function findHighestGeneration(
   chain: AppChain
 ): Promise<number> {
   for (let g = 1; g <= MAX_GENERATIONS; g++) {
-    const history = await lookupMarker(lookup, await deriveVaultPqcMarkerScript(w, admin, chain, g, 0))
-    if (history.status === 'none') return g - 1
-    if (history.status === 'unknown' && history.txids.length === 0) {
-      throw new VaultError('lookup-unknown', 'Could not read the Post-quantum Vault markers', undefined, {
-        reason: history.reason,
-        index: 0
-      })
+    let used = false
+    for (let i = 0; i < VAULT_PQC_RECOVERY_GAP && !used; i++) {
+      const history = await lookupMarker(lookup, await deriveVaultPqcMarkerScript(w, admin, chain, g, i))
+      if (history.status === 'unknown' && history.txids.length === 0) {
+        throw new VaultError('lookup-unknown', 'Could not read the Post-quantum Vault markers', undefined, {
+          reason: history.reason,
+          index: i
+        })
+      }
+      used = history.status !== 'none'
     }
+    if (!used) return g - 1
   }
   throw new VaultError('lookup-unknown', 'Too many Post-quantum Vault generations on chain', undefined, {
     reason: 'probe-limit'
   })
 }
-
-/** Recovery gap: pool size + 20 consecutive indices without marker history. */
-export const VAULT_PQC_RECOVERY_GAP = 40
 
 /** As R1Comb's VAULT_RECOVERY_MAX_CONSECUTIVE_PROBLEMS: a persistent run of
  * derivation or lookup failures ends the scan with `chain-scan-failed`
@@ -138,6 +149,8 @@ interface ScannedOutput extends VaultPqcRecoveredOutput {
 type Candidate =
   | { kind: 'ready'; output: ScannedOutput; beef: number[] }
   | { kind: 'skip' }
+  /** This wallet's lock at this index, already spent: its WOTS+ key has signed. */
+  | { kind: 'spent' }
   | { kind: 'problem'; reason: string }
 
 /** The vault output before index i's marker in one transaction, checked
@@ -196,7 +209,7 @@ async function inspectCandidate(
   } catch {
     status = 'unknown'
   }
-  if (status === 'spent') return { kind: 'skip' }
+  if (status === 'spent') return { kind: 'spent' }
   if (status === 'unknown') return { kind: 'problem', reason: 'could not confirm the vault output is unspent' }
   if (!entry.confirmed) return { kind: 'problem', reason: 'pending confirmation' }
   return {
@@ -254,6 +267,8 @@ async function scanCore(
   }
 
   const ready: { output: ScannedOutput; beef: number[] }[] = []
+  /** Indices with a spent output of this wallet's lock. */
+  const spentIndices = new Set<number>()
   let highestIndex = -1
   let consecutiveMisses = 0
   let consecutiveProblems = 0
@@ -302,6 +317,7 @@ async function scanCore(
     }
     consecutiveProblems = 0
     consecutiveMisses = 0
+    let spentHere = false
     const ecdsaHashHex = Utils.toHex(
       Hash.hash160(Utils.toArray(await deriveEcdsaPublicKey(w, admin, generation, i), 'hex') as number[])
     )
@@ -310,18 +326,51 @@ async function scanCore(
       const candidate = await inspectCandidate(lookup, txid, markerScriptHex, i, ecdsaHashHex)
       vaultPqcStore.assertScope(token)
       if (candidate.kind === 'problem') problems.push({ index: i, reason: candidate.reason })
+      else if (candidate.kind === 'spent') spentHere = true
       else if (candidate.kind === 'ready') {
         const outpoint = `${candidate.output.txid}.${candidate.output.vout}`
         if (!ready.some(r => `${r.output.txid}.${r.output.vout}` === outpoint)) ready.push(candidate)
       }
     }
+    if (spentHere) spentIndices.add(i)
     i++
   }
+
+  // One output per index: two spends of one index would need two WOTS+
+  // signatures of one one-time key, and anyone can pay a copy of a published
+  // lock and marker.
+  // - An index whose lock was already spent keeps nothing: its key has signed.
+  // - Of outputs with the same lock, the largest is kept.
+  // - Outputs of one index with different locks are all kept for the verify
+  //   tap, which rebuilds the one real lock and relinquishes the others. (The
+  //   largest alone could be a stranger's copy with a wrong WOTS+ half that
+  //   hides the real output.)
+  const kept: { output: ScannedOutput; beef: number[] }[] = []
+  const notTaken = (r: { output: ScannedOutput }, why: string) =>
+    problems.push({ index: r.output.index, reason: `${r.output.txid}.${r.output.vout} is not taken: ${why}` })
+  const byIndex = new Map<number, { output: ScannedOutput; beef: number[] }[]>()
+  for (const r of ready) byIndex.set(r.output.index, [...(byIndex.get(r.output.index) ?? []), r])
+  for (const [index, rs] of byIndex) {
+    if (spentIndices.has(index)) {
+      for (const r of rs) notTaken(r, 'an output of this index was already spent')
+      continue
+    }
+    const byLock = new Map<string, { output: ScannedOutput; beef: number[] }>()
+    for (const r of rs) {
+      const best = byLock.get(r.output.lockingScriptHex)
+      if (!best || r.output.satoshis > best.output.satoshis) byLock.set(r.output.lockingScriptHex, r)
+    }
+    for (const r of rs) {
+      if (byLock.get(r.output.lockingScriptHex) !== r) notTaken(r, 'a larger copy of its lock is kept')
+    }
+    kept.push(...byLock.values())
+  }
+  kept.sort((a, b) => a.output.index - b.output.index)
 
   // Merge by outpoint: what the basket already holds is reported, never re-added.
   const known = await knownBasketOutpoints(w, admin, token)
   const scanned: ScannedOutput[] = []
-  for (const { output, beef } of ready) {
+  for (const { output, beef } of kept) {
     const outpoint = `${output.txid}.${output.vout}`
     if (!known.has(outpoint)) {
       vaultPqcStore.assertScope(token)
@@ -398,8 +447,12 @@ export async function scanVaultPqc(
  * any key. Refuses before the tap when a meta exists (`pqc-exists`) or the
  * chain holds no unspent output to check the key against (`vault-empty`).
  * In the tap: the check value, then every found lock recomputed from the
- * key's answers; any mismatch refuses (`pqc-check-mismatch`) and writes
- * nothing. Then the pool is filled to 20 from highestIndex + 1 in the same
+ * key's answers. When no lock matches, the key is not this Vault's: refused
+ * (`pqc-check-mismatch`), nothing written. When at least one matches, the
+ * key is proven; an output whose lock differs (anyone can pay a copy of a
+ * marker) is excluded: reported, relinquished from `admin vault pqc` so no
+ * withdrawal selects it, and used for nothing but the conservative
+ * nextIndex. Then the pool is filled to 20 from highestIndex + 1 in the same
  * tap and the meta is written create-only, with the tapped key alone
  * ("Recovered key").
  */
@@ -408,7 +461,12 @@ export async function verifyRecoveredVaultPqc(
   admin: string,
   reason: string,
   opts?: Omit<PqcTapOptions, 'anyKey'> & { gap?: number }
-): Promise<{ meta: VaultPqcMeta; outputs: (VaultPqcRecoveredOutput & { verified: true })[] }> {
+): Promise<{
+  meta: VaultPqcMeta
+  outputs: (VaultPqcRecoveredOutput & { verified: true })[]
+  /** Found outputs whose lock this key does not rebuild: not this Vault's. */
+  excluded: (VaultPqcRecoveredOutput & { verified: false })[]
+}> {
   const { gap = VAULT_PQC_RECOVERY_GAP, ...tapOpts } = opts ?? {}
   const token = vaultPqcStore.captureScopeToken()
   if ((await vaultPqcStore.getMeta(token)) !== null) {
@@ -432,7 +490,8 @@ export async function verifyRecoveredVaultPqc(
     })
   }
   const nextIndex = highestIndex + 1
-  const refillSalts = await refillSaltsFor(w, admin, { vaultId, nextIndex, pool: [] } as unknown as VaultPqcMeta)
+  const draft = { vaultId, nextIndex, pool: [] } as unknown as VaultPqcMeta
+  const refillSalts = await vaultPqcRefillSaltsFor(w, admin, draft)
   vaultPqcStore.assertScope(token)
 
   const tapped = await withPqcTap(
@@ -442,20 +501,33 @@ export async function verifyRecoveredVaultPqc(
     vaultId,
     async tap => {
       const check = await tap.challenge(checkChallenge(vaultId))
+      const matched: ScannedOutput[] = []
+      const mismatched: ScannedOutput[] = []
       for (const { output, salt, ecdsaPublicKey } of checks) {
         const keys = wotsKeysFromM(await tap.challenge(salt))
         keys.seed.fill(0)
         keys.pubSeed.fill(0)
-        if (buildLock(ecdsaPublicKey, keys.publicKey).toHex() !== output.lockingScriptHex) {
-          throw new VaultError('pqc-check-mismatch', 'This key does not match the Post-quantum Vault on chain')
-        }
+        const same = buildLock(ecdsaPublicKey, keys.publicKey).toHex() === output.lockingScriptHex
+        ;(same ? matched : mismatched).push(output)
       }
-      const pool = await answerRefill(tap, refillSalts)
-      return { serial: tap.serial, check, pool }
+      if (matched.length === 0) {
+        throw new VaultError('pqc-check-mismatch', 'This key does not match the Post-quantum Vault on chain')
+      }
+      const pool = await vaultPqcAnswerRefill(tap, refillSalts)
+      return { serial: tap.serial, check, pool, matched, mismatched }
     },
     { ...tapOpts, anyKey: true }
   )
   vaultPqcStore.assertScope(token)
+
+  // Before the meta: an excluded output left in the basket would make every
+  // withdrawal that selects it refuse at its lock check. A failure here writes
+  // nothing; a new verify scans again (known outputs are not re-added) and
+  // retries.
+  for (const output of tapped.mismatched) {
+    await w.relinquishOutput({ basket: VAULT_PQC_BASKET, output: `${output.txid}.${output.vout}` }, admin)
+    vaultPqcStore.assertScope(token)
+  }
 
   const now = Date.now()
   const meta: VaultPqcMeta = {
@@ -469,5 +541,10 @@ export async function verifyRecoveredVaultPqc(
     pool: tapped.pool
   }
   await vaultPqcStore.createMeta(token, meta, tagger)
-  return { meta, outputs: result.outputs.map(o => ({ ...o, verified: true as const })) }
+  const publicOf = ({ lockingScriptHex: _lock, ...o }: ScannedOutput) => o
+  return {
+    meta,
+    outputs: tapped.matched.map(o => ({ ...publicOf(o), verified: true as const })),
+    excluded: tapped.mismatched.map(publicOf)
+  }
 }

@@ -313,6 +313,17 @@ describe('setupVaultPqc', () => {
     expect(events.some(e => e.type === 'saving')).toBe(true)
   })
 
+  test('a generation with markers only at index 3 counts as used: setup takes the next one', async () => {
+    setVaultChainLookup(lookupWith(new Set([await markerScript(1, 3)])))
+    expect(await findHighestGeneration(wallet, ADMIN, lookupWith(new Set([await markerScript(1, 3)])), 'main')).toBe(1)
+    const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))
+    expect(meta.generation).toBe(2)
+  })
+
+  test('a marker at index 40 or above does not make a generation used', async () => {
+    expect(await findHighestGeneration(wallet, ADMIN, lookupWith(new Set([await markerScript(1, 40)])), 'main')).toBe(0)
+  })
+
   test('takes the generation after the highest one with markers on chain', async () => {
     setVaultChainLookup(lookupWith(new Set([await markerScript(1)])))
     const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))
@@ -359,8 +370,8 @@ describe('findHighestGeneration', () => {
     expect(await findHighestGeneration(wallet, ADMIN, lookup, 'main')).toBe(2)
   })
 
-  test('only index 0 counts; markers are per chain', async () => {
-    expect(await findHighestGeneration(wallet, ADMIN, lookupWith(new Set([await markerScript(1, 1)])), 'main')).toBe(0)
+  test('any of indices 0..39 counts; markers are per chain', async () => {
+    expect(await findHighestGeneration(wallet, ADMIN, lookupWith(new Set([await markerScript(1, 1)])), 'main')).toBe(1)
     expect(await findHighestGeneration(wallet, ADMIN, lookupWith(new Set([await markerScript(1)])), 'test')).toBe(0)
   })
 
