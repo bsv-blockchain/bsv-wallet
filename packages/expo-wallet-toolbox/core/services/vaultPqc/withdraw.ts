@@ -18,8 +18,9 @@
  * One signature per WOTS+ key: every check that needs no m_i runs before
  * createAction (instructions, generation, the template, the ECDSA half of
  * each lock, one output per index), and a withdrawal refuses while a signed
- * Post-quantum spend is held, so a reservation heal never aborts a spend whose
- * WOTS+ signatures may have left the device. Nothing is aborted once
+ * Post-quantum spend is held (only a never-signed one is aborted), so a
+ * reservation heal never aborts a spend whose WOTS+ signatures may have left
+ * the device. Nothing is aborted once
  * signAction begins. A failure before signAction aborts the action; signatures
  * made for it never leave the device.
  *
@@ -61,7 +62,6 @@ import {
   requireReleased,
   requireReleasedHeldTransaction,
   requireWithdrawalAmount,
-  sameOutpoint,
   scanVaultActions,
   scanVaultOutputPages,
   validateSignableSpendPlan,
@@ -320,41 +320,70 @@ async function selectVaultPqcInputs(
   }
 }
 
+/** True for the hex of a PostQuantumWallet lock (any commitments). */
+function isPqcLockHex(scriptHex: string | undefined): boolean {
+  if (!scriptHex || scriptHex.length !== VAULT_PQC_LOCK_LEN * 2) return false
+  try {
+    const view = Uint8Array.from(Utils.toArray(scriptHex, 'hex') as number[])
+    return PostQuantumWallet.isPostQuantumWallet({ toUint8Array: () => view } as never)
+  } catch {
+    return false
+  }
+}
+
 /**
- * Refuse while a signed but unbroadcast Post-quantum spend is held (any held
- * row other than an unsigned one without a txid) that claims a Vault spend or
- * names a selected outpoint. Its WOTS+ signatures may already be out (a crash
- * during sendWith); aborting it and signing the same outputs again would sign
- * a WOTS+ key twice. An unsigned, txid-less row was never signed, so
- * createAction's reservation heal may abort it.
+ * Held Post-quantum spends, before the listing: listOutputs shows only
+ * spendable rows, so an output a held spend reserves is missing from it.
+ * Mirrors R1Comb's inspectHiddenVaultReservations in repair mode, for
+ * 'vault-pqc' actions that claim a Vault spend or spend a PostQuantumWallet
+ * source:
+ * - unsigned, no txid, a reference, and every input source a PostQuantumWallet
+ *   lock: never signed, so it is aborted and its outputs come back (an index
+ *   it took for a remainder stays used);
+ * - any other held state refuses (`action-pending`). Its WOTS+ signatures may
+ *   already be out (a failed or interrupted sendWith); aborting it and
+ *   signing the same outputs again would sign a WOTS+ key twice.
+ * A spend already handed to the network holds nothing back.
  */
-async function requireNoHeldSignedPqcSpend(
-  w: VaultPqcDepositWallet,
-  admin: string,
-  token: VaultScopeToken,
-  outpoints: ReadonlySet<string>
-): Promise<void> {
+async function repairHeldPqcSpends(w: VaultPqcDepositWallet, admin: string, token: VaultScopeToken): Promise<void> {
+  const abortable: string[] = []
   let held = false
   await scanVaultActions(
     w,
     admin,
-    { labels: [VAULT_PQC_ACTION_LABEL], includeLabels: true, includeInputs: true },
+    {
+      labels: [VAULT_PQC_ACTION_LABEL],
+      includeLabels: true,
+      includeInputs: true,
+      includeInputSourceLockingScripts: true
+    },
     action => {
       if (!PENDING_ACTION_STATUSES.has(action.status) || BROADCAST_ACTION_STATUSES.has(action.status)) return
-      if (action.status === 'unsigned' && !action.txid) return
       const labels = new Set(action.labels ?? [])
+      const inputs = action.inputs ?? []
+      const pqcInputs = inputs.filter(i => isPqcLockHex(i.sourceLockingScript))
+      if (!labels.has('vault-withdraw') && !labels.has('vault-relock') && pqcInputs.length === 0) return
       if (
-        labels.has('vault-withdraw') ||
-        labels.has('vault-relock') ||
-        (action.inputs ?? []).some(i => i.sourceOutpoint !== undefined && outpoints.has(sameOutpoint(i.sourceOutpoint)))
+        action.status === 'unsigned' &&
+        !action.txid &&
+        action.reference &&
+        inputs.length > 0 &&
+        pqcInputs.length === inputs.length
       ) {
-        held = true
+        abortable.push(action.reference)
+        return
       }
+      held = true
     },
     token
   )
   if (held) {
     throw new VaultError('action-pending', 'A signed Post-quantum Vault withdrawal is held; it must be sent first')
+  }
+  for (const reference of abortable) {
+    vaultPqcStore.assertScope(token)
+    await w.abortAction({ reference }, admin)
+    vaultPqcStore.assertScope(token)
   }
 }
 
@@ -403,9 +432,9 @@ export async function withdrawFromVaultPqc(
     await requireOnline(opts)
     vaultPqcStore.assertScope(token)
     const { meta, authentic } = await readPqcMeta(w, admin, token)
+    await repairHeldPqcSpends(w, admin, token)
     const sel = await selectVaultPqcInputs(w, admin, meta, amount, token)
     const outpoints = sel.selected.map(o => o.outpoint)
-    await requireNoHeldSignedPqcSpend(w, admin, token, new Set(outpoints.map(sameOutpoint)))
     const want = amount === 'all' ? sel.acc : amount
     const remainder = sel.acc - want
     const tagger = vaultPqcMetaTagger(w, admin)
@@ -503,9 +532,8 @@ export async function withdrawFromVaultPqc(
         created = await createOnce()
       } catch (e) {
         if (actionCreated) throw e
-        // A previous failed attempt can leave an input reserved by an unsigned
-        // orphan; free it and retry once, as R1Comb does. Signed holds were
-        // refused above.
+        // A reservation the action scan could not see (another label, a race)
+        // is freed and the build retried once, as R1Comb does.
         vaultPqcStore.assertScope(token)
         const freed = await freeReservedInputs(w, admin, e, outpoints, opts?.findSpendingReferences)
         vaultPqcStore.assertScope(token)

@@ -185,7 +185,7 @@ function expectEveryInputSpends(tx: Transaction): void {
 const buildCalls = (spy: jest.SpyInstance) => spy.mock.calls.filter(([args]) => !(args as any)?.options?.sendWith)
 
 /** Put a confirmed output with `lockHex` into `admin vault pqc` under index `i`. */
-async function plantOutput(i: number, lockHex: string, satoshis: number): Promise<string> {
+async function plantOutput(i: number, lockHex: string, satoshis: number, generation = GENERATION): Promise<string> {
   const tx = new Transaction(1, [], [{ satoshis, lockingScript: LockingScript.fromHex(lockHex) }], 0)
   chain.publish(tx)
   await w.internalizeAction({
@@ -195,7 +195,7 @@ async function plantOutput(i: number, lockHex: string, satoshis: number): Promis
         outputIndex: 0,
         insertionRemittance: {
           basket: 'admin vault pqc',
-          customInstructions: JSON.stringify({ v: 1, type: 'PQC', generation: GENERATION, index: i, createdAt: CREATED_AT })
+          customInstructions: JSON.stringify({ v: 1, type: 'PQC', generation, index: i, createdAt: CREATED_AT })
         }
       }
     ]
@@ -417,27 +417,109 @@ describe('withdrawFromVaultPqc', () => {
     expect((await currentMeta()).pool[0].index).toBe(1)
   })
 
-  test('refuses while a signed Post-quantum withdrawal is held', async () => {
+  /** A held Post-quantum withdrawal of the deposit at `txid`, as listActions reports it. */
+  const heldWithdraw = (txid: string, status: 'nosend' | 'unsigned') => ({
+    ...(status === 'unsigned' ? {} : { txid: 'ab'.repeat(32) }),
+    reference: `held-${status}`,
+    status,
+    labels: ['vault', 'vault-withdraw', 'vault-pqc'],
+    inputs: [
+      {
+        sourceOutpoint: `${txid}.0`,
+        sourceSatoshis: 300_000,
+        sourceLockingScript: chain.tx(txid)!.outputs[0].lockingScript.toHex()
+      }
+    ],
+    outputs: []
+  })
+
+  test('refuses while a signed Post-quantum withdrawal is held, even though its output is not listed', async () => {
     await setupVault()
-    const outpoint = (await depositToVaultPqc(w, ADMIN, 300_000)).txid + '.0'
-    jest.spyOn(w, 'listActions').mockResolvedValue({
-      actions: [
-        {
-          txid: 'ab'.repeat(32),
-          reference: 'held-withdraw',
-          status: 'nosend',
-          labels: ['vault', 'vault-withdraw', 'vault-pqc'],
-          inputs: [{ sourceOutpoint: outpoint, sourceSatoshis: 300_000 }],
-          outputs: []
-        }
-      ],
-      totalActions: 1
-    })
+    const { txid } = await depositToVaultPqc(w, ADMIN, 300_000)
+    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [heldWithdraw(txid, 'nosend')], totalActions: 1 })
+    // The reserved output is not spendable, so the wallet does not list it.
+    jest.spyOn(w, 'listOutputs').mockResolvedValue({ outputs: [], totalOutputs: 0 })
     const create = jest.spyOn(w, 'createAction')
+    const abort = jest.spyOn(w, 'abortAction')
     yk.insertKey('K1')
 
     await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({ code: 'action-pending' })
     expect(create).not.toHaveBeenCalled()
+    expect(abort).not.toHaveBeenCalled()
+  })
+
+  test('aborts an unsigned orphan withdrawal that hides its output, then withdraws', async () => {
+    await setupVault()
+    const { txid } = await depositToVaultPqc(w, ADMIN, 300_000)
+    const realList = w.listOutputs.bind(w)
+    let orphanAborted = false
+    jest.spyOn(w, 'listActions').mockImplementation(async () =>
+      orphanAborted ? { actions: [], totalActions: 0 } : { actions: [heldWithdraw(txid, 'unsigned')], totalActions: 1 }
+    )
+    jest
+      .spyOn(w, 'listOutputs')
+      .mockImplementation(async (args: any) => (orphanAborted ? realList(args) : { outputs: [], totalOutputs: 0 }))
+    const realAbort = w.abortAction.bind(w)
+    const abort = jest.spyOn(w, 'abortAction').mockImplementation(async (args: any) => {
+      if (args.reference === 'held-unsigned') orphanAborted = true
+      return realAbort(args)
+    })
+    yk.insertKey('K1')
+
+    const result = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+
+    expect(abort).toHaveBeenCalledWith({ reference: 'held-unsigned' }, ADMIN)
+    expect(chain.tx(result.txid)!.inputs[0].sourceTransaction!.id('hex')).toBe(txid)
+  })
+
+  test('leaves an output of another generation alone and reports it as unreachable', async () => {
+    await setupVault()
+    const { txid } = await depositToVaultPqc(w, ADMIN, 300_000)
+    await plantOutput(0, await lockFor(5), 250_000, GENERATION + 1)
+    yk.insertKey('K1')
+
+    const result = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+
+    expect(result.unreachable).toEqual({ count: 1, satoshis: 250_000, keys: [] })
+    const tx = chain.tx(result.txid)!
+    expect(tx.inputs.map(i => i.sourceTransaction!.id('hex'))).toEqual([txid])
+    expectEveryInputSpends(tx)
+    expect(w.localVaultPqcOutpoints()).toHaveLength(1)
+  })
+
+  test('refuses two outputs with one index before createAction', async () => {
+    await setupVault()
+    const token = vaultPqcStore.captureScopeToken()
+    await vaultPqcStore.takePoolEntry(token, await currentMeta(), tagger)
+    const lock = await lockFor(0)
+    await plantOutput(0, lock, 400_000)
+    await plantOutput(0, lock, 300_000)
+    const create = jest.spyOn(w, 'createAction')
+    yk.insertKey('K1')
+
+    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({
+      code: 'template-invalid',
+      message: 'Two Post-quantum Vault outputs use index 0'
+    })
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  test('never aborts once the remainder broadcast was attempted, and keeps its index used', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 300_000)
+    const real = w.createAction.bind(w)
+    jest
+      .spyOn(w, 'createAction')
+      .mockImplementation(async (args: any) =>
+        args?.options?.sendWith ? Promise.reject(new Error('network down')) : real(args)
+      )
+    const abort = jest.spyOn(w, 'abortAction')
+    yk.insertKey('K1')
+
+    await expect(withdrawFromVaultPqc(w, ADMIN, 100_000, 'Withdraw')).rejects.toThrow('network down')
+    expect(abort).not.toHaveBeenCalled()
+    // Index 1 went to the remainder and stays out of the pool.
+    expect((await currentMeta()).pool[0].index).toBe(2)
   })
 
   test('refuses an amount above the balance and a bad amount before any tap', async () => {
