@@ -336,21 +336,27 @@ describe('withdrawFromVaultPqc', () => {
     // another WOTS+ hash: the ECDSA half matches, the tap-time recompute does not.
     const token = vaultPqcStore.captureScopeToken()
     await vaultPqcStore.takePoolEntry(token, await currentMeta(), tagger)
-    await plantOutput(1, await lockFor(1, '11'.repeat(20)), 150_000)
+    const foreign = await plantOutput(1, await lockFor(1, '11'.repeat(20)), 150_000)
     const createSignature = jest.spyOn(w, 'createSignature')
     const sign = jest.spyOn(w, 'signAction')
     const abort = jest.spyOn(w, 'abortAction')
+    const relinquish = jest.spyOn(w, 'relinquishOutput')
     yk.insertKey('K1')
 
     await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({
-      code: 'template-invalid',
-      details: expect.objectContaining({ index: 1 })
+      code: 'pqc-foreign-output',
+      details: expect.objectContaining({ index: 1, outpoints: foreign, count: 1, relinquished: foreign })
     })
     // No input was signed, not even the valid one before the mismatch.
     expect(createSignature).not.toHaveBeenCalled()
     expect(wotsPlusSign).not.toHaveBeenCalled()
     expect(sign).not.toHaveBeenCalled()
     expect(abort).toHaveBeenCalledWith({ reference: expect.any(String) }, ADMIN)
+    // Set aside after the abort, so the next withdrawal no longer selects it.
+    expect(relinquish).toHaveBeenCalledTimes(1)
+    expect(relinquish).toHaveBeenCalledWith({ basket: 'admin vault pqc', output: foreign }, ADMIN)
+    expect(abort.mock.invocationCallOrder[0]).toBeLessThan(relinquish.mock.invocationCallOrder[0])
+    expect(w.localVaultPqcOutpoints()).not.toContain(foreign)
   })
 
   test('refuses an output whose ECDSA half is not the wallet key for its index, before createAction', async () => {
@@ -502,7 +508,7 @@ describe('withdrawFromVaultPqc', () => {
     expect(w.localVaultPqcOutpoints()).toHaveLength(1)
   })
 
-  test('two outputs with one index: spends only the largest, reports and relinquishes the other', async () => {
+  test('two copies of one lock at one index: spends the largest, leaves the other in the basket untouched', async () => {
     await setupVault()
     const token = vaultPqcStore.captureScopeToken()
     await vaultPqcStore.takePoolEntry(token, await currentMeta(), tagger)
@@ -518,9 +524,51 @@ describe('withdrawFromVaultPqc', () => {
     const tx = chain.tx(result.txid)!
     expect(tx.inputs.map(i => `${i.sourceTransaction!.id('hex')}.${i.sourceOutputIndex}`)).toEqual([large])
     expectEveryInputSpends(tx)
-    expect(relinquish).toHaveBeenCalledWith({ basket: 'admin vault pqc', output: small }, ADMIN)
-    // Index 0 has signed once; the smaller copy can never be selected again.
+    expect(relinquish).not.toHaveBeenCalled()
+    expect(w.localVaultPqcOutpoints()).toEqual([small])
+  })
+
+  test('a larger foreign copy at the index of a real output: the first withdrawal sets it aside, the second spends the real one', async () => {
+    await setupVault()
+    const real = await depositToVaultPqc(w, ADMIN, 200_000)
+    const foreign = await plantOutput(0, await lockFor(0, 'ab'.repeat(20)), 500_000)
+    const createSignature = jest.spyOn(w, 'createSignature')
+    const relinquish = jest.spyOn(w, 'relinquishOutput')
+    yk.insertKey('K1')
+
+    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({
+      code: 'pqc-foreign-output',
+      details: expect.objectContaining({ outpoints: foreign, relinquished: foreign })
+    })
+    expect(createSignature).not.toHaveBeenCalled()
+    expect(wotsPlusSign).not.toHaveBeenCalled()
+    expect(relinquish).toHaveBeenCalledTimes(1)
+    expect(w.localVaultPqcOutpoints()).toEqual([`${real.txid}.0`])
+
+    yk.insertKey('K1')
+    const result = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+    const tx = chain.tx(result.txid)!
+    expect(tx.inputs.map(i => i.sourceTransaction!.id('hex'))).toEqual([real.txid])
+    expectEveryInputSpends(tx)
     expect(w.localVaultPqcOutpoints()).toEqual([])
+  })
+
+  test('a foreign copy with an unauthenticated meta: refused, nothing relinquished', async () => {
+    await setupVault()
+    const real = await depositToVaultPqc(w, ADMIN, 200_000)
+    const foreign = await plantOutput(0, await lockFor(0, 'ab'.repeat(20)), 500_000)
+    await SecureStore.setItemAsync(`vault_pqc_meta_authority_tag_v1_test_${scope.identityKey}`, 'forged')
+    const createSignature = jest.spyOn(w, 'createSignature')
+    const relinquish = jest.spyOn(w, 'relinquishOutput')
+    yk.insertKey('K1')
+
+    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({
+      code: 'pqc-foreign-output'
+    })
+    expect(createSignature).not.toHaveBeenCalled()
+    expect(wotsPlusSign).not.toHaveBeenCalled()
+    expect(relinquish).not.toHaveBeenCalled()
+    expect(w.localVaultPqcOutpoints()).toEqual([`${real.txid}.0`, foreign].sort())
   })
 
   test('never aborts once the remainder broadcast was attempted, and keeps its index used', async () => {

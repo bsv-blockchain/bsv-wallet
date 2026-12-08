@@ -99,8 +99,6 @@ interface PqcSelection {
   cappedInputs: number
   unreachable: VaultSpendResult['unreachable']
   beef: number[]
-  /** Smaller outputs of an index another output keeps: never spendable. */
-  duplicates: string[]
 }
 
 function asHmacWallet(w: VaultPqcDepositWallet): HmacCapableWallet {
@@ -162,9 +160,10 @@ async function readPqcMeta(
  * every refusal is free. Refuses (template-invalid) an output whose index the
  * meta does not count as used and an ECDSA half that is not the wallet's key
  * for its index. Of several outputs with one index (anyone can pay a copy of a
- * published lock) only the largest is selectable; the others are reported as
- * unreachable and never spent, since two spends of one index would need two
- * WOTS+ signatures of one one-time key.
+ * published lock) only the largest goes into this transaction; the others are
+ * reported as unreachable and left in the basket untouched (nothing is
+ * changed before a tap). A foreign copy is set aside after the tap proves it
+ * (see FOREIGN in withdrawFromVaultPqc).
  */
 async function selectVaultPqcInputs(
   w: VaultPqcDepositWallet,
@@ -182,7 +181,6 @@ async function selectVaultPqcInputs(
   const unused = new Set(meta.pool.map(p => p.index))
   /** The output kept for each index: the one with the most satoshis. */
   const keptByIndex = new Map<number, { outpoint: string; satoshis: number }>()
-  const duplicates: string[] = []
   const candidates: { output: SelectedPqcOutput; sourceBeef: number[] }[] = []
   let listed = 0
   let total = 0
@@ -257,20 +255,18 @@ async function selectVaultPqcInputs(
         ) {
           throw new VaultError('template-invalid', `Vault output ${row.outpoint} is not locked to this wallet's key`)
         }
-        // One output per index: the smaller of two is unreachable. A kept
+        // One output per index: the smaller of two is left out. A kept
         // output that loses its place leaves the selection; the larger one
         // takes it, so the top-N loses nothing.
         const kept = keptByIndex.get(ci.index)
         if (kept) {
           if (row.satoshis <= kept.satoshis) {
-            duplicates.push(row.outpoint)
             otherCount++
             otherSatoshis = add(otherSatoshis, row.satoshis)
             continue
           }
           const at = candidates.findIndex(c => c.output.outpoint === kept.outpoint)
           if (at >= 0) candidates.splice(at, 1)
-          duplicates.push(kept.outpoint)
           mine--
           reachable -= kept.satoshis
           otherCount++
@@ -344,8 +340,7 @@ async function selectVaultPqcInputs(
     acc,
     cappedInputs: mine - selected.length,
     unreachable: { count: otherCount, satoshis: otherSatoshis, keys: [] },
-    beef: merged.toBinary(),
-    duplicates
+    beef: merged.toBinary()
   }
 }
 
@@ -632,14 +627,6 @@ export async function withdrawFromVaultPqc(
     const { meta, authentic } = await readPqcMeta(w, admin, token)
     await repairHeldPqcSpends(w, admin, token)
     const sel = await selectVaultPqcInputs(w, admin, meta, amount, token)
-    // A duplicate left in the basket would be selected once its index's kept
-    // output is spent: a second WOTS+ signature of one one-time key. It leaves
-    // the basket before anything is built; a failure refuses the withdrawal.
-    for (const outpoint of sel.duplicates) {
-      vaultPqcStore.assertScope(token)
-      await w.relinquishOutput({ basket: VAULT_PQC_BASKET, output: outpoint }, admin)
-    }
-    vaultPqcStore.assertScope(token)
     const want = amount === 'all' ? sel.acc : amount
     const remainder = sel.acc - want
     const tagger = vaultPqcMetaTagger(w, admin)
@@ -766,18 +753,29 @@ export async function withdrawFromVaultPqc(
           const derived: ReturnType<typeof wotsKeysFromM>[] = []
           const unlocks: UnlockingScript[] = []
           try {
+            const foreign: SelectedPqcOutput[] = []
             for (let k = 0; k < sel.selected.length; k++) {
               const input = sel.selected[k]
               const keys = wotsKeysFromM(await tap.challenge(salts[k]))
               derived.push(keys)
               if (buildLock(input.ecdsaPublicKey, keys.publicKey).toHex() !== input.lockingScript.toHex()) {
-                throw new VaultError(
-                  'template-invalid',
-                  `Vault output ${input.outpoint} does not match this Vault's lock for index ${input.index}`,
-                  undefined,
-                  { outpoint: input.outpoint, index: input.index }
-                )
+                foreign.push(input)
               }
+            }
+            if (foreign.length > 0) {
+              // Nothing signed. The check value matched, so these locks are
+              // not this Vault's: the catch below sets them aside.
+              throw new VaultError(
+                'pqc-foreign-output',
+                `Vault output ${foreign[0].outpoint} does not match this Vault's lock for index ${foreign[0].index}`,
+                undefined,
+                {
+                  outpoint: foreign[0].outpoint,
+                  index: foreign[0].index,
+                  outpoints: foreign.map(f => f.outpoint).join(','),
+                  count: foreign.length
+                }
+              )
             }
             // Pass 2: sign each input, then drop its seeds.
             for (let k = 0; k < sel.selected.length; k++) {
@@ -918,6 +916,32 @@ export async function withdrawFromVaultPqc(
           await vaultPqcStore.returnPoolEntry(token, taken, current, tagger).catch(err => {
             console.log('[vault-pqc] pool index not returned:', (err as Error)?.message)
           })
+        }
+        // FOREIGN: the tap matched the check value and rebuilt a different lock
+        // for these outputs, so no key of this Vault opens them. With an
+        // authenticated meta they leave the basket, so the next withdrawal
+        // does not select them again. With an unauthenticated meta the
+        // rebuilt locks prove nothing (its vaultId could be forged): nothing
+        // is relinquished. Only once this run's own action is gone, which held
+        // them.
+        if (
+          e instanceof VaultError &&
+          e.code === 'pqc-foreign-output' &&
+          authentic &&
+          freed &&
+          typeof e.details?.outpoints === 'string'
+        ) {
+          const relinquished: string[] = []
+          for (const outpoint of e.details.outpoints.split(',')) {
+            try {
+              vaultPqcStore.assertScope(token)
+              await w.relinquishOutput({ basket: VAULT_PQC_BASKET, output: outpoint }, admin)
+              relinquished.push(outpoint)
+            } catch (err) {
+              console.log('[vault-pqc] foreign output not set aside:', (err as Error)?.message)
+            }
+          }
+          e.details.relinquished = relinquished.join(',')
         }
       }
       throw e

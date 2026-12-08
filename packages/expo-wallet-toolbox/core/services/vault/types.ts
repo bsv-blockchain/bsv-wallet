@@ -150,6 +150,9 @@ export type VaultErrorCode =
   | 'pqc-not-enrolled'
   /** Post-quantum Vault: this wallet already has one; setup is refused. */
   | 'pqc-exists'
+  /** Post-quantum Vault: a basket output's lock is not this Vault's (a copy
+   *  anyone can pay to a published marker). Nothing was signed; retry. */
+  | 'pqc-foreign-output'
 
 export class VaultError extends Error {
   code: VaultErrorCode
