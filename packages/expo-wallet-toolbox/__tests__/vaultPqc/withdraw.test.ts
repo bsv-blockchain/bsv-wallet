@@ -58,6 +58,11 @@ jest.mock('../../core/toolboxConfig', () => ({
 jest.mock('../../core/backup/preference', () => ({
   isBackupPushEnabled: jest.fn(async () => true)
 }))
+// Spy on WOTS+ signing while keeping the real implementation.
+jest.mock('../../core/services/vaultPqc/template', () => {
+  const actual = jest.requireActual('../../core/services/vaultPqc/template')
+  return { ...actual, wotsPlusSign: jest.fn(actual.wotsPlusSign) }
+})
 
 import * as SecureStore from 'expo-secure-store'
 import { Hash, LockingScript, P2PKH, PublicKey, Transaction, Utils } from '@bsv/sdk'
@@ -79,8 +84,8 @@ import {
 } from '../../core/services/vaultPqc/derive'
 import { computeVaultPqcMetaTag, verifyVaultPqcMetaTag } from '../../core/services/vaultPqc/metaAuthority'
 import { vaultPqcStore, type VaultPqcMeta } from '../../core/services/vaultPqc/store'
-import { PostQuantumWallet, VAULT_PQC_UNLOCK_LEN } from '../../core/services/vaultPqc/template'
-import { withdrawFromVaultPqc } from '../../core/services/vaultPqc/withdraw'
+import { PostQuantumWallet, VAULT_PQC_UNLOCK_LEN, wotsPlusSign } from '../../core/services/vaultPqc/template'
+import { resolveHeldVaultPqcWithdrawal, withdrawFromVaultPqc } from '../../core/services/vaultPqc/withdraw'
 
 const ADMIN = 'admin.test'
 const PRIMARY = Array.from({ length: 32 }, (_, k) => (k * 17 + 3) & 0xff)
@@ -260,6 +265,7 @@ describe('withdrawFromVaultPqc', () => {
       expect(sigArgs.hashToDirectlySign).toHaveLength(32)
     }
     expect(createSignature.mock.calls.map(([a]: any) => a.keyID).sort()).toEqual(['1-0', '1-1'])
+    expect(wotsPlusSign).toHaveBeenCalledTimes(2)
     // No new Vault output: signAction broadcasts directly.
     expect(sign).toHaveBeenCalledWith(expect.objectContaining({ options: { acceptDelayedBroadcast: false } }), ADMIN)
 
@@ -320,20 +326,25 @@ describe('withdrawFromVaultPqc', () => {
 
   test('refuses an output whose lock differs', async () => {
     await setupVault()
-    // Index 0 leaves the pool as a deposit would, but its output carries
+    // A real deposit at index 0 is the larger input, so it comes first.
+    await depositToVaultPqc(w, ADMIN, 400_000)
+    // Index 1 leaves the pool as a deposit would, but its output carries
     // another WOTS+ hash: the ECDSA half matches, the tap-time recompute does not.
     const token = vaultPqcStore.captureScopeToken()
     await vaultPqcStore.takePoolEntry(token, await currentMeta(), tagger)
-    await plantOutput(0, await lockFor(0, '11'.repeat(20)), 400_000)
+    await plantOutput(1, await lockFor(1, '11'.repeat(20)), 150_000)
     const createSignature = jest.spyOn(w, 'createSignature')
     const sign = jest.spyOn(w, 'signAction')
     const abort = jest.spyOn(w, 'abortAction')
     yk.insertKey('K1')
 
     await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({
-      code: 'template-invalid'
+      code: 'template-invalid',
+      details: expect.objectContaining({ index: 1 })
     })
+    // No input was signed, not even the valid one before the mismatch.
     expect(createSignature).not.toHaveBeenCalled()
+    expect(wotsPlusSign).not.toHaveBeenCalled()
     expect(sign).not.toHaveBeenCalled()
     expect(abort).toHaveBeenCalledWith({ reference: expect.any(String) }, ADMIN)
   })
@@ -575,5 +586,132 @@ describe('R1Comb isolation', () => {
     // The same action without the label is an R1Comb spend R1Comb cannot read.
     listActions.mockResolvedValue({ actions: [{ ...held, labels: ['vault', 'vault-withdraw'] }], totalActions: 1 })
     await expect(getVaultBalance(w, ADMIN)).rejects.toMatchObject({ code: 'template-invalid' })
+  })
+})
+
+describe('resolveHeldVaultPqcWithdrawal', () => {
+  /** A held withdrawal row as listActions reports it, spending the deposit at `txid`. */
+  const heldRow = (txid: string, extra: Record<string, unknown>) => ({
+    reference: 'held-ref',
+    labels: ['vault', 'vault-withdraw', 'vault-pqc'],
+    inputs: [
+      {
+        sourceOutpoint: `${txid}.0`,
+        sourceSatoshis: 300_000,
+        sourceLockingScript: chain.tx(txid)!.outputs[0].lockingScript.toHex()
+      }
+    ],
+    outputs: [],
+    ...extra
+  })
+
+  test('reports nothing-held when no withdrawal is held', async () => {
+    await setupVault()
+    expect(await resolveHeldVaultPqcWithdrawal(w, ADMIN)).toEqual({ kind: 'nothing-held' })
+  })
+
+  test('re-sends an interrupted remainder withdrawal with the same txid; a later withdrawal works', async () => {
+    await setupVault()
+    const { txid: depositTxid } = await depositToVaultPqc(w, ADMIN, 300_000)
+    const realCreate = w.createAction.bind(w)
+    const create = jest
+      .spyOn(w, 'createAction')
+      .mockImplementation(async (args: any) =>
+        args?.options?.sendWith ? Promise.reject(new Error('network down')) : realCreate(args)
+      )
+    const sign = jest.spyOn(w, 'signAction')
+    const abort = jest.spyOn(w, 'abortAction')
+    yk.insertKey('K1')
+    await expect(withdrawFromVaultPqc(w, ADMIN, 100_000, 'Withdraw')).rejects.toThrow('network down')
+    const heldTxid = (await sign.mock.results[0].value).txid as string
+    const listActions = jest
+      .spyOn(w, 'listActions')
+      .mockResolvedValue({ actions: [heldRow(depositTxid, { status: 'nosend', txid: heldTxid })], totalActions: 1 })
+
+    // The withdrawal gate refuses while it is held.
+    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({ code: 'action-pending' })
+
+    create.mockImplementation(realCreate)
+    expect(await resolveHeldVaultPqcWithdrawal(w, ADMIN)).toEqual({ kind: 'broadcast' })
+    expect(create).toHaveBeenLastCalledWith(
+      { description: 'Broadcast Post-quantum Vault withdrawal', options: { sendWith: [heldTxid] } },
+      ADMIN
+    )
+    expect(abort).not.toHaveBeenCalled()
+    expect(chain.tx(heldTxid)).toBeDefined()
+    expectEveryInputSpends(chain.tx(heldTxid)!)
+
+    // The remainder it created is spendable once nothing is held.
+    listActions.mockResolvedValue({ actions: [], totalActions: 0 })
+    const later = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+    expect(chain.tx(later.txid)!.inputs[0].sourceTransaction!.id('hex')).toBe(heldTxid)
+  })
+
+  test('reports failed, without aborting, when the re-send is not confirmed', async () => {
+    await setupVault()
+    const { txid } = await depositToVaultPqc(w, ADMIN, 300_000)
+    jest
+      .spyOn(w, 'listActions')
+      .mockResolvedValue({ actions: [heldRow(txid, { status: 'nosend', txid: 'cd'.repeat(32) })], totalActions: 1 })
+    jest.spyOn(w, 'createAction').mockResolvedValue({})
+    const abort = jest.spyOn(w, 'abortAction')
+
+    expect(await resolveHeldVaultPqcWithdrawal(w, ADMIN)).toMatchObject({
+      kind: 'failed',
+      error: expect.objectContaining({ code: 'no-transaction' })
+    })
+    expect(abort).not.toHaveBeenCalled()
+  })
+
+  test('aborts an unsigned held withdrawal and leaves the pool alone', async () => {
+    await setupVault()
+    const { txid } = await depositToVaultPqc(w, ADMIN, 300_000)
+    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [heldRow(txid, { status: 'unsigned' })], totalActions: 1 })
+    const abort = jest.spyOn(w, 'abortAction')
+    const create = jest.spyOn(w, 'createAction')
+    const poolBefore = (await currentMeta()).pool
+
+    expect(await resolveHeldVaultPqcWithdrawal(w, ADMIN)).toEqual({ kind: 'aborted', references: ['held-ref'] })
+    expect(abort).toHaveBeenCalledWith({ reference: 'held-ref' }, ADMIN)
+    expect(create).not.toHaveBeenCalled()
+    expect((await currentMeta()).pool).toEqual(poolBefore)
+  })
+
+  test('reports an unrecognised held withdrawal as failed; the withdrawal refuses on it too', async () => {
+    await setupVault()
+    const { txid } = await depositToVaultPqc(w, ADMIN, 300_000)
+    // A signed held "withdrawal" whose input is ordinary P2PKH, not a Vault lock.
+    const row = heldRow(txid, { status: 'nosend', txid: 'cd'.repeat(32) })
+    row.inputs[0].sourceLockingScript = new P2PKH().lock(Utils.toArray('f3'.repeat(20), 'hex')).toHex()
+    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [row], totalActions: 1 })
+    const abort = jest.spyOn(w, 'abortAction')
+    const create = jest.spyOn(w, 'createAction')
+
+    expect(await resolveHeldVaultPqcWithdrawal(w, ADMIN)).toMatchObject({
+      kind: 'failed',
+      error: expect.objectContaining({ code: 'action-pending' })
+    })
+    expect(abort).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
+    yk.insertKey('K1')
+    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({ code: 'action-pending' })
+  })
+
+  test('refuses two signed held withdrawals', async () => {
+    await setupVault()
+    const { txid } = await depositToVaultPqc(w, ADMIN, 300_000)
+    jest.spyOn(w, 'listActions').mockResolvedValue({
+      actions: [
+        heldRow(txid, { status: 'nosend', txid: 'cd'.repeat(32), reference: 'a' }),
+        heldRow(txid, { status: 'nosend', txid: 'ce'.repeat(32), reference: 'b' })
+      ],
+      totalActions: 2
+    })
+    const create = jest.spyOn(w, 'createAction')
+    expect(await resolveHeldVaultPqcWithdrawal(w, ADMIN)).toMatchObject({
+      kind: 'failed',
+      error: expect.objectContaining({ code: 'action-pending' })
+    })
+    expect(create).not.toHaveBeenCalled()
   })
 })
