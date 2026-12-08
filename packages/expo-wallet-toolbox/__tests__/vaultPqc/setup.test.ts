@@ -1,0 +1,346 @@
+/**
+ * Post-quantum Vault setup: one shared OTP secret in every key, the check
+ * value and the first 20 pool entries; findHighestGeneration.
+ */
+jest.mock('@react-native-async-storage/async-storage', () => {
+  const store: Record<string, string> = {}
+  return {
+    __esModule: true,
+    default: {
+      getItem: async (k: string) => store[k] ?? null,
+      setItem: async (k: string, v: string) => {
+        store[k] = v
+      },
+      removeItem: async (k: string) => {
+        delete store[k]
+      }
+    }
+  }
+})
+jest.mock('expo-secure-store', () => {
+  const store: Record<string, string> = {}
+  return {
+    WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'wutdo',
+    getItemAsync: jest.fn(async (k: string) => store[k] ?? null),
+    setItemAsync: jest.fn(async (k: string, v: string) => {
+      store[k] = v
+    }),
+    deleteItemAsync: jest.fn(async (k: string) => {
+      delete store[k]
+    }),
+    __clear: () => {
+      for (const k of Object.keys(store)) delete store[k]
+    }
+  }
+})
+
+import * as SecureStore from 'expo-secure-store'
+import { CompletedProtoWallet, P2PKH, PrivateKey, PublicKey, Utils } from '@bsv/sdk'
+import { MockYubiKey } from '../../core/services/vault/mockYubiKey'
+import { setMockDriver } from '../../core/services/vault/driver'
+import { setVaultChainLookup, type VaultChainLookup } from '../../core/services/vault/markerLookup'
+import { vaultPqcStore } from '../../core/services/vaultPqc/store'
+import { verifyVaultPqcMetaTag } from '../../core/services/vaultPqc/metaAuthority'
+import { vaultPqcSerialRegistry } from '../../core/services/vaultPqc/serialRegistry'
+import {
+  checkChallenge,
+  deriveSalt,
+  deriveVaultId,
+  markerKeyId,
+  wotsKeysFromM,
+  VAULT_PQC_MARKER_PROTOCOL
+} from '../../core/services/vaultPqc/derive'
+import { PostQuantumWallet } from '../../core/services/vaultPqc/template'
+import { previewPqcKey, setupVaultPqc, type VaultPqcSetupEvent } from '../../core/services/vaultPqc/setup'
+import { findHighestGeneration } from '../../core/services/vaultPqc/recovery'
+import { VaultError } from '../../core/services/vault/types'
+
+const ADMIN = 'admin.test'
+const IDENTITY = '02' + 'ab'.repeat(32)
+const SCOPE = { identityKey: IDENTITY, chain: 'main' as const }
+const wallet = new CompletedProtoWallet(PrivateKey.fromHex('11'.repeat(32)))
+
+/** Marker scripts with history; everything else is a miss. */
+function lookupWith(scripts: Set<string>): VaultChainLookup {
+  const unused = async (): Promise<never> => {
+    throw new Error('not used')
+  }
+  return {
+    transactionsForLockingScript: async hex => (scripts.has(hex) ? ['aa'.repeat(32)] : []),
+    transactionForTxid: unused,
+    outputStatus: unused
+  }
+}
+
+async function markerScript(g: number, i = 0): Promise<string> {
+  const { publicKey } = await wallet.getPublicKey({
+    protocolID: [...VAULT_PQC_MARKER_PROTOCOL],
+    keyID: markerKeyId('main', g, i),
+    counterparty: 'self'
+  })
+  return new P2PKH().lock(PublicKey.fromString(publicKey).toAddress()).toHex()
+}
+
+const key = (serial: string, overwriteSlot2 = false) => ({ serial, nickname: `key ${serial}`, overwriteSlot2 })
+
+/** Each tap presents the first key not yet written. */
+function presentNextKey(m: MockYubiKey, events: VaultPqcSetupEvent[] = []) {
+  return (e: VaultPqcSetupEvent) => {
+    events.push(e)
+    if (e.type === 'tap') m.insertKey(e.pending[0])
+  }
+}
+
+let m: MockYubiKey
+
+beforeEach(async () => {
+  ;(SecureStore as any).__clear()
+  await vaultPqcSerialRegistry.clearAll()
+  vaultPqcStore.configureScope(SCOPE)
+  setVaultChainLookup(lookupWith(new Set()))
+  m = new MockYubiKey()
+  setMockDriver(m)
+})
+afterEach(() => {
+  setMockDriver(null)
+  setVaultChainLookup(null)
+  vaultPqcStore.clearScope()
+})
+
+describe('setupVaultPqc', () => {
+  test('two keys: one shared secret, check value, 20 pool entries, valid tag', async () => {
+    const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))
+
+    expect(meta.generation).toBe(1)
+    expect(meta.vaultId).toBe(await deriveVaultId(wallet, ADMIN, 1))
+    expect(meta.keys.map(k => [k.serial, k.nickname])).toEqual([
+      ['A', 'key A'],
+      ['B', 'key B']
+    ])
+    expect(meta.pool.map(p => p.index)).toEqual([...Array(20).keys()])
+    expect(meta.nextIndex).toBe(20)
+
+    // Both keys answer the check challenge with the stored check value.
+    for (const serial of ['A', 'B']) {
+      m.insertKey(serial)
+      expect(await m.otpChallenge(serial, checkChallenge(meta.vaultId))).toBe(meta.check)
+    }
+    // Pool entries recompute from either key.
+    for (const [serial, i] of [
+      ['A', 0],
+      ['B', 19]
+    ] as const) {
+      m.insertKey(serial)
+      const salt = Utils.toHex(await deriveSalt(wallet, ADMIN, meta.vaultId, i))
+      const mi = await m.otpChallenge(serial, salt)
+      const hash = Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(wotsKeysFromM(mi).publicKey))
+      expect(meta.pool[i]).toEqual({ index: i, wotsPublicKeyHash: hash })
+    }
+
+    const token = vaultPqcStore.captureScopeToken()
+    expect(await vaultPqcStore.getMeta(token)).toEqual(meta)
+    const tag = await vaultPqcStore.getMetaTag(token)
+    expect(await verifyVaultPqcMetaTag(wallet, ADMIN, meta, SCOPE, tag)).toBe(true)
+    expect(await vaultPqcSerialRegistry.has('A')).toBe(true)
+    expect(await vaultPqcSerialRegistry.has('B')).toBe(true)
+  })
+
+  test('a third key fails once; the retry succeeds', async () => {
+    const real = m.writeOtpEnrollment.bind(m)
+    let failed = false
+    jest.spyOn(m, 'writeOtpEnrollment').mockImplementation(async serial => {
+      if (serial === 'C' && !failed) {
+        failed = true
+        throw new VaultError('key-removed-mid-op', 'lifted')
+      }
+      return real(serial)
+    })
+    const events: VaultPqcSetupEvent[] = []
+    const present = presentNextKey(m, events)
+    const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B'), key('C')], e => {
+      present(e)
+      if (e.type === 'tap-failed') return true
+    })
+    expect(meta.keys.map(k => k.serial)).toEqual(['A', 'B', 'C'])
+    const failures = events.filter(e => e.type === 'tap-failed')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toMatchObject({ error: { code: 'key-removed-mid-op' }, written: 2 })
+    const cTaps = events.filter(e => e.type === 'tap' && e.written === 2)
+    expect(cTaps.map(e => (e as { attempt: number }).attempt)).toEqual([1, 2])
+    m.insertKey('C')
+    expect(await m.otpChallenge('C', checkChallenge(meta.vaultId))).toBe(meta.check)
+  })
+
+  test('a failure is not retried unless the callback asks; nothing is stored', async () => {
+    jest.spyOn(m, 'writeOtpEnrollment').mockRejectedValueOnce(new VaultError('nfc-lost', 'lost'))
+    await expect(setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))).rejects.toMatchObject({
+      code: 'nfc-lost'
+    })
+    expect(await vaultPqcStore.getMeta()).toBeNull()
+  })
+
+  test('the retry of a key whose own write landed skips the slot 2 refusal', async () => {
+    const real = m.otpChallenge.bind(m)
+    jest
+      .spyOn(m, 'otpChallenge')
+      .mockImplementationOnce(async () => {
+        throw new VaultError('key-removed-mid-op', 'lifted')
+      })
+      .mockImplementation(real)
+    const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], e => {
+      presentNextKey(m)(e)
+      if (e.type === 'tap-failed') return true
+    })
+    expect(meta.keys).toHaveLength(2)
+  })
+
+  test('cancel after key 1: no meta, no registry entry, enrollment ended', async () => {
+    ;(m as unknown as { sessionBased: boolean }).sessionBased = true
+    const end = jest.spyOn(m, 'endOtpEnrollment')
+    const onProgress = (e: VaultPqcSetupEvent) => {
+      if (e.type !== 'tap') return
+      if (e.written === 0) {
+        m.insertKey('A')
+      } else {
+        m.removeKey()
+        setTimeout(() => m.failSession('user-cancelled'), 0)
+      }
+    }
+    await expect(setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], onProgress)).rejects.toMatchObject({
+      code: 'user-cancelled'
+    })
+    expect(end).toHaveBeenCalledTimes(1)
+    expect(await vaultPqcStore.getMeta()).toBeNull()
+    expect(await vaultPqcSerialRegistry.has('A')).toBe(false)
+  })
+
+  test.each([1, 6])('%i keys is template-invalid, before any tap', async n => {
+    const begin = jest.spyOn(m, 'beginOtpEnrollment')
+    const keys = Array.from({ length: n }, (_, i) => key(`K${i}`))
+    await expect(setupVaultPqc(wallet, ADMIN, keys, presentNextKey(m))).rejects.toMatchObject({
+      code: 'template-invalid'
+    })
+    expect(begin).not.toHaveBeenCalled()
+  })
+
+  test('duplicate serials or a nickname over 64 characters is template-invalid', async () => {
+    await expect(setupVaultPqc(wallet, ADMIN, [key('A'), key('A')])).rejects.toMatchObject({ code: 'template-invalid' })
+    await expect(
+      setupVaultPqc(wallet, ADMIN, [key('A'), { serial: 'B', nickname: 'x'.repeat(65), overwriteSlot2: false }])
+    ).rejects.toMatchObject({ code: 'template-invalid' })
+  })
+
+  test('a configured slot 2 without overwriteSlot2 is refused before its write', async () => {
+    m.presetOtpSlots('A', '01'.repeat(20), '02'.repeat(20))
+    const write = jest.spyOn(m, 'writeOtpEnrollment')
+    const end = jest.spyOn(m, 'endOtpEnrollment')
+    await expect(setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))).rejects.toMatchObject({
+      code: 'slot-occupied',
+      details: { serial: 'A' }
+    })
+    expect(write).not.toHaveBeenCalled()
+    expect(end).toHaveBeenCalledTimes(1)
+    expect(await vaultPqcStore.getMeta()).toBeNull()
+  })
+
+  test('a configured slot 2 with overwriteSlot2 is overwritten', async () => {
+    m.presetOtpSlots('A', '01'.repeat(20), '02'.repeat(20))
+    const meta = await setupVaultPqc(wallet, ADMIN, [key('A', true), key('B')], presentNextKey(m))
+    m.insertKey('A')
+    expect(await m.otpChallenge('A', checkChallenge(meta.vaultId))).toBe(meta.check)
+  })
+
+  test('a key whose check value differs from the first key fails with otp-verify-failed, unretried', async () => {
+    const real = m.otpChallenge.bind(m)
+    jest.spyOn(m, 'otpChallenge').mockImplementation(async (serial, c) => {
+      const out = await real(serial, c)
+      return serial === 'B' ? (out[0] === '0' ? '1' : '0') + out.slice(1) : out
+    })
+    const onProgress = jest.fn((e: VaultPqcSetupEvent) => {
+      presentNextKey(m)(e)
+      return true
+    })
+    await expect(setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], onProgress)).rejects.toMatchObject({
+      code: 'otp-verify-failed'
+    })
+    expect(onProgress.mock.calls.some(([e]) => e.type === 'tap-failed')).toBe(false)
+    expect(await vaultPqcStore.getMeta()).toBeNull()
+  })
+
+  test('refuses when a Post-quantum Vault exists or a serial is registered, before any tap', async () => {
+    const begin = jest.spyOn(m, 'beginOtpEnrollment')
+    await vaultPqcSerialRegistry.record('B')
+    await expect(setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))).rejects.toMatchObject({
+      code: 'key-already-enrolled',
+      details: { serial: 'B' }
+    })
+    await vaultPqcSerialRegistry.clearAll()
+
+    await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))
+    await vaultPqcSerialRegistry.clearAll()
+    begin.mockClear()
+    await expect(setupVaultPqc(wallet, ADMIN, [key('C'), key('D')], presentNextKey(m))).rejects.toMatchObject({
+      code: 'pqc-exists'
+    })
+    expect(begin).not.toHaveBeenCalled()
+  })
+
+  test('takes the generation after the highest one with markers on chain', async () => {
+    setVaultChainLookup(lookupWith(new Set([await markerScript(1)])))
+    const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))
+    expect(meta.generation).toBe(2)
+    expect(meta.vaultId).toBe(await deriveVaultId(wallet, ADMIN, 2))
+  })
+
+  test('an unclear chain answer refuses setup before any tap', async () => {
+    const begin = jest.spyOn(m, 'beginOtpEnrollment')
+    setVaultChainLookup({
+      ...lookupWith(new Set()),
+      transactionsForLockingScript: async () => {
+        throw new Error('down')
+      }
+    })
+    await expect(setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))).rejects.toMatchObject({
+      code: 'lookup-unknown'
+    })
+    expect(begin).not.toHaveBeenCalled()
+  })
+})
+
+describe('previewPqcKey', () => {
+  test('one tap of any key reads its slots and registry state', async () => {
+    m.insertKey('Z')
+    expect(await previewPqcKey()).toEqual({
+      serial: 'Z',
+      slots: { slot1: { configured: false, touch: false }, slot2: { configured: false, touch: false } },
+      registered: false
+    })
+    await vaultPqcSerialRegistry.record('Z')
+    m.presetOtpSlots('Z', '01'.repeat(20), '02'.repeat(20))
+    expect(await previewPqcKey()).toMatchObject({ serial: 'Z', slots: { slot2: { configured: true } }, registered: true })
+  })
+})
+
+describe('findHighestGeneration', () => {
+  test('no markers → 0', async () => {
+    expect(await findHighestGeneration(wallet, ADMIN, lookupWith(new Set()), 'main')).toBe(0)
+  })
+
+  test('markers for g=1 and g=2 → 2', async () => {
+    const lookup = lookupWith(new Set([await markerScript(1), await markerScript(2)]))
+    expect(await findHighestGeneration(wallet, ADMIN, lookup, 'main')).toBe(2)
+  })
+
+  test('only index 0 counts; markers are per chain', async () => {
+    expect(await findHighestGeneration(wallet, ADMIN, lookupWith(new Set([await markerScript(1, 1)])), 'main')).toBe(0)
+    expect(await findHighestGeneration(wallet, ADMIN, lookupWith(new Set([await markerScript(1)])), 'test')).toBe(0)
+  })
+
+  test('an unknown answer with no rows is lookup-unknown, never a miss', async () => {
+    const lookup: VaultChainLookup = {
+      ...lookupWith(new Set()),
+      markerHistory: async () => ({ status: 'unknown', reason: 'rate-limited', txids: [] })
+    }
+    await expect(findHighestGeneration(wallet, ADMIN, lookup, 'main')).rejects.toMatchObject({ code: 'lookup-unknown' })
+  })
+})

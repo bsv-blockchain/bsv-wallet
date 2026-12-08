@@ -148,6 +148,8 @@ export type VaultErrorCode =
   | 'pqc-pool-empty'
   /** Post-quantum Vault: this wallet has no Post-quantum Vault. */
   | 'pqc-not-enrolled'
+  /** Post-quantum Vault: this wallet already has one; setup is refused. */
+  | 'pqc-exists'
 
 export class VaultError extends Error {
   code: VaultErrorCode

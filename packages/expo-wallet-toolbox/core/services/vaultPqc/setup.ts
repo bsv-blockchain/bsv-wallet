@@ -1,0 +1,224 @@
+/**
+ * Post-quantum Vault setup session. Native generates one OTP secret pair for
+ * the session; each key gets it in its own tap, and every key must then give
+ * the same check value. The tap that completes the set also answers the
+ * first 20 salt challenges, which become the pool. Only public data is
+ * stored, and only once every key is written: a cancel or failure before
+ * that leaves the store untouched (keys written so far keep the new slot
+ * contents; they lock nothing).
+ */
+import { Utils } from '@bsv/sdk'
+import { getVaultOtpDriver, type OtpSlotState } from '../vault/driver'
+import { getVaultChainLookup } from '../vault/markerLookup'
+import { VaultError } from '../vault/types'
+import { checkChallenge, deriveSalt, deriveVaultId, wotsKeysFromM, type PqcWallet } from './derive'
+import { computeVaultPqcMetaTag, type HmacCapableWallet } from './metaAuthority'
+import { findHighestGeneration } from './recovery'
+import { vaultPqcSerialRegistry } from './serialRegistry'
+import { vaultPqcStore, type VaultPqcKeyRecord, type VaultPqcMeta, type VaultPqcPoolEntry } from './store'
+import { withPqcTap } from './tap'
+import { PostQuantumWallet } from './template'
+
+export const VAULT_PQC_MIN_KEYS = 2
+export const VAULT_PQC_MAX_KEYS = 5
+export const VAULT_PQC_POOL_SIZE = 20
+
+const SERIAL = /^[A-Za-z0-9._:-]{1,64}$/
+const MAX_NICKNAME = 64
+
+export interface VaultPqcSetupKey {
+  serial: string
+  nickname: string
+  /** The owner agreed to replace a configured OTP slot 2 on this key. */
+  overwriteSlot2: boolean
+}
+
+/**
+ * Setup progress. `tap` comes before each tap: hold any key from `pending`.
+ * `tap-failed` comes after a tap that failed in a way a new tap can fix
+ * (key lifted, wrong key, write not verified): return `true` to tap again,
+ * anything else ends setup with that error. Cancels and refusals never ask.
+ */
+export type VaultPqcSetupEvent =
+  | { type: 'tap'; written: number; total: number; pending: string[]; attempt: number }
+  | { type: 'tap-failed'; error: VaultError; written: number; total: number; pending: string[]; attempt: number }
+  | { type: 'key-written'; serial: string; written: number; total: number }
+  | { type: 'saving' }
+
+export type VaultPqcSetupProgress = (event: VaultPqcSetupEvent) => unknown
+
+/** Tap failures a new tap can fix. */
+const RETRYABLE = new Set<string>([
+  'no-key',
+  'nfc-lost',
+  'key-removed-mid-op',
+  'wrong-key',
+  'serial-mismatch',
+  'otp-verify-failed',
+  'pqc-not-enrolled',
+  'key-already-enrolled'
+])
+
+/** One tap of any key: its serial, its OTP slot state and whether it is in the
+ * Post-quantum key registry. Writes nothing. */
+export async function previewPqcKey(): Promise<{ serial: string; slots: OtpSlotState; registered: boolean }> {
+  const { serial, slots } = await withPqcTap(
+    'Hold your key to read it',
+    [],
+    null,
+    '',
+    async tap => ({ serial: tap.serial, slots: await tap.slotState() }),
+    { anyKey: true }
+  )
+  return { serial, slots, registered: await vaultPqcSerialRegistry.has(serial) }
+}
+
+function validateKeys(keys: readonly VaultPqcSetupKey[]): void {
+  if (!Array.isArray(keys) || keys.length < VAULT_PQC_MIN_KEYS || keys.length > VAULT_PQC_MAX_KEYS) {
+    throw new VaultError(
+      'template-invalid',
+      `A Post-quantum Vault needs ${VAULT_PQC_MIN_KEYS} to ${VAULT_PQC_MAX_KEYS} keys`
+    )
+  }
+  for (const k of keys) {
+    if (typeof k.serial !== 'string' || !SERIAL.test(k.serial)) {
+      throw new VaultError('template-invalid', 'Invalid YubiKey serial')
+    }
+    if (typeof k.nickname !== 'string' || k.nickname.length > MAX_NICKNAME) {
+      throw new VaultError('template-invalid', 'Key nickname is too long')
+    }
+  }
+  if (new Set(keys.map(k => k.serial)).size !== keys.length) {
+    throw new VaultError('template-invalid', 'Each key can be added only once')
+  }
+}
+
+/**
+ * Create the wallet's Post-quantum Vault with 2 to 5 keys. Refuses before any
+ * tap when a Post-quantum Vault exists (`pqc-exists`) or a serial is in the
+ * registry (`key-already-enrolled`). In a key's first tap, a configured slot 2
+ * without `overwriteSlot2` is refused (`slot-occupied`) before that key is
+ * written.
+ */
+export async function setupVaultPqc(
+  w: PqcWallet & HmacCapableWallet,
+  admin: string,
+  keys: VaultPqcSetupKey[],
+  onProgress?: VaultPqcSetupProgress
+): Promise<VaultPqcMeta> {
+  validateKeys(keys)
+  const token = vaultPqcStore.captureScopeToken()
+  const scope = vaultPqcStore.getScope()
+  if (!scope) throw new VaultError('pqc-not-enrolled', 'Wallet post-quantum vault scope is not configured')
+  if ((await vaultPqcStore.getMeta(token)) !== null) {
+    throw new VaultError('pqc-exists', 'This wallet already has a Post-quantum Vault')
+  }
+  for (const k of keys) {
+    if (await vaultPqcSerialRegistry.has(k.serial)) {
+      throw new VaultError('key-already-enrolled', k.serial, undefined, { serial: k.serial })
+    }
+  }
+  const driver = getVaultOtpDriver()
+  if (!driver) throw new VaultError('unsupported-platform', 'This device cannot write a key one-time password')
+
+  const generation = (await findHighestGeneration(w, admin, getVaultChainLookup(token.chain), token.chain)) + 1
+  vaultPqcStore.assertScope(token)
+  const vaultId = await deriveVaultId(w, admin, generation)
+  const checkC = checkChallenge(vaultId)
+  const salts: string[] = []
+  for (let i = 0; i < VAULT_PQC_POOL_SIZE; i++) salts.push(Utils.toHex(await deriveSalt(w, admin, vaultId, i)))
+
+  const serials = keys.map(k => k.serial)
+  const total = keys.length
+  const written: VaultPqcKeyRecord[] = []
+  /** Keys this session has tried to write: their slot 2 may hold our own write. */
+  const attempted = new Set<string>()
+  let check: string | null = null
+  let poolResponses: string[] = []
+  /** Errors that end setup even though their code is otherwise retryable. */
+  const fatal = new WeakSet<object>()
+
+  vaultPqcStore.assertScope(token)
+  try {
+    await driver.beginOtpEnrollment()
+    let attempt = 1
+    while (written.length < total) {
+      const pending = serials.filter(s => !written.some(r => r.serial === s))
+      await onProgress?.({ type: 'tap', written: written.length, total, pending, attempt })
+      const completesSet = written.length === total - 1
+      try {
+        const result = await withPqcTap('Hold your key to add it', serials, null, vaultId, async tap => {
+          const k = keys.find(x => x.serial === tap.serial)!
+          if (written.some(r => r.serial === k.serial)) {
+            throw new VaultError('key-already-enrolled', k.serial, undefined, { serial: k.serial })
+          }
+          if (!attempted.has(k.serial) && !k.overwriteSlot2) {
+            const slots = await tap.slotState()
+            if (slots.slot2.configured) {
+              const err = new VaultError('slot-occupied', 'OTP slot 2 of this key is in use', undefined, {
+                serial: k.serial
+              })
+              fatal.add(err)
+              throw err
+            }
+          }
+          attempted.add(k.serial)
+          await tap.writeEnrollment()
+          const keyCheck = await tap.challenge(checkC)
+          if (check !== null && keyCheck !== check) {
+            const err = new VaultError('otp-verify-failed', 'This key did not take the same secret as the others', undefined, {
+              serial: k.serial
+            })
+            fatal.add(err)
+            throw err
+          }
+          const responses: string[] = []
+          if (completesSet) for (const salt of salts) responses.push(await tap.challenge(salt))
+          return { serial: k.serial, nickname: k.nickname, keyCheck, responses }
+        })
+        vaultPqcStore.assertScope(token)
+        check = result.keyCheck
+        written.push({ serial: result.serial, nickname: result.nickname, enrolledAt: Date.now() })
+        if (completesSet) poolResponses = result.responses
+        attempt = 1
+        await onProgress?.({ type: 'key-written', serial: result.serial, written: written.length, total })
+      } catch (err) {
+        if (!(err instanceof VaultError) || fatal.has(err) || !RETRYABLE.has(err.code)) throw err
+        const pendingNow = serials.filter(s => !written.some(r => r.serial === s))
+        const again = await onProgress?.({
+          type: 'tap-failed',
+          error: err,
+          written: written.length,
+          total,
+          pending: pendingNow,
+          attempt
+        })
+        if (again !== true) throw err
+        attempt++
+      }
+    }
+  } finally {
+    driver.endOtpEnrollment()
+  }
+
+  await onProgress?.({ type: 'saving' })
+  const pool: VaultPqcPoolEntry[] = poolResponses.map((m, index) => ({
+    index,
+    wotsPublicKeyHash: Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(wotsKeysFromM(m).publicKey))
+  }))
+  poolResponses = []
+  const meta: VaultPqcMeta = {
+    v: 1,
+    vaultId,
+    generation,
+    createdAt: Date.now(),
+    // In the caller's order, whatever order the keys were tapped in.
+    keys: serials.map(s => written.find(r => r.serial === s)!),
+    check: check!,
+    nextIndex: VAULT_PQC_POOL_SIZE,
+    pool
+  }
+  // writeMeta asserts the scope and records the serials once the meta is stored.
+  await vaultPqcStore.writeMeta(token, meta, next => computeVaultPqcMetaTag(w, admin, next, scope))
+  return meta
+}
