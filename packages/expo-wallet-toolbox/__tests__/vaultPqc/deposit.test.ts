@@ -291,6 +291,49 @@ describe('depositToVaultPqc', () => {
     expect(await poolIndices()).toEqual([0, 1, 2])
   })
 
+  test('keeps the index used when abortAction rejects after signAction', async () => {
+    await seedMeta()
+    const realSign = w.signAction.bind(w)
+    // The signed-transaction check fails: the reported txid disagrees.
+    jest.spyOn(w, 'signAction').mockImplementation(async (args: any) => ({
+      ...(await realSign(args)),
+      txid: '00'.repeat(32)
+    }))
+    const abort = jest.spyOn(w, 'abortAction').mockRejectedValue(new Error('abort refused'))
+    const create = jest.spyOn(w, 'createAction')
+
+    await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'no-transaction' })
+    expect(abort).toHaveBeenCalledWith({ reference: 'ref-1' }, ADMIN)
+    expect(create.mock.calls.some(([a]) => (a as any)?.options?.sendWith)).toBe(false)
+    // The signed action may survive, so index 0 must not be offered again.
+    expect(await poolIndices()).toEqual([1, 2])
+  })
+
+  test('returns the index when the abort after signAction succeeds', async () => {
+    await seedMeta()
+    const realSign = w.signAction.bind(w)
+    jest.spyOn(w, 'signAction').mockImplementation(async (args: any) => ({
+      ...(await realSign(args)),
+      txid: '00'.repeat(32)
+    }))
+    const abort = jest.spyOn(w, 'abortAction')
+
+    await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'no-transaction' })
+    expect(abort).toHaveBeenCalledWith({ reference: 'ref-1' }, ADMIN)
+    expect(await poolIndices()).toEqual([0, 1, 2])
+  })
+
+  test('keeps the index used when the created action has no reference to abort', async () => {
+    await seedMeta()
+    // createAction returns without a signable transaction (and without bytes).
+    jest.spyOn(w, 'createAction').mockResolvedValue({ txid: 'ab'.repeat(32) })
+    const abort = jest.spyOn(w, 'abortAction')
+
+    await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'no-transaction' })
+    expect(abort).not.toHaveBeenCalled()
+    expect(await poolIndices()).toEqual([1, 2])
+  })
+
   test('keeps the index used once the broadcast was attempted', async () => {
     await seedMeta()
     const real = w.createAction.bind(w)
@@ -486,15 +529,36 @@ describe('resolveHeldVaultPqcDeposit', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
-  test('ignores a held action whose lock is not the wallet key for its index', async () => {
+  test('reports a held deposit it cannot verify as failed, not nothing-held', async () => {
     await seedMeta()
     await takeIndexZero()
+    // Index 0's instructions over index 1's lock: the ECDSA half is wrong.
     jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [await heldAction('unsigned', 0, 1)], totalActions: 1 })
     const abort = jest.spyOn(w, 'abortAction')
+    const create = jest.spyOn(w, 'createAction')
 
-    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toEqual({ kind: 'nothing-held' })
+    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toMatchObject({
+      kind: 'failed',
+      error: expect.objectContaining({ code: 'action-pending' })
+    })
     expect(abort).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
     expect(await poolIndices()).toEqual([1, 2])
+    // The deposit gate refuses on the same action.
+    await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'action-pending' })
+  })
+
+  test('fails closed on a held deposit whose index is still in the pool', async () => {
+    await seedMeta()
+    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [await heldAction('unsigned', 0)], totalActions: 1 })
+    const abort = jest.spyOn(w, 'abortAction')
+
+    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toMatchObject({
+      kind: 'failed',
+      error: expect.objectContaining({ code: 'action-pending' })
+    })
+    expect(abort).not.toHaveBeenCalled()
+    expect(await poolIndices()).toEqual([0, 1, 2])
   })
 
   test('after an unsigned held deposit is resolved, the next deposit uses the next free index', async () => {

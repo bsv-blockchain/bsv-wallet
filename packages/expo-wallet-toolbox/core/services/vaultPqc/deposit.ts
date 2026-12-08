@@ -25,6 +25,7 @@ import {
   type VaultTransferOptions,
   type VaultWallet
 } from '../vault/transfers'
+import { VAULT_PQC_ACTION_LABEL } from '../vault/pqcLabel'
 import { VaultError } from '../vault/types'
 import type { VaultScopeToken } from '../vault/vaultStore'
 import { deriveEcdsaPublicKey, type PqcWallet } from './derive'
@@ -48,10 +49,6 @@ import {
 
 /** Admin-reserved basket of Post-quantum Vault outputs. */
 export const VAULT_PQC_BASKET = 'admin vault pqc'
-
-/** Label on every Post-quantum Vault action. transfers.ts keeps its own copy
- * (it cannot import from here) to skip these actions in R1Comb scans. */
-export const VAULT_PQC_ACTION_LABEL = 'vault-pqc'
 
 const DEPOSIT_LABELS = ['vault', 'vault-deposit', VAULT_PQC_ACTION_LABEL]
 
@@ -138,7 +135,8 @@ const CI_KEYS = ['v', 'type', 'generation', 'index', 'createdAt']
  * and a lock whose ECDSA half is the wallet's key for (g, i), output 1 the
  * marker for (chain, g, i), and at most one P2PKH change output after them.
  * The WOTS+ hash is read from the action's own lock only to rebuild and
- * compare it; it is never put back into the pool.
+ * compare it; it is never put back into the pool. Fails closed when the index
+ * is still in the pool: a held deposit's index must have left it.
  */
 async function heldPqcDepositEntry(
   w: VaultPqcDepositWallet,
@@ -198,6 +196,7 @@ async function heldPqcDepositEntry(
     return null
   }
   const index = ci.index as number
+  if (meta.pool.some(p => p.index === index)) return null
   let entry: VaultPqcPoolEntry
   try {
     const bytes = Uint8Array.from(Utils.toArray(vault.lockingScript, 'hex') as number[])
@@ -275,6 +274,7 @@ export async function depositToVaultPqc(
     const { entry, meta: afterTake } = await vaultPqcStore.takePoolEntry(token, meta, tagger)
 
     let reference: string | undefined
+    let actionCreated = false
     let broadcastAttempted = false
     try {
       const lockingScript = await buildPoolLock(w, admin, meta.generation, entry)
@@ -311,6 +311,7 @@ export async function depositToVaultPqc(
         },
         admin
       )
+      actionCreated = true
       vaultPqcStore.assertScope(token)
 
       let signedBytes: number[] | undefined
@@ -348,11 +349,23 @@ export async function depositToVaultPqc(
       return { txid: heldTxid, index: entry.index }
     } catch (e) {
       if (!broadcastAttempted) {
-        if (reference) await w.abortAction({ reference }, admin).catch(() => {})
-        await vaultPqcStore.returnPoolEntry(token, entry, afterTake, tagger).catch(err => {
-          // The index is only skipped; recovery's gap covers it.
-          console.log('[vault-pqc] pool index not returned:', (err as Error)?.message)
-        })
+        // The index goes back only when no action can survive that locks to
+        // lock_i: createAction never returned, or the abort succeeded. A held
+        // action left behind (abort failed, or no reference to abort) keeps the
+        // index used, so lock_i's one-time WOTS+ key is never locked to twice.
+        let freed = !actionCreated
+        if (actionCreated && reference) {
+          freed = await w.abortAction({ reference }, admin).then(
+            () => true,
+            () => false
+          )
+        }
+        if (freed) {
+          await vaultPqcStore.returnPoolEntry(token, entry, afterTake, tagger).catch(err => {
+            // The index is only skipped; recovery's gap covers it.
+            console.log('[vault-pqc] pool index not returned:', (err as Error)?.message)
+          })
+        }
       }
       throw e
     }
@@ -374,6 +387,9 @@ export async function depositToVaultPqc(
  *   sendWith): it is never aborted. Its exact signed bytes are released again
  *   with the same sendWith call, and its index stays used.
  * - More than one signed held deposit is ambiguous and is reported as failed.
+ * - A held deposit this cannot verify is reported as failed (`action-pending`),
+ *   before anything is aborted or sent, so it never reads as nothing-held while
+ *   depositToVaultPqc still refuses because of it.
  * Never throws: a failure is `{ kind: 'failed', error }`.
  */
 export async function resolveHeldVaultPqcDeposit(
@@ -381,12 +397,18 @@ export async function resolveHeldVaultPqcDeposit(
   admin: string,
   scopeToken?: VaultScopeToken
 ): Promise<VaultPqcDepositResolution> {
+  let token: VaultScopeToken
+  try {
+    token = scopeToken ?? vaultPqcStore.captureScopeToken()
+  } catch (error) {
+    return { kind: 'failed', error }
+  }
   return await withVaultMutation(async () => {
     try {
-      const token = scopeToken ?? vaultPqcStore.captureScopeToken()
       const meta = await requireAuthenticatedPqcMeta(w, admin, token)
       const unsigned: { reference: string; entry: VaultPqcPoolEntry }[] = []
       const signed: { txid: string }[] = []
+      let unrecognised = 0
       await scanVaultActions(
         w,
         admin,
@@ -399,15 +421,23 @@ export async function resolveHeldVaultPqcDeposit(
           includeOutputLockingScripts: true
         },
         async action => {
-          if (!isHeld(action)) return
+          if (!isPqcDepositAction(action) || !isHeld(action)) return
           const entry = await heldPqcDepositEntry(w, admin, action, meta, token.chain)
-          if (!entry) return
+          if (!entry) {
+            unrecognised++
+            return
+          }
           if (action.status === 'unsigned') unsigned.push({ reference: action.reference!, entry })
           else signed.push({ txid: action.txid! })
         },
         token
       )
       vaultPqcStore.assertScope(token)
+      // The deposit gate blocks on every held Post-quantum deposit; one this
+      // cannot verify is reported, never passed over as nothing-held.
+      if (unrecognised > 0) {
+        throw new VaultError('action-pending', 'A held Post-quantum Vault deposit could not be verified')
+      }
       if (signed.length > 1) {
         throw new VaultError('action-pending', 'Multiple signed Post-quantum Vault deposits need manual reconciliation')
       }
