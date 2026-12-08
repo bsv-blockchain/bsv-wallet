@@ -68,6 +68,7 @@ import {
   requireReleasedHeldTransaction,
   requireWithdrawalAmount,
   scanVaultActions,
+  sameOutpoint,
   scanVaultOutputPages,
   validateSignableSpendPlan,
   withVaultMutation,
@@ -92,6 +93,14 @@ interface SelectedPqcOutput extends SignableSpendInput {
   ecdsaPublicKey: string
 }
 
+/** A listed output left out of the transaction, with its real lock. */
+interface LeftOutPqcOutput {
+  outpoint: string
+  index: number
+  lockingScriptHex: string
+  ecdsaPublicKey: string
+}
+
 interface PqcSelection {
   /** Largest first, capped. */
   selected: SelectedPqcOutput[]
@@ -99,6 +108,17 @@ interface PqcSelection {
   cappedInputs: number
   unreachable: VaultSpendResult['unreachable']
   beef: number[]
+  /** Outputs of an index another listed output keeps (left out, untouched). */
+  duplicates: LeftOutPqcOutput[]
+  /** Outputs whose lock this wallet has already spent from another outpoint:
+   * never selected; set aside once a tap proves their lock. */
+  spentCopies: LeftOutPqcOutput[]
+}
+
+/** A withdrawal's result: R1Comb's, plus the outpoints it set aside. */
+export type VaultPqcSpendResult = VaultSpendResult & {
+  /** Copies of a spent lock relinquished from 'admin vault pqc'. */
+  relinquished: string[]
 }
 
 function asHmacWallet(w: VaultPqcDepositWallet): HmacCapableWallet {
@@ -162,15 +182,20 @@ async function readPqcMeta(
  * for its index. Of several outputs with one index (anyone can pay a copy of a
  * published lock) only the largest goes into this transaction; the others are
  * reported as unreachable and left in the basket untouched (nothing is
- * changed before a tap). A foreign copy is set aside after the tap proves it
- * (see FOREIGN in withdrawFromVaultPqc).
+ * changed before a tap). An output whose lock the wallet's spend record shows
+ * spent from another outpoint (`spentLocks`, from repairHeldPqcSpends) is a
+ * copy of a signed one-time key: never selected, and set aside once the tap
+ * proves its lock. Identical copies of a lock this withdrawal spends are set
+ * aside after its broadcast; a foreign copy after the tap proves it (see
+ * FOREIGN in withdrawFromVaultPqc).
  */
 async function selectVaultPqcInputs(
   w: VaultPqcDepositWallet,
   admin: string,
   meta: VaultPqcMeta,
   amount: number | 'all',
-  token: VaultScopeToken
+  token: VaultScopeToken,
+  spentLocks: ReadonlyMap<string, ReadonlySet<string>>
 ): Promise<PqcSelection> {
   const cap = Math.min(VAULT_MAX_INPUTS, VAULT_HARD_MAX_INPUTS)
   const add = (current: number, value: number): number => {
@@ -180,7 +205,9 @@ async function selectVaultPqcInputs(
   }
   const unused = new Set(meta.pool.map(p => p.index))
   /** The output kept for each index: the one with the most satoshis. */
-  const keptByIndex = new Map<number, { outpoint: string; satoshis: number }>()
+  const keptByIndex = new Map<number, LeftOutPqcOutput & { satoshis: number }>()
+  const duplicates: LeftOutPqcOutput[] = []
+  const spentCopies: LeftOutPqcOutput[] = []
   const candidates: { output: SelectedPqcOutput; sourceBeef: number[] }[] = []
   let listed = 0
   let total = 0
@@ -255,24 +282,36 @@ async function selectVaultPqcInputs(
         ) {
           throw new VaultError('template-invalid', `Vault output ${row.outpoint} is not locked to this wallet's key`)
         }
+        const lockingScriptHex = Utils.toHex(bytes)
+        const self: LeftOutPqcOutput = { outpoint: row.outpoint, index: ci.index, lockingScriptHex, ecdsaPublicKey }
+        // This lock already signed from another outpoint: spending this copy
+        // would be a second WOTS+ signature of one one-time key.
+        if ([...(spentLocks.get(lockingScriptHex) ?? [])].some(o => o !== row.outpoint)) {
+          spentCopies.push(self)
+          otherCount++
+          otherSatoshis = add(otherSatoshis, row.satoshis)
+          continue
+        }
         // One output per index: the smaller of two is left out. A kept
         // output that loses its place leaves the selection; the larger one
         // takes it, so the top-N loses nothing.
         const kept = keptByIndex.get(ci.index)
         if (kept) {
           if (row.satoshis <= kept.satoshis) {
+            duplicates.push(self)
             otherCount++
             otherSatoshis = add(otherSatoshis, row.satoshis)
             continue
           }
           const at = candidates.findIndex(c => c.output.outpoint === kept.outpoint)
           if (at >= 0) candidates.splice(at, 1)
+          duplicates.push(kept)
           mine--
           reachable -= kept.satoshis
           otherCount++
           otherSatoshis = add(otherSatoshis, kept.satoshis)
         }
-        keptByIndex.set(ci.index, { outpoint: row.outpoint, satoshis: row.satoshis })
+        keptByIndex.set(ci.index, { ...self, satoshis: row.satoshis })
         mine++
         reachable = add(reachable, row.satoshis)
 
@@ -340,7 +379,14 @@ async function selectVaultPqcInputs(
     acc,
     cappedInputs: mine - selected.length,
     unreachable: { count: otherCount, satoshis: otherSatoshis, keys: [] },
-    beef: merged.toBinary()
+    beef: merged.toBinary(),
+    duplicates: duplicates.map(({ outpoint, index, lockingScriptHex, ecdsaPublicKey }) => ({
+      outpoint,
+      index,
+      lockingScriptHex,
+      ecdsaPublicKey
+    })),
+    spentCopies
   }
 }
 
@@ -401,9 +447,15 @@ const HELD_SPEND_SCAN = {
  * a remainder stays used); a `signed` or `unrecognised` one refuses
  * (`action-pending`) until resolveHeldVaultPqcWithdrawal has dealt with it.
  */
-async function repairHeldPqcSpends(w: VaultPqcDepositWallet, admin: string, token: VaultScopeToken): Promise<void> {
+async function repairHeldPqcSpends(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  token: VaultScopeToken
+): Promise<Map<string, Set<string>>> {
   const abortable: string[] = []
   let held = false
+  /** PostQuantumWallet lock hex → outpoints any recorded spend used it from. */
+  const spentLocks = new Map<string, Set<string>>()
   await scanVaultActions(
     w,
     admin,
@@ -412,6 +464,24 @@ async function repairHeldPqcSpends(w: VaultPqcDepositWallet, admin: string, toke
       const kind = classifyHeldPqcSpend(action)
       if (kind === 'unsigned') abortable.push(action.reference!)
       else if (kind !== 'none') held = true
+      // The wallet's own record of which locks were spent (signed or maybe
+      // signed). A withdrawal whose inputs cannot be read fails closed: an
+      // unknown input could be the signed twin of any listed output.
+      const labels = new Set(action.labels ?? [])
+      const isSpend = labels.has('vault-withdraw') || labels.has('vault-relock')
+      for (const input of action.inputs ?? []) {
+        const script = input.sourceLockingScript?.toLowerCase()
+        if (isPqcLockHex(script) && input.sourceOutpoint) {
+          const set = spentLocks.get(script!) ?? new Set<string>()
+          set.add(sameOutpoint(input.sourceOutpoint))
+          spentLocks.set(script!, set)
+        } else if (isSpend && (!script || !input.sourceOutpoint)) {
+          throw new VaultError(
+            'no-transaction',
+            'The wallet cannot show which Post-quantum Vault outputs an earlier withdrawal spent'
+          )
+        }
+      }
     },
     token
   )
@@ -426,6 +496,7 @@ async function repairHeldPqcSpends(w: VaultPqcDepositWallet, admin: string, toke
     await w.abortAction({ reference }, admin)
     vaultPqcStore.assertScope(token)
   }
+  return spentLocks
 }
 
 /** R1Comb's resolution kinds, plus `aborted` for unsigned held withdrawals. */
@@ -616,7 +687,7 @@ export async function withdrawFromVaultPqc(
   amount: number | 'all',
   reason: string,
   opts?: VaultTransferOptions
-): Promise<VaultSpendResult> {
+): Promise<VaultPqcSpendResult> {
   const token = vaultPqcStore.captureScopeToken()
   return await withVaultMutation(async () => {
     vaultPqcStore.assertScope(token)
@@ -625,8 +696,8 @@ export async function withdrawFromVaultPqc(
     await requireOnline(opts)
     vaultPqcStore.assertScope(token)
     const { meta, authentic } = await readPqcMeta(w, admin, token)
-    await repairHeldPqcSpends(w, admin, token)
-    const sel = await selectVaultPqcInputs(w, admin, meta, amount, token)
+    const spentLocks = await repairHeldPqcSpends(w, admin, token)
+    const sel = await selectVaultPqcInputs(w, admin, meta, amount, token, spentLocks)
     const want = amount === 'all' ? sel.acc : amount
     const remainder = sel.acc - want
     const tagger = vaultPqcMetaTagger(w, admin)
@@ -653,6 +724,20 @@ export async function withdrawFromVaultPqc(
       const took = await vaultPqcStore.takePoolEntry(token, current, tagger)
       taken = took.entry
       current = took.meta
+    }
+
+    /** Copies of a signed lock relinquished from the basket by this run. */
+    const relinquished: string[] = []
+    const setAside = async (outpoints: string[]): Promise<void> => {
+      for (const outpoint of outpoints) {
+        try {
+          vaultPqcStore.assertScope(token)
+          await w.relinquishOutput({ basket: VAULT_PQC_BASKET, output: outpoint }, admin)
+          relinquished.push(outpoint)
+        } catch (err) {
+          console.log('[vault-pqc] spent copy not set aside:', (err as Error)?.message)
+        }
+      }
     }
 
     let reference: string | undefined
@@ -687,6 +772,10 @@ export async function withdrawFromVaultPqc(
       // Salts before the tap, so the tap only answers challenges.
       const salts: string[] = []
       for (const o of sel.selected) salts.push(Utils.toHex(await deriveSalt(w, admin, meta.vaultId, o.index)))
+      const copySalts: string[] = []
+      for (const o of sel.spentCopies) {
+        copySalts.push(Utils.toHex(await deriveSalt(w, admin, meta.vaultId, o.index)))
+      }
       const refillSalts =
         current && current.pool.length < REFILL_BELOW ? await vaultPqcRefillSaltsFor(w, admin, current) : []
       vaultPqcStore.assertScope(token)
@@ -742,7 +831,7 @@ export async function withdrawFromVaultPqc(
       })
 
       // ── the tap ───────────────────────────────────────────────────────
-      const { unlocks, refill } = await withPqcTap(
+      const { unlocks, refill, provenCopies } = await withPqcTap(
         reason,
         meta.keys.map(k => k.serial),
         meta.check,
@@ -752,6 +841,7 @@ export async function withdrawFromVaultPqc(
           // The derived keys stay in memory only until pass 2 has used them.
           const derived: ReturnType<typeof wotsKeysFromM>[] = []
           const unlocks: UnlockingScript[] = []
+          const provenCopies: string[] = []
           try {
             const foreign: SelectedPqcOutput[] = []
             for (let k = 0; k < sel.selected.length; k++) {
@@ -760,6 +850,17 @@ export async function withdrawFromVaultPqc(
               derived.push(keys)
               if (buildLock(input.ecdsaPublicKey, keys.publicKey).toHex() !== input.lockingScript.toHex()) {
                 foreign.push(input)
+              }
+            }
+            // Copies of a lock already spent are never inputs; the tap proves
+            // their lock so they can be set aside (their key has signed).
+            for (let k = 0; k < sel.spentCopies.length; k++) {
+              const copy = sel.spentCopies[k]
+              const keys = wotsKeysFromM(await tap.challenge(copySalts[k]))
+              keys.seed.fill(0)
+              keys.pubSeed.fill(0)
+              if (buildLock(copy.ecdsaPublicKey, keys.publicKey).toHex() === copy.lockingScriptHex) {
+                provenCopies.push(copy.outpoint)
               }
             }
             if (foreign.length > 0) {
@@ -829,10 +930,11 @@ export async function withdrawFromVaultPqc(
             derived.length = 0
           }
           const refill = await vaultPqcAnswerRefill(tap, refillSalts)
-          return { unlocks, refill }
+          return { unlocks, refill, provenCopies }
         }
       )
       vaultPqcStore.assertScope(token)
+      await setAside(provenCopies)
 
       // The refill is public data from this tap; it stands whatever happens to
       // the spend. A failed write only leaves the pool low until the next tap.
@@ -900,7 +1002,13 @@ export async function withdrawFromVaultPqc(
         vaultPqcStore.assertScope(token)
         requireReleasedHeldTransaction(released, txid, DESCRIPTION)
       }
-      return { txid, cappedInputs: sel.cappedInputs, unreachable: sel.unreachable }
+      // Broadcast accepted: the indices just spent have signed. Their
+      // identical copies (left out above, same lock as an input pass 1
+      // proved) can never be spent again. A failure here is caught on the
+      // next withdrawal by the wallet's spend record (spentCopies).
+      const spentLockHex = new Set(sel.selected.map(o => o.lockingScript.toHex()))
+      await setAside(sel.duplicates.filter(d => spentLockHex.has(d.lockingScriptHex)).map(d => d.outpoint))
+      return { txid, cappedInputs: sel.cappedInputs, unreachable: sel.unreachable, relinquished }
     } catch (e) {
       if (!signAttempted) {
         // Nothing reached signAction: release the reservation. The remainder's

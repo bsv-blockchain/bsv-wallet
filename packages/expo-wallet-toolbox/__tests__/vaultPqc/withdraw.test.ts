@@ -248,7 +248,8 @@ describe('withdrawFromVaultPqc', () => {
     expect(result).toEqual({
       txid: expect.stringMatching(/^[0-9a-f]{64}$/),
       cappedInputs: 0,
-      unreachable: { count: 0, satoshis: 0, keys: [] }
+      unreachable: { count: 0, satoshis: 0, keys: [] },
+      relinquished: []
     })
     const builds = buildCalls(create)
     expect(builds).toHaveLength(1)
@@ -508,24 +509,114 @@ describe('withdrawFromVaultPqc', () => {
     expect(w.localVaultPqcOutpoints()).toHaveLength(1)
   })
 
-  test('two copies of one lock at one index: spends the largest, leaves the other in the basket untouched', async () => {
+  /** The wallet's record of completed withdrawals: listActions reports them
+   * with their inputs' source scripts, as the real wallet does. */
+  function recordWithdrawals(): { record: (txid: string) => void } {
+    const rows: any[] = []
+    jest.spyOn(w, 'listActions').mockImplementation(async () => ({ actions: rows, totalActions: rows.length }))
+    return {
+      record: (txid: string) => {
+        const tx = chain.tx(txid)!
+        rows.push({
+          txid,
+          status: 'completed',
+          labels: ['vault', 'vault-withdraw', 'vault-pqc'],
+          inputs: tx.inputs.map(i => ({
+            sourceOutpoint: `${i.sourceTransaction!.id('hex')}.${i.sourceOutputIndex}`,
+            sourceSatoshis: i.sourceTransaction!.outputs[i.sourceOutputIndex].satoshis,
+            sourceLockingScript: i.sourceTransaction!.outputs[i.sourceOutputIndex].lockingScript.toHex()
+          }))
+        })
+      }
+    }
+  }
+
+  test('two copies of one lock at one index: spends the largest, sets the copy aside after the broadcast; the index never signs again', async () => {
     await setupVault()
     const token = vaultPqcStore.captureScopeToken()
     await vaultPqcStore.takePoolEntry(token, await currentMeta(), tagger)
     const lock = await lockFor(0)
     const large = await plantOutput(0, lock, 400_000)
     const small = await plantOutput(0, lock, 300_000)
+    const wallet = recordWithdrawals()
     const relinquish = jest.spyOn(w, 'relinquishOutput')
+    const sign = jest.spyOn(w, 'signAction')
     yk.insertKey('K1')
 
     const result = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
 
     expect(result.unreachable).toEqual({ count: 1, satoshis: 300_000, keys: [] })
+    expect(result.relinquished).toEqual([small])
     const tx = chain.tx(result.txid)!
     expect(tx.inputs.map(i => `${i.sourceTransaction!.id('hex')}.${i.sourceOutputIndex}`)).toEqual([large])
     expectEveryInputSpends(tx)
-    expect(relinquish).not.toHaveBeenCalled()
+    // Removed only after the spend was handed to the network.
+    expect(relinquish).toHaveBeenCalledWith({ basket: 'admin vault pqc', output: small }, ADMIN)
+    expect(sign.mock.invocationCallOrder[0]).toBeLessThan(relinquish.mock.invocationCallOrder[0])
+    expect(w.localVaultPqcOutpoints()).toEqual([])
+    wallet.record(result.txid)
+
+    const next = await depositToVaultPqc(w, ADMIN, 200_000)
+    const createSignature = jest.spyOn(w, 'createSignature')
+    yk.insertKey('K1')
+    const second = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+    expect(createSignature.mock.calls.map(([a]: any) => a.keyID)).toEqual([`${GENERATION}-${next.index}`])
+    expect(chain.tx(second.txid)!.inputs.map(i => i.sourceTransaction!.id('hex'))).toEqual([next.txid])
+  })
+
+  test('the copy survives a failed set-aside; the next withdrawal leaves it out, proves it and sets it aside', async () => {
+    await setupVault()
+    const token = vaultPqcStore.captureScopeToken()
+    await vaultPqcStore.takePoolEntry(token, await currentMeta(), tagger)
+    const lock = await lockFor(0)
+    await plantOutput(0, lock, 400_000)
+    const small = await plantOutput(0, lock, 300_000)
+    const wallet = recordWithdrawals()
+    const realRelinquish = w.relinquishOutput.bind(w)
+    const relinquish = jest.spyOn(w, 'relinquishOutput').mockRejectedValueOnce(new Error('database locked'))
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined)
+    yk.insertKey('K1')
+
+    const first = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+    expect(first.relinquished).toEqual([])
+    expect(log).toHaveBeenCalledWith('[vault-pqc] spent copy not set aside:', 'database locked')
+    log.mockRestore()
     expect(w.localVaultPqcOutpoints()).toEqual([small])
+    wallet.record(first.txid)
+
+    relinquish.mockImplementation(realRelinquish)
+    const next = await depositToVaultPqc(w, ADMIN, 200_000)
+    const createSignature = jest.spyOn(w, 'createSignature')
+    yk.insertKey('K1')
+    const second = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+
+    // Index 0 never signs again: only the new deposit's index does.
+    expect(createSignature.mock.calls.map(([a]: any) => a.keyID)).toEqual([`${GENERATION}-${next.index}`])
+    expect(chain.tx(second.txid)!.inputs.map(i => i.sourceTransaction!.id('hex'))).toEqual([next.txid])
+    expect(second.unreachable).toEqual({ count: 1, satoshis: 300_000, keys: [] })
+    expect(second.relinquished).toEqual([small])
+    expect(w.localVaultPqcOutpoints()).toEqual([])
+  })
+
+  test('an earlier withdrawal whose inputs the wallet cannot show: refused before createAction', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    jest.spyOn(w, 'listActions').mockImplementation(async () => ({
+      actions: [
+        {
+          txid: 'dd'.repeat(32),
+          status: 'completed',
+          labels: ['vault', 'vault-withdraw', 'vault-pqc'],
+          inputs: [{ sourceOutpoint: `${'ee'.repeat(32)}.0`, sourceSatoshis: 1 }]
+        }
+      ],
+      totalActions: 1
+    }))
+    const create = jest.spyOn(w, 'createAction')
+    yk.insertKey('K1')
+
+    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({ code: 'no-transaction' })
+    expect(create).not.toHaveBeenCalled()
   })
 
   test('a larger foreign copy at the index of a real output: the first withdrawal sets it aside, the second spends the real one', async () => {
