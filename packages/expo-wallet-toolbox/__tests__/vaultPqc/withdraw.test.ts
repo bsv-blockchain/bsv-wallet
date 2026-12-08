@@ -85,7 +85,11 @@ import {
 import { computeVaultPqcMetaTag, verifyVaultPqcMetaTag } from '../../core/services/vaultPqc/metaAuthority'
 import { vaultPqcStore, type VaultPqcMeta } from '../../core/services/vaultPqc/store'
 import { PostQuantumWallet, VAULT_PQC_UNLOCK_LEN, wotsPlusSign } from '../../core/services/vaultPqc/template'
-import { resolveHeldVaultPqcWithdrawal, withdrawFromVaultPqc } from '../../core/services/vaultPqc/withdraw'
+import {
+  refillVaultPqcPool,
+  resolveHeldVaultPqcWithdrawal,
+  withdrawFromVaultPqc
+} from '../../core/services/vaultPqc/withdraw'
 
 const ADMIN = 'admin.test'
 const PRIMARY = Array.from({ length: 32 }, (_, k) => (k * 17 + 3) & 0xff)
@@ -533,6 +537,66 @@ describe('withdrawFromVaultPqc', () => {
     expect((await currentMeta()).pool[0].index).toBe(2)
   })
 
+  test('rethrows a reservation refusal from createAction: no abort, no retry, no signature', async () => {
+    await setupVault()
+    const { txid } = await depositToVaultPqc(w, ADMIN, 300_000)
+    const refusal = new Error(
+      `The inputs[0] parameter must be spendable output. output ${txid}:0 appears to have been spent (spendable=false). [WERR_INVALID_PARAMETER]`
+    )
+    const create = jest.spyOn(w, 'createAction').mockRejectedValue(refusal)
+    const listActions = jest.spyOn(w, 'listActions')
+    const abort = jest.spyOn(w, 'abortAction')
+    const createSignature = jest.spyOn(w, 'createSignature')
+    const sign = jest.spyOn(w, 'signAction')
+    const challenge = jest.spyOn(yk, 'otpChallenge')
+    yk.insertKey('K1')
+
+    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toBe(refusal)
+    expect(create).toHaveBeenCalledTimes(1)
+    // Only the held-spend scan listed actions; no all-label reservation scan.
+    for (const [args] of listActions.mock.calls as any[]) expect(args.labels).toEqual(['vault-pqc'])
+    expect(abort).not.toHaveBeenCalled()
+    expect(challenge).not.toHaveBeenCalled()
+    expect(createSignature).not.toHaveBeenCalled()
+    expect(wotsPlusSign).not.toHaveBeenCalled()
+    expect(sign).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    ['a non-final input sequence', (tx: Transaction) => (tx.inputs[0].sequence = 0xfffffffe)],
+    ['a lockTime', (tx: Transaction) => (tx.lockTime = 500_000)]
+  ])('refuses a signable transaction with %s before any signature', async (_what, mutate) => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 300_000)
+    const real = w.createAction.bind(w)
+    jest.spyOn(w, 'createAction').mockImplementation(async (args: any) => {
+      const result = await real(args)
+      if (!result.signableTransaction) return result
+      const tx = Transaction.fromAtomicBEEF(result.signableTransaction.tx)
+      mutate(tx)
+      return { signableTransaction: { ...result.signableTransaction, tx: tx.toAtomicBEEF() } }
+    })
+    const createSignature = jest.spyOn(w, 'createSignature')
+    const abort = jest.spyOn(w, 'abortAction')
+    yk.insertKey('K1')
+
+    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).rejects.toMatchObject({ code: 'no-transaction' })
+    expect(createSignature).not.toHaveBeenCalled()
+    expect(wotsPlusSign).not.toHaveBeenCalled()
+    expect(abort).toHaveBeenCalledWith({ reference: expect.any(String) }, ADMIN)
+  })
+
+  test('a partial withdrawal with an empty pool refuses with pqc-pool-empty before createAction', async () => {
+    await setupVault(1)
+    await depositToVaultPqc(w, ADMIN, 300_000)
+    expect((await currentMeta()).pool).toEqual([])
+    const create = jest.spyOn(w, 'createAction')
+    yk.insertKey('K1')
+
+    await expect(withdrawFromVaultPqc(w, ADMIN, 100_000, 'Withdraw')).rejects.toMatchObject({ code: 'pqc-pool-empty' })
+    expect(create).not.toHaveBeenCalled()
+  })
+
   test('refuses an amount above the balance and a bad amount before any tap', async () => {
     await setupVault()
     await depositToVaultPqc(w, ADMIN, 300_000)
@@ -713,5 +777,63 @@ describe('resolveHeldVaultPqcWithdrawal', () => {
       error: expect.objectContaining({ code: 'action-pending' })
     })
     expect(create).not.toHaveBeenCalled()
+  })
+})
+
+describe('refillVaultPqcPool', () => {
+  test('refills an empty pool to 20 entries contiguous from nextIndex', async () => {
+    await setupVault(3)
+    const token = vaultPqcStore.captureScopeToken()
+    for (let k = 0; k < 3; k++) await vaultPqcStore.takePoolEntry(token, await currentMeta(), tagger)
+    expect((await currentMeta()).pool).toEqual([])
+    const challenge = jest.spyOn(yk, 'otpChallenge')
+    yk.insertKey('K2')
+
+    expect(await refillVaultPqcPool(w, ADMIN, 'Refill')).toBe(20)
+
+    expect(challenge).toHaveBeenCalledTimes(1 + 20)
+    const meta = await currentMeta()
+    expect(meta.nextIndex).toBe(23)
+    expect(meta.pool.map(p => p.index)).toEqual([...Array(20).keys()].map(k => k + 3))
+    for (const entry of meta.pool) expect(entry.wotsPublicKeyHash).toBe(await wotsHashOf(entry.index))
+    expect(await verifyVaultPqcMetaTag(w as any, ADMIN, meta, scope, await vaultPqcStore.getMetaTag(token))).toBe(true)
+
+    // The refilled pool serves a partial withdrawal's remainder.
+    await depositToVaultPqc(w, ADMIN, 300_000)
+    yk.insertKey('K1')
+    await expect(withdrawFromVaultPqc(w, ADMIN, 100_000, 'Withdraw')).resolves.toMatchObject({ cappedInputs: 0 })
+  })
+
+  test('a key from another set is pqc-check-mismatch and nothing is added', async () => {
+    await setupVault(2)
+    const before = await currentMeta()
+    yk.insertKey('K3')
+
+    await expect(refillVaultPqcPool(w, ADMIN, 'Refill')).rejects.toMatchObject({ code: 'pqc-check-mismatch' })
+    expect(await currentMeta()).toEqual(before)
+  })
+
+  test('a full pool adds nothing, without a tap', async () => {
+    await setupVault(20)
+    const challenge = jest.spyOn(yk, 'otpChallenge')
+    yk.insertKey('K1')
+
+    expect(await refillVaultPqcPool(w, ADMIN, 'Refill')).toBe(0)
+    expect(challenge).not.toHaveBeenCalled()
+  })
+
+  test('refuses a meta whose authority tag does not verify, and the release gate', async () => {
+    await setupVault(2)
+    const token = vaultPqcStore.captureScopeToken()
+    const meta = await currentMeta()
+    await SecureStore.setItemAsync(token.storageKey, JSON.stringify({ ...meta, pool: [] }))
+    const challenge = jest.spyOn(yk, 'otpChallenge')
+    yk.insertKey('K1')
+
+    await expect(refillVaultPqcPool(w, ADMIN, 'Refill')).rejects.toMatchObject({ code: 'template-invalid' })
+    await expect(refillVaultPqcPool(w, ADMIN, 'Refill', { vaultEnabled: () => false })).rejects.toMatchObject({
+      code: 'not-released'
+    })
+    expect(challenge).not.toHaveBeenCalled()
   })
 })

@@ -19,18 +19,20 @@
  * One signature per WOTS+ key: every check that needs no m_i runs before
  * createAction (instructions, generation, the template, the ECDSA half of
  * each lock, one output per index), and a withdrawal refuses while a signed
- * Post-quantum spend is held (only a never-signed one is aborted), so a
- * reservation heal never aborts a spend whose WOTS+ signatures may have left
- * the device. Nothing is aborted once
- * signAction begins. A failure before signAction aborts the action; signatures
- * made for it never leave the device.
+ * Post-quantum spend is held (only a never-signed one is aborted). There is
+ * no R1Comb-style reservation heal (freeReservedInputs): it can abort a
+ * `failed` spend whose WOTS+ signatures already went to the broadcaster. A
+ * createAction refusal is rethrown unchanged, as R1Comb does when nothing
+ * could be freed; the caller resolves held spends with
+ * resolveHeldVaultPqcWithdrawal. Nothing is aborted once signAction begins.
+ * A failure before signAction aborts the action; signatures made for it never
+ * leave the device.
  *
  * Unlike R1Comb's P-256 OP_PUSH_TX script, the PostQuantumWallet lock puts no
  * condition on the preimage, so there is no pushTxDerCheck sequence retry.
  */
 import { Beef, Hash, LockingScript, Transaction, TransactionSignature, UnlockingScript, Utils } from '@bsv/sdk'
 import {
-  freeReservedInputs,
   VAULT_DEPOSIT_MIN,
   VAULT_HARD_MAX_INPUTS,
   VAULT_MAX_INPUTS,
@@ -55,7 +57,7 @@ import { verifyVaultPqcMetaTag, type HmacCapableWallet } from './metaAuthority'
 import { deriveVaultPqcMarkerScript } from './recovery'
 import { VAULT_PQC_POOL_SIZE } from './setup'
 import { vaultPqcStore, type VaultPqcMeta, type VaultPqcPoolEntry } from './store'
-import { withPqcTap } from './tap'
+import { withPqcTap, type PqcTap } from './tap'
 import { PostQuantumWallet, VAULT_PQC_LOCK_LEN, VAULT_PQC_UNLOCK_LEN, wotsPlusSign } from './template'
 import {
   BROADCAST_ACTION_STATUSES,
@@ -489,6 +491,72 @@ export async function resolveHeldVaultPqcWithdrawal(
   })
 }
 
+/** Salts for the indices that bring the pool back to VAULT_PQC_POOL_SIZE,
+ * contiguous from nextIndex. Derived before a tap so the tap only answers. */
+async function refillSaltsFor(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  meta: VaultPqcMeta
+): Promise<{ index: number; salt: string }[]> {
+  const salts: { index: number; salt: string }[] = []
+  for (let k = 0; k < VAULT_PQC_POOL_SIZE - meta.pool.length; k++) {
+    const index = meta.nextIndex + k
+    salts.push({ index, salt: Utils.toHex(await deriveSalt(w, admin, meta.vaultId, index)) })
+  }
+  return salts
+}
+
+/** In a tap: the WOTS+ public-key hash for each salt. Only the hash is kept. */
+async function answerRefill(tap: PqcTap, salts: { index: number; salt: string }[]): Promise<VaultPqcPoolEntry[]> {
+  const entries: VaultPqcPoolEntry[] = []
+  for (const { index, salt } of salts) {
+    const keys = wotsKeysFromM(await tap.challenge(salt))
+    keys.seed.fill(0)
+    keys.pubSeed.fill(0)
+    entries.push({ index, wotsPublicKeyHash: Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(keys.publicKey)) })
+  }
+  return entries
+}
+
+/**
+ * Refill the pool to VAULT_PQC_POOL_SIZE with one tap of any enrolled key
+ * (check value first). Gated as a Vault output is: release flag, mainnet,
+ * profile 0, and an authenticated meta. A full pool returns 0 without a tap.
+ * Returns the number of entries added.
+ */
+export async function refillVaultPqcPool(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  reason: string,
+  opts?: VaultTransferOptions
+): Promise<number> {
+  const token = vaultPqcStore.captureScopeToken()
+  return await withVaultMutation(async () => {
+    vaultPqcStore.assertScope(token)
+    requireReleased(opts, token, 'Post-quantum Vault pool refill')
+    const { meta, authentic } = await readPqcMeta(w, admin, token)
+    if (!authentic) {
+      throw new VaultError(
+        'template-invalid',
+        'Post-quantum Vault metadata could not be authenticated; recover the Vault before refilling'
+      )
+    }
+    if (meta.pool.length >= VAULT_PQC_POOL_SIZE) return 0
+    const salts = await refillSaltsFor(w, admin, meta)
+    vaultPqcStore.assertScope(token)
+    const entries = await withPqcTap(
+      reason,
+      meta.keys.map(k => k.serial),
+      meta.check,
+      meta.vaultId,
+      tap => answerRefill(tap, salts)
+    )
+    vaultPqcStore.assertScope(token)
+    await vaultPqcStore.addPoolEntries(token, entries, meta, vaultPqcMetaTagger(w, admin))
+    return entries.length
+  })
+}
+
 /** The PostQuantumWallet preimage for one input, checked against this
  * package's own SDK (the template links another @bsv/sdk copy). */
 function pqcPreimage(tx: Transaction, inputIndex: number, input: SelectedPqcOutput): number[] {
@@ -536,7 +604,6 @@ export async function withdrawFromVaultPqc(
     const { meta, authentic } = await readPqcMeta(w, admin, token)
     await repairHeldPqcSpends(w, admin, token)
     const sel = await selectVaultPqcInputs(w, admin, meta, amount, token)
-    const outpoints = sel.selected.map(o => o.outpoint)
     const want = amount === 'all' ? sel.acc : amount
     const remainder = sel.acc - want
     const tagger = vaultPqcMetaTagger(w, admin)
@@ -597,13 +664,8 @@ export async function withdrawFromVaultPqc(
       // Salts before the tap, so the tap only answers challenges.
       const salts: string[] = []
       for (const o of sel.selected) salts.push(Utils.toHex(await deriveSalt(w, admin, meta.vaultId, o.index)))
-      const refillSalts: { index: number; salt: string }[] = []
-      if (current && current.pool.length < REFILL_BELOW) {
-        for (let k = 0; k < VAULT_PQC_POOL_SIZE - current.pool.length; k++) {
-          const index = current.nextIndex + k
-          refillSalts.push({ index, salt: Utils.toHex(await deriveSalt(w, admin, meta.vaultId, index)) })
-        }
-      }
+      const refillSalts =
+        current && current.pool.length < REFILL_BELOW ? await refillSaltsFor(w, admin, current) : []
       vaultPqcStore.assertScope(token)
 
       // ── build ─────────────────────────────────────────────────────────
@@ -629,19 +691,10 @@ export async function withdrawFromVaultPqc(
         vaultPqcStore.assertScope(token)
         return result
       }
-      let created: CreateActionResult
-      try {
-        created = await createOnce()
-      } catch (e) {
-        if (actionCreated) throw e
-        // A reservation the action scan could not see (another label, a race)
-        // is freed and the build retried once, as R1Comb does.
-        vaultPqcStore.assertScope(token)
-        const freed = await freeReservedInputs(w, admin, e, outpoints, opts?.findSpendingReferences)
-        vaultPqcStore.assertScope(token)
-        if (freed === 0) throw e
-        created = await createOnce()
-      }
+      // No reservation heal: a refusal (an input still reserved by a held or
+      // failed spend) is rethrown as it is. Held spends are resolved with
+      // resolveHeldVaultPqcWithdrawal, never aborted here.
+      const created = await createOnce()
       if (!created.signableTransaction) {
         if (created.txid || created.tx) {
           throw new VaultError('no-transaction', 'createAction returned a signed transaction for vault inputs; refusing')
@@ -710,13 +763,17 @@ export async function withdrawFromVaultPqc(
               // Throws unless the wallet's signature verifies, so a bad signer
               // result never reaches the WOTS+ key.
               const ecdsaSignature = PostQuantumWallet.ecdsaChecksigSignature(der, preimage, ecdsaPublicKey)
-              const wotsSignature = wotsPlusSign(
-                Uint8Array.from(ecdsaSignature),
-                Uint8Array.from(keys.seed),
-                Uint8Array.from(keys.pubSeed)
-              )
-              keys.seed.fill(0)
-              keys.pubSeed.fill(0)
+              const seed = Uint8Array.from(keys.seed)
+              const pubSeed = Uint8Array.from(keys.pubSeed)
+              let wotsSignature: number[]
+              try {
+                wotsSignature = wotsPlusSign(Uint8Array.from(ecdsaSignature), seed, pubSeed)
+              } finally {
+                seed.fill(0)
+                pubSeed.fill(0)
+                keys.seed.fill(0)
+                keys.pubSeed.fill(0)
+              }
               const unlock = PostQuantumWallet.unlockingScript({
                 ecdsaSignature,
                 ecdsaPublicKey,
@@ -737,13 +794,7 @@ export async function withdrawFromVaultPqc(
             }
             derived.length = 0
           }
-          const refill: VaultPqcPoolEntry[] = []
-          for (const { index, salt } of refillSalts) {
-            const keys = wotsKeysFromM(await tap.challenge(salt))
-            keys.seed.fill(0)
-            keys.pubSeed.fill(0)
-            refill.push({ index, wotsPublicKeyHash: Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(keys.publicKey)) })
-          }
+          const refill = await answerRefill(tap, refillSalts)
           return { unlocks, refill }
         }
       )

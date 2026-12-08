@@ -22,7 +22,8 @@
  *   basket) and asserts the Post-quantum store scope.
  * - validateSignableSpendPlan takes the selected inputs, the explicit outputs
  *   and the unlock length (VAULT_PQC_UNLOCK_LEN) instead of an R1Comb
- *   selection, plan and R1C_UNLOCK_LEN.
+ *   selection, plan and R1C_UNLOCK_LEN, and also requires lockTime 0 and
+ *   final input sequences (no pushTxDerCheck sequence bumps here).
  * Keep the copies in step with transfers.ts when its originals change.
  */
 import { LockingScript, Transaction } from '@bsv/sdk'
@@ -402,8 +403,9 @@ export interface SignableSpendInput {
 }
 
 /**
- * Validate the wallet's proposed spend before any signature: exactly the
- * selected inputs with their authenticated sources, the explicit outputs
+ * Validate the wallet's proposed spend before any signature: lockTime 0 and
+ * every input sequence 0xffffffff (final, no relative or absolute lock),
+ * exactly the selected inputs with their authenticated sources, the explicit outputs
  * byte-exact at the leading indices, at most VAULT_MAX_IMPLICIT_CHANGE
  * standard P2PKH change outputs after them, and a fee under the safety
  * ceiling (unsigned size plus `unlockLen` per input).
@@ -424,6 +426,12 @@ export function validateSignableSpendPlan(
   }
   if (tx.inputs.length !== selectedByOutpoint.size) {
     throw new VaultError('no-transaction', 'Signable transaction changed the approved vault input set')
+  }
+  if (tx.lockTime !== 0) {
+    throw new VaultError('no-transaction', `Signable transaction has lockTime ${tx.lockTime}; expected 0`)
+  }
+  if (tx.inputs.some(input => (input.sequence ?? 0xffffffff) !== 0xffffffff)) {
+    throw new VaultError('no-transaction', 'Signable transaction has a non-final input sequence')
   }
 
   const seen = new Set<string>()
