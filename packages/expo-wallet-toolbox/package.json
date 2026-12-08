@@ -46,7 +46,7 @@
     "@bsv/message-box-client": "^2.7.0",
     "@bsv/react-native-localpay-transport": "*",
     "@bsv/sdk": "^4.0.1",
-    "@bsv/templates": "^2.2.0",
+    "@bsv/templates": ">=2.2.0",
     "@bsv/wallet-toolbox-mobile": "^2.15.1",
     "@bsv/webrtpay": "^0.2.3",
     "@expo/vector-icons": "^15.0.3",
