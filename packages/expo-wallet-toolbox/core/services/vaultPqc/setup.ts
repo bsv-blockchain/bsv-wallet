@@ -74,7 +74,7 @@ const RETRYABLE = new Set<string>([
 
 /** One tap of any key: its serial, its OTP slot state and whether it is in the
  * Post-quantum key registry. Writes nothing. */
-export async function previewPqcKey(): Promise<{ serial: string; slots: OtpSlotState; registered: boolean }> {
+export async function previewVaultPqcKey(): Promise<{ serial: string; slots: OtpSlotState; registered: boolean }> {
   requirePqcReleasedForActiveScope('Reading a Post-quantum Vault key')
   const { serial, slots } = await withPqcTap(
     'Hold your key to read it',

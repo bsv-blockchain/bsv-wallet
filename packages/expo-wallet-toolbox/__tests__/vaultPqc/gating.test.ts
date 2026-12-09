@@ -41,7 +41,7 @@ import * as SecureStore from 'expo-secure-store'
 import { configureToolbox, isVaultPqcAvailable, resetToolboxConfig } from '../../core/toolboxConfig'
 import { vaultStore } from '../../core/services/vault/vaultStore'
 import { vaultPqcStore } from '../../core/services/vaultPqc/store'
-import { previewPqcKey, setupVaultPqc } from '../../core/services/vaultPqc/setup'
+import { previewVaultPqcKey, setupVaultPqc } from '../../core/services/vaultPqc/setup'
 import { depositToVaultPqc, resolveHeldVaultPqcDeposit } from '../../core/services/vaultPqc/deposit'
 import {
   refillVaultPqcPool,
@@ -114,8 +114,8 @@ describe('entry points refuse with not-released while the flag is off', () => {
   it('setupVaultPqc', async () => {
     await expect(setupVaultPqc(w, 'admin', KEYS)).rejects.toMatchObject(notReleased)
   })
-  it('previewPqcKey', async () => {
-    await expect(previewPqcKey()).rejects.toMatchObject(notReleased)
+  it('previewVaultPqcKey', async () => {
+    await expect(previewVaultPqcKey()).rejects.toMatchObject(notReleased)
   })
   it('depositToVaultPqc', async () => {
     await expect(depositToVaultPqc(w, 'admin', 200_000)).rejects.toMatchObject(notReleased)
@@ -195,26 +195,87 @@ describe('wallet scope wiring', () => {
 })
 
 describe('exports', () => {
-  it('exposes the Post-quantum modules from core/index', () => {
+  const PUBLIC = [
+    'VAULT_PQC_ACTION_LABEL',
+    'VAULT_PQC_BASKET',
+    'VAULT_PQC_MAX_KEYS',
+    'VAULT_PQC_MIN_KEYS',
+    'VAULT_PQC_POOL_SIZE',
+    'VAULT_PQC_RECOVERY_GAP',
+    'depositToVaultPqc',
+    'forgetVaultPqcSetup',
+    'isVaultPqcAvailable',
+    // From vault/guard.ts (exported with `export *`): the guard's lock recognizer.
+    'isVaultPqcLockingScript',
+    'previewVaultPqcKey',
+    'refillVaultPqcPool',
+    'resolveHeldVaultPqcDeposit',
+    'resolveHeldVaultPqcWithdrawal',
+    'scanVaultPqc',
+    'setupVaultPqc',
+    'vaultPqcStoreReader',
+    'verifyRecoveredVaultPqc',
+    'withdrawFromVaultPqc'
+  ]
+
+  it('core/index exposes exactly the public Post-quantum API', () => {
+    for (const name of PUBLIC) expect([name, typeof (core as any)[name]]).not.toEqual([name, 'undefined'])
+    expect(
+      Object.keys(core)
+        .filter(name => /pqc/i.test(name))
+        .sort()
+    ).toEqual([...PUBLIC].sort())
+  })
+
+  it('keeps the internals out of core/index', () => {
     for (const name of [
       'vaultPqcStore',
       'vaultPqcSerialRegistry',
+      'isVaultPqcMeta',
       'PostQuantumWallet',
+      'wotsPlusPublicKey',
+      'wotsPlusSign',
+      'wotsPlusVerify',
       'deriveVaultId',
+      'deriveSalt',
+      'checkChallenge',
+      'ecdsaKeyId',
+      'markerKeyId',
+      'wotsKeysFromM',
+      'deriveEcdsaPublicKey',
+      'buildVaultPqcLock',
       'computeVaultPqcMetaTag',
+      'verifyVaultPqcMetaTag',
       'withPqcTap',
-      'setupVaultPqc',
       'previewPqcKey',
-      'depositToVaultPqc',
-      'resolveHeldVaultPqcDeposit',
-      'withdrawFromVaultPqc',
-      'resolveHeldVaultPqcWithdrawal',
-      'refillVaultPqcPool',
-      'scanVaultPqc',
-      'verifyRecoveredVaultPqc',
-      'isVaultPqcAvailable'
+      'findHighestGeneration',
+      'deriveVaultPqcMarkerScript',
+      'vaultPqcGenerationFunds',
+      'vaultPqcMetaTagger',
+      'buildVaultPqcPoolLock',
+      'requireNoHeldVaultPqcDeposit',
+      'vaultPqcRefillSaltsFor',
+      'vaultPqcAnswerRefill'
     ]) {
-      expect((core as any)[name]).toBeDefined()
+      expect([name, (core as any)[name]]).toEqual([name, undefined])
     }
+  })
+
+  it('the store reader reads and subscribes, and cannot write', async () => {
+    const reader = (core as any).vaultPqcStoreReader
+    expect(Object.keys(reader).sort()).toEqual(['getMeta', 'getScope', 'isEnrolled', 'onScopeChange'])
+    expect(await reader.isEnrolled()).toBe(false)
+    expect(await reader.getMeta()).toBeNull()
+    await vaultPqcStore.createMeta(vaultPqcStore.captureScopeToken(), META, async () => 'tag')
+    expect(await reader.isEnrolled()).toBe(true)
+    expect(await reader.getMeta()).toEqual(META)
+    expect(reader.getScope()).toMatchObject({ identityKey: IDENTITY, chain: 'main' })
+    const seen = jest.fn()
+    const off = reader.onScopeChange(seen)
+    vaultPqcStore.clearScope()
+    expect(seen).toHaveBeenCalledTimes(1)
+    off()
+    vaultPqcStore.configureScope(SCOPE)
+    expect(seen).toHaveBeenCalledTimes(1)
   })
 })

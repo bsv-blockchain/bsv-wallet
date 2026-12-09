@@ -67,7 +67,7 @@ import {
   VAULT_PQC_MARKER_PROTOCOL
 } from '../../core/services/vaultPqc/derive'
 import { PostQuantumWallet } from '../../core/services/vaultPqc/template'
-import { previewPqcKey, setupVaultPqc, type VaultPqcSetupEvent } from '../../core/services/vaultPqc/setup'
+import { previewVaultPqcKey, setupVaultPqc, type VaultPqcSetupEvent } from '../../core/services/vaultPqc/setup'
 import { findHighestGeneration } from '../../core/services/vaultPqc/recovery'
 import { VaultError } from '../../core/services/vault/types'
 
@@ -557,17 +557,17 @@ describe('setupVaultPqc over an earlier generation (funds check)', () => {
   })
 })
 
-describe('previewPqcKey', () => {
+describe('previewVaultPqcKey', () => {
   test('one tap of any key reads its slots and registry state', async () => {
     m.insertKey('Z')
-    expect(await previewPqcKey()).toEqual({
+    expect(await previewVaultPqcKey()).toEqual({
       serial: 'Z',
       slots: { slot1: { configured: false, touch: false }, slot2: { configured: false, touch: false } },
       registered: false
     })
     await vaultPqcSerialRegistry.record('Z')
     m.presetOtpSlots('Z', '01'.repeat(20), '02'.repeat(20))
-    expect(await previewPqcKey()).toMatchObject({ serial: 'Z', slots: { slot2: { configured: true } }, registered: true })
+    expect(await previewVaultPqcKey()).toMatchObject({ serial: 'Z', slots: { slot2: { configured: true } }, registered: true })
   })
 })
 

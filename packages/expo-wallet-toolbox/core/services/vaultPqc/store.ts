@@ -383,3 +383,12 @@ export const vaultPqcStore = {
     })
   }
 }
+
+/** The part of the store an app screen needs: read the record and follow
+ * scope changes. Everything that writes stays inside the toolbox. */
+export const vaultPqcStoreReader = {
+  getMeta: (): Promise<VaultPqcMeta | null> => vaultPqcStore.getMeta(),
+  isEnrolled: (): Promise<boolean> => vaultPqcStore.isEnrolled(),
+  getScope: (): VaultStoreScope | null => vaultPqcStore.getScope(),
+  onScopeChange: (cb: () => void): (() => void) => vaultPqcStore.onScopeChange(cb)
+}
