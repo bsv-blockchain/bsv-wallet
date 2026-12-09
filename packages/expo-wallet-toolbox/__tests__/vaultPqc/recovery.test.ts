@@ -185,6 +185,19 @@ function pqcLock(ecdsaHash: number[], wotsHashHex: string): LockingScript {
 
 const lookup = () => fakeChainLookup(chain)
 
+/** Three attempts with no real wait; `waits` records the delays asked for. */
+function instantRetry(): { attempts: number; delaysMs: number[]; sleep: (ms: number) => Promise<void>; waits: number[] } {
+  const waits: number[] = []
+  return {
+    attempts: 3,
+    delaysMs: [10, 20],
+    sleep: async ms => {
+      waits.push(ms)
+    },
+    waits
+  }
+}
+
 beforeEach(async () => {
   ;(SecureStore as any).__clear()
   await vaultPqcSerialRegistry.clearAll()
@@ -351,10 +364,17 @@ describe('scanVaultPqc', () => {
     }
     const internalize = jest.spyOn(w, 'internalizeAction')
 
-    const found = await scanVaultPqc(w, ADMIN, unsure, 'test')
+    const statusAsked = jest.spyOn(unsure, 'outputStatus')
+    const retry = instantRetry()
+
+    const found = await scanVaultPqc(w, ADMIN, unsure, 'test', undefined, retry)
 
     expect(found.outputs).toEqual([])
     expect(found.uncertainIndices).toEqual([0])
+    // The real row was asked three times before it made the index uncertain.
+    expect(statusAsked.mock.calls.filter(([o]) => o.txid === a.txid)).toHaveLength(3)
+    expect(retry.waits).toEqual([10, 20])
+    expect(found.indexReads).toEqual([{ index: 0, rows: 2, unreadable: 1 }])
     expect(found.highestIndex).toBe(0)
     expect(internalize).not.toHaveBeenCalled()
     expect(w.localVaultPqcOutpoints()).toEqual([])
@@ -392,10 +412,11 @@ describe('scanVaultPqc', () => {
         transactionForTxid: async txid => (txid === a.txid ? answer(copy) : base.transactionForTxid(txid))
       }
 
-      const found = await scanVaultPqc(w, ADMIN, unsure, 'test')
+      const found = await scanVaultPqc(w, ADMIN, unsure, 'test', undefined, instantRetry())
 
       expect(found.outputs).toEqual([])
       expect(found.uncertainIndices).toEqual([0])
+      expect(found.indexReads).toEqual([{ index: 0, rows: 2, unreadable: 1 }])
       expect(w.localVaultPqcOutpoints()).toEqual([])
     }
   )
@@ -414,6 +435,115 @@ describe('scanVaultPqc', () => {
     expect(found.uncertainIndices).toEqual([])
     expect(found.outputs.map(o => o.txid)).toEqual([a.txid, b.txid])
     expect(w.localVaultPqcOutpoints()).toEqual([`${a.txid}.0`, `${b.txid}.0`].sort())
+  })
+
+  test.each([
+    ['no transaction bytes', 'transactionForTxid'],
+    ['an unknown spend status', 'outputStatus']
+  ] as [string, 'transactionForTxid' | 'outputStatus'][])(
+    'a first answer of %s that is good on the second attempt does not make the index uncertain',
+    async (_name, method) => {
+      await setupVault()
+      const a = await depositToVaultPqc(w, ADMIN, 200_000)
+      await loseThePhone()
+      const base = lookup()
+      let failures = 1
+      const flaky: VaultChainLookup = {
+        ...base,
+        transactionForTxid: async txid =>
+          method === 'transactionForTxid' && failures-- > 0 ? null : base.transactionForTxid(txid),
+        outputStatus: async o => (method === 'outputStatus' && failures-- > 0 ? 'unknown' : base.outputStatus(o))
+      }
+      const retry = instantRetry()
+
+      const found = await scanVaultPqc(w, ADMIN, flaky, 'test', undefined, retry)
+
+      expect(found.uncertainIndices).toEqual([])
+      expect(found.outputs).toEqual([{ txid: a.txid, vout: 0, satoshis: 200_000, index: 0, verified: false }])
+      expect(found.indexReads).toEqual([{ index: 0, rows: 1, unreadable: 0 }])
+      expect(retry.waits).toEqual([10])
+      expect(w.localVaultPqcOutpoints()).toEqual([`${a.txid}.0`])
+    }
+  )
+
+  test('bytes that are wrong for good (malformed) are not asked for again', async () => {
+    await setupVault()
+    const a = await depositToVaultPqc(w, ADMIN, 200_000)
+    await loseThePhone()
+    const base = lookup()
+    const broken: VaultChainLookup = { ...base, transactionForTxid: jest.fn(async () => ({ beef: [1, 2, 3], confirmed: true })) }
+    const retry = instantRetry()
+
+    const found = await scanVaultPqc(w, ADMIN, broken, 'test', undefined, retry)
+
+    expect(found.uncertainIndices).toEqual([0])
+    expect(broken.transactionForTxid).toHaveBeenCalledTimes(1)
+    expect(retry.waits).toEqual([])
+    expect(a.txid).toBeDefined()
+  })
+
+  test('once an index is uncertain, its other unreadable rows get one attempt each', async () => {
+    await setupVault()
+    const a = await depositToVaultPqc(w, ADMIN, 200_000)
+    await loseThePhone()
+    const lock0 = chain.tx(a.txid)!.outputs[0].lockingScript
+    for (let k = 0; k < 3; k++) plantOnChain(lock0, await markerFor(1, 0), 300_000 + k)
+    const base = lookup()
+    const dead: VaultChainLookup = { ...base, transactionForTxid: jest.fn(async () => null) }
+    const retry = instantRetry()
+
+    const found = await scanVaultPqc(w, ADMIN, dead, 'test', undefined, retry)
+
+    expect(found.uncertainIndices).toEqual([0])
+    expect(found.indexReads).toEqual([{ index: 0, rows: 4, unreadable: 4 }])
+    // 3 attempts for the first row, then 1 for each of the other 3.
+    expect(dead.transactionForTxid).toHaveBeenCalledTimes(6)
+    expect(retry.waits).toEqual([10, 20])
+  })
+
+  test('an unconfirmed copy whose spend status is unknown is pending confirmation, not uncertain', async () => {
+    await setupVault()
+    const a = await depositToVaultPqc(w, ADMIN, 200_000)
+    await loseThePhone()
+    const pending = plantOnChain(chain.tx(a.txid)!.outputs[0].lockingScript, await markerFor(1, 0), 500_000)
+    chain.setConfirmed(pending, false)
+    const base = lookup()
+    const unsure: VaultChainLookup = {
+      ...base,
+      outputStatus: async o => (o.txid === pending ? 'unknown' : base.outputStatus(o))
+    }
+
+    const found = await scanVaultPqc(w, ADMIN, unsure, 'test', undefined, instantRetry())
+
+    expect(found.uncertainIndices).toEqual([])
+    expect(found.indexReads).toEqual([{ index: 0, rows: 2, unreadable: 0 }])
+    expect(found.problems).toEqual([{ index: 0, reason: 'pending confirmation' }])
+    expect(found.outputs).toEqual([{ txid: a.txid, vout: 0, satoshis: 200_000, index: 0, verified: false }])
+    expect(w.localVaultPqcOutpoints()).toEqual([`${a.txid}.0`])
+  })
+
+  test('the spent real transaction read as unconfirmed still counts as spent: a confirmed copy is not taken', async () => {
+    await setupVault()
+    const a = await depositToVaultPqc(w, ADMIN, 200_000)
+    yk.insertKey('K1')
+    await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+    await loseThePhone()
+    plantOnChain(chain.tx(a.txid)!.outputs[0].lockingScript, await markerFor(1, 0), 500_000)
+    const base = lookup()
+    // As the production lookup when its confirmations request fails: bytes, confirmed false.
+    const noConfirmations: VaultChainLookup = {
+      ...base,
+      transactionForTxid: async txid => {
+        const entry = await base.transactionForTxid(txid)
+        return entry && txid === a.txid ? { ...entry, confirmed: false } : entry
+      }
+    }
+
+    const found = await scanVaultPqc(w, ADMIN, noConfirmations, 'test', undefined, instantRetry())
+
+    expect(found.outputs).toEqual([])
+    expect(found.uncertainIndices).toEqual([])
+    expect(w.localVaultPqcOutpoints()).toEqual([])
   })
 
   test('a generation with markers only at index 3 is found', async () => {
@@ -502,11 +632,15 @@ describe('verifyRecoveredVaultPqc', () => {
     })
     yk.insertKey('K1')
 
-    const result = await verifyRecoveredVaultPqc(w, ADMIN, 'Check')
+    const result = await verifyRecoveredVaultPqc(w, ADMIN, 'Check', { scanRetry: instantRetry() })
 
     expect(result.outputs).toEqual([{ txid: a.txid, vout: 0, satoshis: 200_000, index: 0, verified: true }])
     expect(result.excluded).toEqual([])
     expect(result.uncertainIndices).toEqual([1])
+    expect(result.indexReads).toEqual([
+      { index: 0, rows: 1, unreadable: 0 },
+      { index: 1, rows: 2, unreadable: 1 }
+    ])
     expect(w.localVaultPqcOutpoints()).toEqual([`${a.txid}.0`])
     // Index 1 is used: the pool starts at 2.
     expect(result.meta.pool.map(p => p.index)).toEqual(Array.from({ length: 20 }, (_, k) => 2 + k))

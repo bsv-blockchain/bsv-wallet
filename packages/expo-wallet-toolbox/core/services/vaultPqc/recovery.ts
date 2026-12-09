@@ -33,6 +33,13 @@
  * signed) and reports it in `uncertainIndices` for a later scan. What a
  * stranger can plant (a foreign ECDSA half, an unconfirmed output) is not
  * uncertainty: it must not block real funds.
+ *
+ * A failed request is not yet uncertainty either: anyone can pay a marker
+ * address, and with many rows one rate-limited request per scan would keep a
+ * real index uncertain. A row's missing bytes or unknown spend status is
+ * asked again (VaultPqcScanRetry) and only a row that stays unreadable makes
+ * its index uncertain. `indexReads` gives the rows read and the rows that
+ * stayed unreadable per index.
  */
 import { Hash, P2PKH, PublicKey, Transaction, Utils } from '@bsv/sdk'
 import type { AppChain } from '../../config'
@@ -150,6 +157,74 @@ export interface VaultPqcScanResult {
   /** Indices where the lookup could not read a marker transaction or the
    * spend status of its vault output. Nothing is taken there; scan again. */
   uncertainIndices: number[]
+  /** Per index with marker rows: how many transactions pay its marker
+   * (`rows`) and how many of them stayed unreadable after every attempt
+   * (`unreadable`; above 0 exactly when the index is uncertain or spent with
+   * an unread row). Many rows at an uncertain index point to a flood of
+   * payments to its marker address. */
+  indexReads: VaultPqcIndexRead[]
+}
+
+export interface VaultPqcIndexRead {
+  index: number
+  rows: number
+  unreadable: number
+}
+
+/** How often and how patiently one row's lookup is asked before it makes its
+ * index uncertain. */
+export interface VaultPqcScanRetry {
+  /** Attempts per request, the first included. Default 3. */
+  attempts?: number
+  /** Wait before attempt 2, 3, …; the last entry repeats. Default 500, 1500. */
+  delaysMs?: number[]
+  /** For tests. Default: a timer. */
+  sleep?: (ms: number) => Promise<void>
+}
+
+const DEFAULT_SCAN_ATTEMPTS = 3
+const DEFAULT_SCAN_DELAYS_MS = [500, 1500]
+
+interface ResolvedRetry {
+  attempts: number
+  delaysMs: number[]
+  sleep: (ms: number) => Promise<void>
+}
+
+function resolveRetry(retry: VaultPqcScanRetry | undefined): ResolvedRetry {
+  const attempts = retry?.attempts ?? DEFAULT_SCAN_ATTEMPTS
+  return {
+    attempts: Number.isSafeInteger(attempts) && attempts >= 1 ? attempts : 1,
+    delaysMs: retry?.delaysMs ?? DEFAULT_SCAN_DELAYS_MS,
+    sleep: retry?.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)))
+  }
+}
+
+/** `ask` until `settled` accepts its answer, at most `retry.attempts` times
+ * with the backoff between. A throw counts as an unsettled answer; the last
+ * answer (or `fallback` after a throw) is returned either way. */
+async function askWithRetry<T>(
+  retry: ResolvedRetry,
+  ask: () => Promise<T>,
+  settled: (answer: T) => boolean,
+  fallback: T
+): Promise<{ answer: T; threw: boolean }> {
+  let answer = fallback
+  let threw = false
+  for (let attempt = 1; attempt <= retry.attempts; attempt++) {
+    if (attempt > 1 && retry.delaysMs.length > 0) {
+      await retry.sleep(retry.delaysMs[Math.min(attempt - 2, retry.delaysMs.length - 1)])
+    }
+    try {
+      answer = await ask()
+      threw = false
+    } catch {
+      answer = fallback
+      threw = true
+    }
+    if (!threw && settled(answer)) break
+  }
+  return { answer, threw }
 }
 
 interface ScannedOutput extends VaultPqcRecoveredOutput {
@@ -168,21 +243,30 @@ type Candidate =
   | { kind: 'problem'; reason: string; uncertain?: true }
 
 /** The vault output before index i's marker in one transaction, checked
- * without a tap. Never throws. */
+ * without a tap. Never throws. Missing bytes and an unknown spend status are
+ * asked again per `retry`; wrong bytes are final. */
 async function inspectCandidate(
   lookup: VaultChainLookup,
   txid: string,
   markerScriptHex: string,
   index: number,
-  ecdsaPublicKeyHashHex: string
+  ecdsaPublicKeyHashHex: string,
+  retry: ResolvedRetry
 ): Promise<Candidate> {
-  let entry: { beef: number[]; confirmed: boolean } | null
-  try {
-    entry = await lookup.transactionForTxid(txid)
-  } catch {
-    return { kind: 'problem', reason: 'chain lookup failed to fetch transaction bytes', uncertain: true }
+  const fetched = await askWithRetry<{ beef: number[]; confirmed: boolean } | null>(
+    retry,
+    () => lookup.transactionForTxid(txid),
+    answer => answer !== null,
+    null
+  )
+  const entry = fetched.answer
+  if (!entry) {
+    return {
+      kind: 'problem',
+      reason: fetched.threw ? 'chain lookup failed to fetch transaction bytes' : 'no transaction bytes available',
+      uncertain: true
+    }
   }
-  if (!entry) return { kind: 'problem', reason: 'no transaction bytes available', uncertain: true }
   let tx: Transaction
   try {
     tx = Transaction.fromAtomicBEEF(entry.beef)
@@ -219,17 +303,24 @@ async function inspectCandidate(
   }
   // Every deposit and remainder is at least VAULT_DEPOSIT_MIN; smaller is a copy or dust.
   if (vault.satoshis === undefined || vault.satoshis < VAULT_SCAN_MIN_SATS) return { kind: 'skip' }
-  let status: 'unspent' | 'spent' | 'unknown'
-  try {
-    status = await lookup.outputStatus({ txid, vout })
-  } catch {
-    status = 'unknown'
-  }
+  // Asked for an unconfirmed row too: the production lookup also answers
+  // `confirmed: false` when its confirmations request fails, so the spent
+  // real output can arrive here looking unconfirmed, and it must still count
+  // as spent. Only this wallet's lock with at least VAULT_SCAN_MIN_SATS gets
+  // this far, so a stranger cannot make these requests cheaply.
+  const { answer: status } = await askWithRetry<'unspent' | 'spent' | 'unknown'>(
+    retry,
+    () => lookup.outputStatus({ txid, vout }),
+    answer => answer !== 'unknown',
+    'unknown'
+  )
   if (status === 'spent') return { kind: 'spent' }
+  // Before the unknown status: anyone can publish an unconfirmed copy, and an
+  // unconfirmed output is never taken, so it does not make the index uncertain.
+  if (!entry.confirmed) return { kind: 'problem', reason: 'pending confirmation' }
   if (status === 'unknown') {
     return { kind: 'problem', reason: 'could not confirm the vault output is unspent', uncertain: true }
   }
-  if (!entry.confirmed) return { kind: 'problem', reason: 'pending confirmation' }
   return {
     kind: 'ready',
     beef: entry.beef,
@@ -269,8 +360,13 @@ async function scanCore(
   lookup: VaultChainLookup,
   chain: AppChain,
   gap: number,
-  token: VaultScopeToken
+  token: VaultScopeToken,
+  scanRetry?: VaultPqcScanRetry
 ): Promise<{ result: VaultPqcScanResult; scanned: ScannedOutput[] }> {
+  const retry = resolveRetry(scanRetry)
+  /** For the other rows of an index that is already uncertain: more attempts
+   * cannot clear it, and a flood of rows would multiply the waits. */
+  const oneAttempt: ResolvedRetry = { ...retry, attempts: 1 }
   if (!Number.isSafeInteger(gap) || gap < 1) {
     throw new VaultError('template-invalid', 'Vault recovery gap must be a positive integer')
   }
@@ -281,7 +377,10 @@ async function scanCore(
   vaultPqcStore.assertScope(token)
   const problems: VaultPqcScanResult['problems'] = []
   if (generation === 0) {
-    return { result: { generation, outputs: [], highestIndex: -1, problems, uncertainIndices: [] }, scanned: [] }
+    return {
+      result: { generation, outputs: [], highestIndex: -1, problems, uncertainIndices: [], indexReads: [] },
+      scanned: []
+    }
   }
 
   const ready: { output: ScannedOutput; beef: number[] }[] = []
@@ -290,6 +389,7 @@ async function scanCore(
   /** Indices with a marker transaction the lookup could not read or whose
    * spend status it could not give. */
   const uncertain = new Set<number>()
+  const indexReads: VaultPqcIndexRead[] = []
   let highestIndex = -1
   let consecutiveMisses = 0
   let consecutiveProblems = 0
@@ -343,12 +443,23 @@ async function scanCore(
       Hash.hash160(Utils.toArray(await deriveEcdsaPublicKey(w, admin, generation, i), 'hex') as number[])
     )
     vaultPqcStore.assertScope(token)
+    let unreadable = 0
     for (const txid of rows) {
-      const candidate = await inspectCandidate(lookup, txid, markerScriptHex, i, ecdsaHashHex)
+      const candidate = await inspectCandidate(
+        lookup,
+        txid,
+        markerScriptHex,
+        i,
+        ecdsaHashHex,
+        unreadable > 0 ? oneAttempt : retry
+      )
       vaultPqcStore.assertScope(token)
       if (candidate.kind === 'problem') {
         problems.push({ index: i, reason: candidate.reason })
-        if (candidate.uncertain) uncertain.add(i)
+        if (candidate.uncertain) {
+          uncertain.add(i)
+          unreadable++
+        }
       } else if (candidate.kind === 'spent') spentHere = true
       else if (candidate.kind === 'ready') {
         const outpoint = `${candidate.output.txid}.${candidate.output.vout}`
@@ -356,6 +467,7 @@ async function scanCore(
       }
     }
     if (spentHere) spentIndices.add(i)
+    if (rows.length > 0) indexReads.push({ index: i, rows: rows.length, unreadable })
     i++
   }
   // A spent index is settled: no later scan can change it.
@@ -451,7 +563,8 @@ async function scanCore(
       outputs: scanned.map(({ lockingScriptHex: _lock, ...o }) => o),
       highestIndex,
       problems,
-      uncertainIndices: [...uncertain].sort((a, b) => a - b)
+      uncertainIndices: [...uncertain].sort((a, b) => a - b),
+      indexReads
     },
     scanned
   }
@@ -468,10 +581,11 @@ export async function scanVaultPqc(
   admin: string,
   lookup: VaultChainLookup,
   chain: AppChain,
-  gap: number = VAULT_PQC_RECOVERY_GAP
+  gap: number = VAULT_PQC_RECOVERY_GAP,
+  retry?: VaultPqcScanRetry
 ): Promise<VaultPqcScanResult> {
   const token = vaultPqcStore.captureScopeToken()
-  return (await scanCore(w, admin, lookup, chain, gap, token)).result
+  return (await scanCore(w, admin, lookup, chain, gap, token, retry)).result
 }
 
 /**
@@ -493,7 +607,7 @@ export async function verifyRecoveredVaultPqc(
   w: VaultPqcDepositWallet,
   admin: string,
   reason: string,
-  opts?: Omit<PqcTapOptions, 'anyKey'> & { gap?: number }
+  opts?: Omit<PqcTapOptions, 'anyKey'> & { gap?: number; scanRetry?: VaultPqcScanRetry }
 ): Promise<{
   meta: VaultPqcMeta
   outputs: (VaultPqcRecoveredOutput & { verified: true })[]
@@ -502,14 +616,16 @@ export async function verifyRecoveredVaultPqc(
   /** Indices the scan could not read: nothing taken there, counted as used
    * in nextIndex. A later scanVaultPqc can find their outputs. */
   uncertainIndices: number[]
+  /** As VaultPqcScanResult.indexReads. */
+  indexReads: VaultPqcIndexRead[]
 }> {
-  const { gap = VAULT_PQC_RECOVERY_GAP, ...tapOpts } = opts ?? {}
+  const { gap = VAULT_PQC_RECOVERY_GAP, scanRetry, ...tapOpts } = opts ?? {}
   const token = vaultPqcStore.captureScopeToken()
   if ((await vaultPqcStore.getMeta(token)) !== null) {
     throw new VaultError('pqc-exists', 'This wallet already has a Post-quantum Vault')
   }
   const tagger = vaultPqcMetaTagger(w, admin)
-  const { result, scanned } = await scanCore(w, admin, getVaultChainLookup(token.chain), token.chain, gap, token)
+  const { result, scanned } = await scanCore(w, admin, getVaultChainLookup(token.chain), token.chain, gap, token, scanRetry)
   if (result.generation === 0 || scanned.length === 0) {
     throw new VaultError('vault-empty', 'No Post-quantum Vault output on chain to check a key against')
   }
@@ -582,6 +698,7 @@ export async function verifyRecoveredVaultPqc(
     meta,
     outputs: tapped.matched.map(o => ({ ...publicOf(o), verified: true as const })),
     excluded: tapped.mismatched.map(publicOf),
-    uncertainIndices: result.uncertainIndices
+    uncertainIndices: result.uncertainIndices,
+    indexReads: result.indexReads
   }
 }
