@@ -65,6 +65,7 @@ jest.mock('../../core/services/vaultPqc/template', () => {
   return { ...actual, wotsPlusSign: jest.fn(actual.wotsPlusSign) }
 })
 
+import { isVaultPqcAvailable } from '../../core/toolboxConfig'
 import * as SecureStore from 'expo-secure-store'
 import { Hash, LockingScript, P2PKH, PublicKey, Transaction, Utils } from '@bsv/sdk'
 import { setMockDriver } from '../../core/services/vault/driver'
@@ -214,6 +215,7 @@ async function plantOutput(i: number, lockHex: string, satoshis: number, generat
 }
 
 beforeEach(async () => {
+  ;(isVaultPqcAvailable as jest.Mock).mockReturnValue(true)
   ;(SecureStore as any).__clear()
   jest.clearAllMocks()
   chain = new FakeChain()
@@ -414,6 +416,42 @@ describe('withdrawFromVaultPqc', () => {
     for (const entry of meta.pool.slice(4)) expect(entry.wotsPublicKeyHash).toBe(await wotsHashOf(entry.index))
     const token = vaultPqcStore.captureScopeToken()
     expect(await verifyVaultPqcMetaTag(w as any, ADMIN, meta, scope, await vaultPqcStore.getMetaTag(token))).toBe(true)
+  })
+
+  describe('with the Post-quantum switch off and a Vault enrolled', () => {
+    test("withdraw 'all' succeeds, spends everything, and refills no pool", async () => {
+      await setupVault(6)
+      await depositToVaultPqc(w, ADMIN, 300_000)
+      await depositToVaultPqc(w, ADMIN, 200_000)
+      const poolBefore = (await currentMeta()).pool
+      expect(poolBefore).toHaveLength(4)
+      ;(isVaultPqcAvailable as jest.Mock).mockReturnValue(false)
+      const challenge = jest.spyOn(yk, 'otpChallenge')
+      const addEntries = jest.spyOn(vaultPqcStore, 'addPoolEntries')
+      const take = jest.spyOn(vaultPqcStore, 'takePoolEntry')
+      yk.insertKey('K2')
+
+      const result = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+
+      expect(result.txid).toMatch(/^[0-9a-f]{64}$/)
+      expect(w.localVaultPqcOutpoints()).toEqual([])
+      // The tap and the check value still run: the check and two inputs, no refill answers.
+      expect(challenge).toHaveBeenCalledTimes(1 + 2)
+      expect(addEntries).not.toHaveBeenCalled()
+      expect(take).not.toHaveBeenCalled()
+      expect((await currentMeta()).pool).toEqual(poolBefore)
+    })
+
+    test('a partial withdrawal refuses with not-released before createAction', async () => {
+      await setupVault()
+      await depositToVaultPqc(w, ADMIN, 300_000)
+      await depositToVaultPqc(w, ADMIN, 200_000)
+      ;(isVaultPqcAvailable as jest.Mock).mockReturnValue(false)
+      const create = jest.spyOn(w, 'createAction')
+      await expect(withdrawFromVaultPqc(w, ADMIN, 100_000, 'Withdraw')).rejects.toMatchObject({ code: 'not-released' })
+      expect(buildCalls(create)).toHaveLength(0)
+      expect(w.localVaultPqcOutpoints()).toHaveLength(2)
+    })
   })
 
   test('does not refill a pool of 5 or more', async () => {

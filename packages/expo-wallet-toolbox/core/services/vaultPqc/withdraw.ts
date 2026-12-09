@@ -52,6 +52,7 @@ import {
   vaultPqcMetaTagger,
   type VaultPqcDepositWallet
 } from './deposit'
+import { isVaultPqcAvailable } from '../../toolboxConfig'
 import { buildVaultPqcLock, deriveEcdsaPublicKey, deriveSalt, ecdsaKeyId, VAULT_PQC_KEY_PROTOCOL, wotsKeysFromM } from './derive'
 import { verifyVaultPqcMetaTag, type VaultPqcHmacWallet } from './metaAuthority'
 import { deriveVaultPqcMarkerScript } from './recovery'
@@ -694,7 +695,16 @@ export async function withdrawFromVaultPqc(
   const token = vaultPqcStore.captureScopeToken()
   return await withVaultMutation(async () => {
     vaultPqcStore.assertScope(token)
-    requirePqcReleased(token, 'Post-quantum Vault withdrawal')
+    // Switched off: only an enrolled Vault's withdraw-all stays open, so a rollback never
+    // strands funds. It creates no Vault output and takes no pool entry.
+    const pqcAvailable = isVaultPqcAvailable(token.chain, token.profileIndex ?? 0)
+    if (pqcAvailable) requirePqcReleased(token, 'Post-quantum Vault withdrawal')
+    else {
+      await requirePqcReleasedOrEnrolled(token, 'Post-quantum Vault withdrawal')
+      if (amount !== 'all') {
+        throw new VaultError('not-released', 'Only a full Post-quantum Vault withdrawal is available in this build')
+      }
+    }
     requireWithdrawalAmount(amount)
     // An offline user is never asked to present a key.
     await requireOnline(opts)
@@ -781,7 +791,7 @@ export async function withdrawFromVaultPqc(
         copySalts.push(Utils.toHex(await deriveSalt(w, admin, meta.vaultId, o.index)))
       }
       const refillSalts =
-        current && current.pool.length < REFILL_BELOW ? await vaultPqcRefillSaltsFor(w, admin, current) : []
+        pqcAvailable && current && current.pool.length < REFILL_BELOW ? await vaultPqcRefillSaltsFor(w, admin, current) : []
       vaultPqcStore.assertScope(token)
 
       // ── build ─────────────────────────────────────────────────────────
