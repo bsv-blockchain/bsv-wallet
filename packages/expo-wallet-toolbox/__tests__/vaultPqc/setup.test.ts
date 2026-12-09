@@ -109,7 +109,10 @@ async function walletLock(g: number, i: number, walletKey = wallet): Promise<Loc
     keyID: `${g}-${i}`,
     counterparty: 'self'
   })
-  const lock = new PostQuantumWallet().lock(Hash.hash160(Utils.toArray(publicKey, 'hex') as number[]), Array(20).fill(7))
+  const lock = new PostQuantumWallet().lock(
+    Hash.hash160(Utils.toArray(publicKey, 'hex') as number[]),
+    Array(20).fill(7)
+  )
   return LockingScript.fromBinary(lock.toBinary())
 }
 
@@ -520,10 +523,11 @@ describe('setupVaultPqc over an earlier generation (funds check)', () => {
     const second = await markerScript(1, 1)
     setVaultChainLookup({
       ...base,
-      markerHistory: async hex =>
-        hex === second
-          ? { status: 'unknown', reason: 'request-failed', txids: [] }
-          : { status: (await base.transactionsForLockingScript(hex)).length ? 'found' : 'none', txids: await base.transactionsForLockingScript(hex) }
+      markerHistory: async hex => {
+        if (hex === second) return { status: 'unknown', reason: 'request-failed', txids: [] }
+        const txids = await base.transactionsForLockingScript(hex)
+        return txids.length ? { status: 'found', txids } : { status: 'none' }
+      }
     } as VaultChainLookup)
     await expect(setup()).rejects.toMatchObject({ code: 'pqc-funds-at-risk', details: { outputs: 0, unclear: 1 } })
   })
@@ -567,7 +571,11 @@ describe('previewVaultPqcKey', () => {
     })
     await vaultPqcSerialRegistry.record('Z')
     m.presetOtpSlots('Z', '01'.repeat(20), '02'.repeat(20))
-    expect(await previewVaultPqcKey()).toMatchObject({ serial: 'Z', slots: { slot2: { configured: true } }, registered: true })
+    expect(await previewVaultPqcKey()).toMatchObject({
+      serial: 'Z',
+      slots: { slot2: { configured: true } },
+      registered: true
+    })
   })
 })
 

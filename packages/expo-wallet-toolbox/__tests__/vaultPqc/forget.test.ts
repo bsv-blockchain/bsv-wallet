@@ -320,7 +320,6 @@ describe('forgetVaultPqcSetup', () => {
   test('switched off: allowed when a record exists (even a corrupt one), refused when none does', async () => {
     ;(isVaultPqcAvailable as jest.Mock).mockReturnValue(false)
     await expect(forgetVaultPqcSetup(w, ADMIN)).rejects.toMatchObject({ code: 'not-released' })
-
     ;(isVaultPqcAvailable as jest.Mock).mockReturnValue(true)
     await setupVault()
     ;(isVaultPqcAvailable as jest.Mock).mockReturnValue(false)

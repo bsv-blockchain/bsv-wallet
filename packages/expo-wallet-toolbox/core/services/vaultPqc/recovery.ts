@@ -565,7 +565,16 @@ export async function vaultPqcGenerationFunds(
   token: VaultScopeToken,
   scanRetry?: VaultPqcScanRetry
 ): Promise<{ outputs: number; satoshis: number; unclear: number }> {
-  const scan = await scanGenerationOnChain(w, admin, lookup, chain, generation, VAULT_PQC_RECOVERY_GAP, token, scanRetry)
+  const scan = await scanGenerationOnChain(
+    w,
+    admin,
+    lookup,
+    chain,
+    generation,
+    VAULT_PQC_RECOVERY_GAP,
+    token,
+    scanRetry
+  )
   return {
     outputs: scan.kept.length,
     satoshis: scan.kept.reduce((sum, r) => sum + r.output.satoshis, 0),
@@ -733,7 +742,8 @@ export async function verifyRecoveredVaultPqc(
       throw new VaultError('pqc-exists', 'This wallet already has a Post-quantum Vault')
     }
     const tagger = vaultPqcMetaTagger(w, admin)
-    const { result, scanned } = await scanCore(w, admin, getVaultChainLookup(token.chain), token.chain, gap, token, scanRetry)
+    const lookup = getVaultChainLookup(token.chain)
+    const { result, scanned } = await scanCore(w, admin, lookup, token.chain, gap, token, scanRetry)
     if (result.generation === 0 || scanned.length === 0) {
       throw new VaultError('vault-empty', 'No Post-quantum Vault output on chain to check a key against')
     }

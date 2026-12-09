@@ -385,7 +385,10 @@ export const vaultPqcStore = {
 }
 
 /** The part of the store an app screen needs: read the record and follow
- * scope changes. Everything that writes stays inside the toolbox. */
+ * scope changes. Everything that writes stays inside the toolbox. `getMeta`
+ * and `isEnrolled` throw `template-invalid` on a corrupt record (the way out
+ * is forgetVaultPqcSetup); neither says whether the record's authority tag
+ * verifies. */
 export const vaultPqcStoreReader = {
   getMeta: (): Promise<VaultPqcMeta | null> => vaultPqcStore.getMeta(),
   isEnrolled: (): Promise<boolean> => vaultPqcStore.isEnrolled(),
