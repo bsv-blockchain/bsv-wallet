@@ -136,7 +136,7 @@ describe('entry points refuse with not-released while the flag is off', () => {
   })
 
   it('scanVaultPqc, resolvers: pass the gate when a meta already exists (unsticking funds)', async () => {
-    await vaultPqcStore.writeMeta(vaultPqcStore.captureScopeToken(), META, async () => 'tag')
+    await vaultPqcStore.createMeta(vaultPqcStore.captureScopeToken(), META, async () => 'tag')
     const scan = await scanVaultPqc(w, 'admin', {} as any, 'main').then(
       () => null,
       e => e
@@ -165,6 +165,23 @@ describe('wallet scope wiring', () => {
     clearVaultScopes()
     expect(vaultStore.getScope()).toBeNull()
     expect(vaultPqcStore.getScope()).toBeNull()
+  })
+
+  it('a throwing R1Comb scope listener never leaves the Post-quantum scope behind', () => {
+    const off = vaultStore.onScopeChange(() => {
+      throw new Error('listener failed')
+    })
+    try {
+      vaultPqcStore.clearScope()
+      expect(() => configureVaultScopes(SCOPE)).toThrow('listener failed')
+      expect(vaultPqcStore.getScope()).toMatchObject({ identityKey: IDENTITY, chain: 'main' })
+      const token = vaultPqcStore.captureScopeToken()
+      expect(() => clearVaultScopes()).toThrow('listener failed')
+      expect(vaultPqcStore.getScope()).toBeNull()
+      expect(() => vaultPqcStore.assertScope(token)).toThrow()
+    } finally {
+      off()
+    }
   })
 
   it('a wallet switch leaves no stale Post-quantum scope', () => {

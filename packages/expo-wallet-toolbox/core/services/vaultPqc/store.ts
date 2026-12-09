@@ -262,14 +262,6 @@ export const vaultPqcStore = {
     return (await this.getMeta()) !== null
   },
 
-  async writeMeta(token: VaultScopeToken, meta: VaultPqcMeta, tagger: VaultPqcMetaTagger): Promise<void> {
-    return enqueueMutation(async () => {
-      assertScope(token)
-      await writeMetaAndTag(token, meta, tagger)
-      for (const key of meta.keys) await vaultPqcSerialRegistry.record(key.serial)
-    })
-  },
-
   /**
    * Create-only write (setup and chain recovery): refuses with `pqc-exists`
    * when a meta is already stored, checked inside the mutation queue so a

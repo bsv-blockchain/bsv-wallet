@@ -134,7 +134,7 @@ async function setupVault(g = 1, poolSize = 5): Promise<VaultPqcMeta> {
     nextIndex: poolSize,
     pool
   }
-  await vaultPqcStore.writeMeta(vaultPqcStore.captureScopeToken(), meta, tagger)
+  await vaultPqcStore.createMeta(vaultPqcStore.captureScopeToken(), meta, tagger)
   return meta
 }
 
@@ -753,7 +753,7 @@ describe('verifyRecoveredVaultPqc', () => {
     jest.spyOn(yk, 'otpChallenge').mockImplementation(async (serial: string, hex: string) => {
       if (!written) {
         written = true
-        await vaultPqcStore.writeMeta(vaultPqcStore.captureScopeToken(), raced, tagger)
+        await vaultPqcStore.createMeta(vaultPqcStore.captureScopeToken(), raced, tagger)
       }
       return real(serial, hex)
     })

@@ -247,6 +247,30 @@ describe('setupVaultPqc', () => {
     expect(await vaultPqcStore.getMeta()).toBeNull()
   })
 
+  test('a failing endOtpEnrollment does not fail a setup whose keys are all written', async () => {
+    const end = jest.spyOn(m, 'endOtpEnrollment').mockImplementation(() => {
+      throw new Error('native end failed')
+    })
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))
+    expect(end).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith('[vault-pqc] endOtpEnrollment failed:', 'native end failed')
+    expect(await vaultPqcStore.getMeta()).toEqual(meta)
+    warn.mockRestore()
+  })
+
+  test('a failing endOtpEnrollment does not mask the error that ended setup', async () => {
+    m.presetOtpSlots('A', '01'.repeat(20), '02'.repeat(20))
+    jest.spyOn(m, 'endOtpEnrollment').mockImplementation(() => {
+      throw new Error('native end failed')
+    })
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    await expect(setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))).rejects.toMatchObject({
+      code: 'slot-occupied'
+    })
+    warn.mockRestore()
+  })
+
   test('a configured slot 2 with overwriteSlot2 is overwritten', async () => {
     m.presetOtpSlots('A', '01'.repeat(20), '02'.repeat(20))
     const meta = await setupVaultPqc(wallet, ADMIN, [key('A', true), key('B')], presentNextKey(m))
@@ -305,7 +329,7 @@ describe('setupVaultPqc', () => {
     const onProgress = async (e: VaultPqcSetupEvent) => {
       next(e)
       if (e.type === 'saving') {
-        await vaultPqcStore.writeMeta(vaultPqcStore.captureScopeToken(), raced, async () => 'tag')
+        await vaultPqcStore.createMeta(vaultPqcStore.captureScopeToken(), raced, async () => 'tag')
       }
     }
 

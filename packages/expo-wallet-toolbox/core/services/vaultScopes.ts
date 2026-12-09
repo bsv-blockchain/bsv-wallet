@@ -7,12 +7,20 @@
 import { vaultStore, type VaultStoreScope } from './vault/vaultStore'
 import { vaultPqcStore } from './vaultPqc/store'
 
+// try/finally: a store notifies its scope listeners inside configure/clear,
+// and a listener that throws must not leave the other store on the old scope.
 export function configureVaultScopes(scope: VaultStoreScope): void {
-  vaultStore.configureScope(scope)
-  vaultPqcStore.configureScope(scope)
+  try {
+    vaultStore.configureScope(scope)
+  } finally {
+    vaultPqcStore.configureScope(scope)
+  }
 }
 
 export function clearVaultScopes(): void {
-  vaultStore.clearScope()
-  vaultPqcStore.clearScope()
+  try {
+    vaultStore.clearScope()
+  } finally {
+    vaultPqcStore.clearScope()
+  }
 }

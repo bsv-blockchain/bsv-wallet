@@ -108,7 +108,7 @@ function makeMeta(): VaultPqcMeta {
 }
 
 async function seedMeta(meta: VaultPqcMeta = makeMeta()): Promise<void> {
-  await vaultPqcStore.writeMeta(vaultPqcStore.captureScopeToken(), meta, tagger)
+  await vaultPqcStore.createMeta(vaultPqcStore.captureScopeToken(), meta, tagger)
 }
 
 async function poolIndices(): Promise<number[]> {

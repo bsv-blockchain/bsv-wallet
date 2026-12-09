@@ -49,7 +49,9 @@ export async function withPqcTap<T>(
       const { serial } = await driver.getKeyInfo()
       session.assertCurrent()
       if (!anyKey && !enrolled.includes(serial)) {
-        throw new VaultError('pqc-not-enrolled', 'This key is not part of the Post-quantum Vault')
+        // R1Comb's code for a key outside the Vault's set. `pqc-not-enrolled`
+        // means only that no Post-quantum Vault (or scope) exists.
+        throw new VaultError('wrong-key', 'This key is not part of the Post-quantum Vault', undefined, { serial })
       }
       const challenge = async (hex32: string): Promise<string> => {
         if (!HEX64.test(hex32)) {

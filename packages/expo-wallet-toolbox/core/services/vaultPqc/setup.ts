@@ -56,7 +56,6 @@ const RETRYABLE = new Set<string>([
   'wrong-key',
   'serial-mismatch',
   'otp-verify-failed',
-  'pqc-not-enrolled',
   'key-already-enrolled'
 ])
 
@@ -201,7 +200,13 @@ export async function setupVaultPqc(
       }
     }
   } finally {
-    driver.endOtpEnrollment()
+    // Best effort: a failure to zero the native secret pair must not replace
+    // the error that ended setup, nor fail a setup whose keys are all written.
+    try {
+      driver.endOtpEnrollment()
+    } catch (err) {
+      console.warn('[vault-pqc] endOtpEnrollment failed:', (err as Error)?.message)
+    }
   }
 
   await onProgress?.({ type: 'saving' })

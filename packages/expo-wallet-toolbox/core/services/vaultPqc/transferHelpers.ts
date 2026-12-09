@@ -35,6 +35,7 @@ import {
   type VaultTransferOptions,
   type VaultWallet
 } from '../vault/transfers'
+import { VAULT_PQC_ACTION_LABEL } from '../vault/pqcLabel'
 import { VaultError } from '../vault/types'
 import type { VaultScopeToken } from '../vault/vaultStore'
 import { vaultPqcStore } from './store'
@@ -291,7 +292,10 @@ export async function scanVaultActions(
   let offset = 0
   for (;;) {
     vaultPqcStore.assertScope(scopeToken)
-    const page = await w.listActions({ labels: ['vault-pqc'], limit: pageSize, offset, ...details }, adminOriginator)
+    const page = await w.listActions(
+      { labels: [VAULT_PQC_ACTION_LABEL], limit: pageSize, offset, ...details },
+      adminOriginator
+    )
     vaultPqcStore.assertScope(scopeToken)
     const actions = page?.actions
     if (!Array.isArray(actions)) throw new VaultError('no-transaction', 'Vault action listing returned an invalid page')

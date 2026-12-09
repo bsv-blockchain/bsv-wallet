@@ -140,7 +140,7 @@ async function setupVault(poolSize = 20): Promise<VaultPqcMeta> {
     nextIndex: poolSize,
     pool
   }
-  await vaultPqcStore.writeMeta(vaultPqcStore.captureScopeToken(), meta, tagger)
+  await vaultPqcStore.createMeta(vaultPqcStore.captureScopeToken(), meta, tagger)
   return meta
 }
 

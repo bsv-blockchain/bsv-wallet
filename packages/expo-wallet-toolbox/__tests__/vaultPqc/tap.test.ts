@@ -57,13 +57,14 @@ describe('withPqcTap', () => {
     expect(work).not.toHaveBeenCalled()
   })
 
-  test('a key not in enrolled is pqc-not-enrolled; no challenge is sent', async () => {
+  test('a key not in enrolled is wrong-key with its serial; no challenge is sent', async () => {
     const m = mockWith({ C: [S1, S2] })
     m.insertKey('C')
     const spy = jest.spyOn(m, 'otpChallenge')
     const work = jest.fn(async () => 1)
     await expect(withPqcTap('Sign', ['A', 'B'], null, VAULT_ID, work)).rejects.toMatchObject({
-      code: 'pqc-not-enrolled'
+      code: 'wrong-key',
+      details: { serial: 'C' }
     })
     expect(work).not.toHaveBeenCalled()
     expect(spy).not.toHaveBeenCalled()

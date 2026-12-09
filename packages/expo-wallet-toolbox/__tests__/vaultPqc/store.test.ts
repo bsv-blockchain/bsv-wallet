@@ -71,7 +71,7 @@ describe('vaultPqcStore', () => {
   it('round-trips meta with a valid tag', async () => {
     const token = vaultPqcStore.captureScopeToken()
     const meta = makeMeta()
-    await vaultPqcStore.writeMeta(token, meta, tagger)
+    await vaultPqcStore.createMeta(token, meta, tagger)
     expect(await vaultPqcStore.getMeta(token)).toEqual(meta)
     expect(await vaultPqcStore.isEnrolled()).toBe(true)
     const tag = await SecureStore.getItemAsync(`vault_pqc_meta_authority_tag_v1_test_${IDENTITY}`)
@@ -99,7 +99,7 @@ describe('vaultPqcStore', () => {
 
   it('takes the lowest pool index and returns it', async () => {
     const token = vaultPqcStore.captureScopeToken()
-    await vaultPqcStore.writeMeta(
+    await vaultPqcStore.createMeta(
       token,
       makeMeta({ pool: [2, 0, 1].map(i => ({ index: i, wotsPublicKeyHash: h40(i) })) }),
       tagger
@@ -126,7 +126,7 @@ describe('vaultPqcStore', () => {
 
   it('rejects returning a duplicate or never-issued index', async () => {
     const token = vaultPqcStore.captureScopeToken()
-    await vaultPqcStore.writeMeta(token, makeMeta(), tagger)
+    await vaultPqcStore.createMeta(token, makeMeta(), tagger)
     const snap = (await vaultPqcStore.getMeta(token))!
     await expect(
       vaultPqcStore.returnPoolEntry(token, { index: 1, wotsPublicKeyHash: h40(1) }, snap, tagger)
@@ -138,7 +138,7 @@ describe('vaultPqcStore', () => {
 
   it('refuses to take or return when the stored meta differs from the authenticated snapshot', async () => {
     const token = vaultPqcStore.captureScopeToken()
-    await vaultPqcStore.writeMeta(token, makeMeta(), tagger)
+    await vaultPqcStore.createMeta(token, makeMeta(), tagger)
     const snap = (await vaultPqcStore.getMeta(token))!
     // A storage-only writer replaces the meta (and leaves the old tag).
     const forged = { ...snap, pool: [{ index: 0, wotsPublicKeyHash: h40(99) }, ...snap.pool.slice(1)] }
@@ -159,7 +159,7 @@ describe('vaultPqcStore', () => {
 
   it('throws pqc-pool-empty on an empty pool', async () => {
     const token = vaultPqcStore.captureScopeToken()
-    await vaultPqcStore.writeMeta(token, makeMeta({ pool: [] }), tagger)
+    await vaultPqcStore.createMeta(token, makeMeta({ pool: [] }), tagger)
     await expect(
       vaultPqcStore.takePoolEntry(token, (await vaultPqcStore.getMeta(token))!, tagger)
     ).rejects.toMatchObject({ code: 'pqc-pool-empty' })
@@ -167,7 +167,7 @@ describe('vaultPqcStore', () => {
 
   it('adds pool entries and moves nextIndex past them', async () => {
     const token = vaultPqcStore.captureScopeToken()
-    await vaultPqcStore.writeMeta(token, makeMeta(), tagger)
+    await vaultPqcStore.createMeta(token, makeMeta(), tagger)
     const returned = await vaultPqcStore.addPoolEntries(
       token,
       [3, 4].map(i => ({ index: i, wotsPublicKeyHash: h40(i) })),
@@ -186,7 +186,7 @@ describe('vaultPqcStore', () => {
 
   it('refuses to add pool entries when the stored meta differs from the snapshot', async () => {
     const token = vaultPqcStore.captureScopeToken()
-    await vaultPqcStore.writeMeta(token, makeMeta(), tagger)
+    await vaultPqcStore.createMeta(token, makeMeta(), tagger)
     const stale = makeMeta({ pool: [] })
     await expect(
       vaultPqcStore.addPoolEntries(token, [{ index: 3, wotsPublicKeyHash: h40(3) }], stale, tagger)
@@ -199,7 +199,7 @@ describe('vaultPqcStore', () => {
 
   it('rejects non-contiguous pool additions', async () => {
     const token = vaultPqcStore.captureScopeToken()
-    await vaultPqcStore.writeMeta(token, makeMeta(), tagger)
+    await vaultPqcStore.createMeta(token, makeMeta(), tagger)
     const e = (i: number) => ({ index: i, wotsPublicKeyHash: h40(i) })
     const snap = (await vaultPqcStore.getMeta(token))!
     await expect(vaultPqcStore.addPoolEntries(token, [e(4)], snap, tagger)).rejects.toMatchObject({
@@ -222,7 +222,7 @@ describe('vaultPqcStore', () => {
   it('leaves storage untouched when the tagger fails', async () => {
     const token = vaultPqcStore.captureScopeToken()
     const meta = makeMeta()
-    await vaultPqcStore.writeMeta(token, meta, tagger)
+    await vaultPqcStore.createMeta(token, meta, tagger)
     await expect(
       vaultPqcStore.takePoolEntry(token, (await vaultPqcStore.getMeta(token))!, async () =>
         Promise.reject(new Error('boom'))
@@ -234,7 +234,7 @@ describe('vaultPqcStore', () => {
   it('refuses a write after the scope changed', async () => {
     const token = vaultPqcStore.captureScopeToken()
     vaultPqcStore.configureScope({ ...SCOPE, chain: 'main' })
-    await expect(vaultPqcStore.writeMeta(token, makeMeta(), tagger)).rejects.toMatchObject({ code: 'scope-changed' })
+    await expect(vaultPqcStore.createMeta(token, makeMeta(), tagger)).rejects.toMatchObject({ code: 'scope-changed' })
     await expect(vaultPqcStore.takePoolEntry(token, makeMeta(), tagger)).rejects.toMatchObject({
       code: 'scope-changed'
     })
@@ -242,7 +242,7 @@ describe('vaultPqcStore', () => {
 
   it('serialises concurrent takes: one snapshot allows one take', async () => {
     const token = vaultPqcStore.captureScopeToken()
-    await vaultPqcStore.writeMeta(token, makeMeta(), tagger)
+    await vaultPqcStore.createMeta(token, makeMeta(), tagger)
     const snap = (await vaultPqcStore.getMeta(token))!
     const got = await Promise.allSettled([
       vaultPqcStore.takePoolEntry(token, snap, tagger),
@@ -259,9 +259,13 @@ describe('vaultPqcStore', () => {
     await expect(vaultPqcStore.getMeta()).rejects.toMatchObject({ code: 'template-invalid' })
   })
 
+  it('has no overwriting meta write: createMeta is the only way to store a new meta', () => {
+    expect('writeMeta' in vaultPqcStore).toBe(false)
+  })
+
   it('clear removes meta and tag', async () => {
     const token = vaultPqcStore.captureScopeToken()
-    await vaultPqcStore.writeMeta(token, makeMeta(), tagger)
+    await vaultPqcStore.createMeta(token, makeMeta(), tagger)
     await vaultPqcStore.clear(token)
     expect(await vaultPqcStore.getMeta(token)).toBeNull()
     expect(await vaultPqcStore.getMetaTag(token)).toBeNull()
@@ -284,7 +288,7 @@ describe('vaultPqcStore.createMeta', () => {
     await vaultPqcSerialRegistry.clearAll()
     const token = vaultPqcStore.captureScopeToken()
     const existing = makeMeta({ keys: [{ serial: 'K9', nickname: 'nine', enrolledAt: 9 }] })
-    await vaultPqcStore.writeMeta(token, existing, tagger)
+    await vaultPqcStore.createMeta(token, existing, tagger)
     const tag = await vaultPqcStore.getMetaTag(token)
     const t = jest.fn(tagger)
 

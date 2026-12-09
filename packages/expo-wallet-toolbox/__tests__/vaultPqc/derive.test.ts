@@ -86,6 +86,24 @@ describe('vault pqc derivation', () => {
     )
   })
 
+  // Fixed vectors: any change to a prefix, a hash or the WOTS+ parameters
+  // moves every lock, so funds already locked would not be found again.
+  it('pins seed, pubSeed, the WOTS+ public-key hash and the lock script hash for a fixed m', async () => {
+    expect(M_HEX).toBe('030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d14')
+    const { seed, pubSeed, publicKey } = wotsKeysFromM(M_HEX)
+    expect(Utils.toHex(seed)).toBe('b367e856d9ad431781d9653c2db2bba982be7a6f9da65da22fead23cb9394846')
+    expect(Utils.toHex(pubSeed)).toBe('d31c874e499d9f8e94afd4557f2f3a36696b9b2c9c2cb6ba076346088288f652')
+    expect(Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(publicKey))).toBe('6daed82e6682ddf72f1193ed4e5ea7372b03167f')
+    expect(Utils.toHex(Hash.hash160(publicKey))).toBe('6daed82e6682ddf72f1193ed4e5ea7372b03167f')
+    const ecdsaPk = await deriveEcdsaPublicKey(w, ADMIN, 1, 0)
+    expect(ecdsaPk).toBe('03aed6767ab73150c1faa35dc0f05c68f7b715b1a84b5e0afdfeeec4e3e3681db7')
+    const lock = buildVaultPqcLock(ecdsaPk, publicKey)
+    expect(Utils.toHex(Hash.sha256(lock.toBinary()))).toBe(
+      '2aad44ebde73f2984b3c51672251c4c5cdea5e294114cfd50d67256d419bebb5'
+    )
+    expect(Utils.toHex(Hash.hash160(lock.toBinary()))).toBe('5966947cbea1e6ef3e98e005076142a6cf6c3a7a')
+  })
+
   it('builds key ids', () => {
     expect(ecdsaKeyId(2, 7)).toBe('2-7')
     expect(markerKeyId('main', 2, 7)).toBe('main:2-7')
