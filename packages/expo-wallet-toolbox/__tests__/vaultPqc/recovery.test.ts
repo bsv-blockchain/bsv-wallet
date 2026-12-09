@@ -501,7 +501,7 @@ describe('scanVaultPqc', () => {
     expect(retry.waits).toEqual([10, 20])
   })
 
-  test('an unconfirmed copy whose spend status is unknown is pending confirmation, not uncertain', async () => {
+  test('an unconfirmed copy whose spend status stays unknown makes its index uncertain', async () => {
     await setupVault()
     const a = await depositToVaultPqc(w, ADMIN, 200_000)
     await loseThePhone()
@@ -515,11 +515,32 @@ describe('scanVaultPqc', () => {
 
     const found = await scanVaultPqc(w, ADMIN, unsure, 'test', undefined, instantRetry())
 
-    expect(found.uncertainIndices).toEqual([])
-    expect(found.indexReads).toEqual([{ index: 0, rows: 2, unreadable: 0 }])
-    expect(found.problems).toEqual([{ index: 0, reason: 'pending confirmation' }])
-    expect(found.outputs).toEqual([{ txid: a.txid, vout: 0, satoshis: 200_000, index: 0, verified: false }])
-    expect(w.localVaultPqcOutpoints()).toEqual([`${a.txid}.0`])
+    // Accepted residual: its status cannot be read, so the index stays blocked.
+    expect(found.uncertainIndices).toContain(0)
+  })
+
+  test('a genuine row with unreadable confirmations and unknown status makes the index uncertain, a confirmed copy is not taken', async () => {
+    await setupVault()
+    const a = await depositToVaultPqc(w, ADMIN, 200_000)
+    yk.insertKey('K1')
+    await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+    await loseThePhone()
+    plantOnChain(chain.tx(a.txid)!.outputs[0].lockingScript, await markerFor(1, 0), 500_000)
+    const base = lookup()
+    const unreadable: VaultChainLookup = {
+      ...base,
+      transactionForTxid: async txid => {
+        const entry = await base.transactionForTxid(txid)
+        return entry && txid === a.txid ? { ...entry, confirmed: false } : entry
+      },
+      outputStatus: async o => (o.txid === a.txid ? 'unknown' : base.outputStatus(o))
+    }
+
+    const found = await scanVaultPqc(w, ADMIN, unreadable, 'test', undefined, instantRetry())
+
+    expect(found.outputs).toEqual([])
+    expect(found.uncertainIndices).toEqual([0])
+    expect(w.localVaultPqcOutpoints()).toEqual([])
   })
 
   test('the spent real transaction read as unconfirmed still counts as spent: a confirmed copy is not taken', async () => {

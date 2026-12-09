@@ -317,12 +317,14 @@ async function inspectCandidate(
     'unknown'
   )
   if (status === 'spent') return { kind: 'spent' }
-  // Before the unknown status: anyone can publish an unconfirmed copy, and an
-  // unconfirmed output is never taken, so it does not make the index uncertain.
-  if (!entry.confirmed) return { kind: 'problem', reason: 'pending confirmation' }
+  // Unknown before unconfirmed: `confirmed: false` can mean unreadable, so an
+  // unconfirmed row whose status cannot be read may be the spent real output
+  // and the index must not take a confirmed copy. Accepted residual: an
+  // unconfirmed copy with an unreadable status blocks its index until it reads.
   if (status === 'unknown') {
     return { kind: 'problem', reason: 'could not confirm the vault output is unspent', uncertain: true }
   }
+  if (!entry.confirmed) return { kind: 'problem', reason: 'pending confirmation' }
   return {
     kind: 'ready',
     beef: entry.beef,
