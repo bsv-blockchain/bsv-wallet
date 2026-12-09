@@ -56,7 +56,8 @@ const DEPOSIT_LABELS = ['vault', 'vault-deposit', VAULT_PQC_ACTION_LABEL]
 export type VaultPqcDepositWallet = VaultWallet & PqcWallet
 
 /** R1Comb's resolution kinds, plus `aborted` for unsigned held deposits that
- * were aborted. `indices` are their pool indices, which stay used. */
+ * were aborted. `indices` are the pool indices of those the resolver could
+ * verify; they stay used. */
 export type VaultPqcDepositResolution = VaultDepositResolution | { kind: 'aborted'; indices: number[] }
 
 /** VaultWallet types createHmac/verifyHmac with a required originator; every
@@ -389,9 +390,18 @@ export async function depositToVaultPqc(
  *   sendWith): it is never aborted. Its exact signed bytes are released again
  *   with the same sendWith call, and its index stays used.
  * - More than one signed held deposit is ambiguous and is reported as failed.
- * - A held deposit this cannot verify is reported as failed (`action-pending`),
- *   before anything is aborted or sent, so it never reads as nothing-held while
- *   depositToVaultPqc still refuses because of it.
+ * - A signed held deposit this cannot verify (or any, when the stored meta is
+ *   missing, corrupt or unauthenticated) is reported as failed
+ *   (`action-pending`), before anything is aborted or sent, so it never reads
+ *   as nothing-held while depositToVaultPqc still refuses because of it.
+ * - A never-signed deposit is aborted even when this cannot verify it and
+ *   whatever state the meta is in: without a signature it cannot have reached
+ *   the network, the abort only frees its funding inputs, and nothing is
+ *   written to the pool (`indices` lists only the indices it could verify).
+ *   Otherwise such an action would block deposits, and forgetVaultPqcSetup,
+ *   with no way to clear it.
+ * - With nothing to do, a meta that cannot be authenticated is reported as
+ *   failed with its own error.
  * Never throws: a failure is `{ kind: 'failed', error }`.
  */
 export async function resolveHeldVaultPqcDeposit(
@@ -408,8 +418,16 @@ export async function resolveHeldVaultPqcDeposit(
   return await withVaultMutation(async () => {
     try {
       await requirePqcReleasedOrEnrolled(token, 'Resolving a Post-quantum Vault deposit')
-      const meta = await requireAuthenticatedPqcMeta(w, admin, token)
-      const unsigned: { reference: string; entry: VaultPqcPoolEntry }[] = []
+      let meta: VaultPqcMeta | null = null
+      let metaError: unknown
+      try {
+        meta = await requireAuthenticatedPqcMeta(w, admin, token)
+      } catch (error) {
+        if (error instanceof VaultError && error.code === 'scope-changed') throw error
+        metaError = error
+      }
+      vaultPqcStore.assertScope(token)
+      const unsigned: { reference: string; index?: number }[] = []
       const signed: { txid: string }[] = []
       let unrecognised = 0
       await scanVaultActions(
@@ -425,13 +443,12 @@ export async function resolveHeldVaultPqcDeposit(
         },
         async action => {
           if (!isPqcDepositAction(action) || !isHeld(action)) return
-          const entry = await heldPqcDepositEntry(w, admin, action, meta, token.chain)
-          if (!entry) {
-            unrecognised++
-            return
-          }
-          if (action.status === 'unsigned') unsigned.push({ reference: action.reference!, entry })
-          else signed.push({ txid: action.txid! })
+          const entry = meta ? await heldPqcDepositEntry(w, admin, action, meta, token.chain) : null
+          // Never signed (no txid): safe to abort, verified or not.
+          if (action.status === 'unsigned' && !action.txid && action.reference) {
+            unsigned.push({ reference: action.reference, index: entry?.index })
+          } else if (entry) signed.push({ txid: action.txid! })
+          else unrecognised++
         },
         token
       )
@@ -446,11 +463,11 @@ export async function resolveHeldVaultPqcDeposit(
       }
 
       const aborted: number[] = []
-      for (const { reference, entry } of unsigned) {
+      for (const { reference, index } of unsigned) {
         vaultPqcStore.assertScope(token)
         await w.abortAction({ reference }, admin)
         vaultPqcStore.assertScope(token)
-        aborted.push(entry.index)
+        if (index !== undefined) aborted.push(index)
       }
 
       if (signed.length === 1) {
@@ -466,6 +483,7 @@ export async function resolveHeldVaultPqcDeposit(
         return { kind: status === 'unproven' ? 'already-known' : 'broadcast' }
       }
       if (unsigned.length > 0) return { kind: 'aborted', indices: aborted }
+      if (!meta) throw metaError
       return { kind: 'nothing-held' }
     } catch (error) {
       return { kind: 'failed', error }

@@ -20,6 +20,7 @@ const SECURE_OPTIONS: SecureStore.SecureStoreOptions = {
 /** A Vault recovered from chain holds only the tapped key; setup enforces 2 to 5. */
 const MIN_KEYS = 1
 const MAX_KEYS = 5
+const SERIAL_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/
 
 export interface VaultPqcPoolEntry {
   index: number
@@ -135,7 +136,7 @@ function isKeyRecord(value: unknown): value is VaultPqcKeyRecord {
   if (Object.keys(k).some(n => n !== 'serial' && n !== 'nickname' && n !== 'enrolledAt')) return false
   return (
     typeof k.serial === 'string' &&
-    /^[A-Za-z0-9._:-]{1,64}$/.test(k.serial) &&
+    SERIAL_PATTERN.test(k.serial) &&
     typeof k.nickname === 'string' &&
     k.nickname.length <= 64 &&
     isSafeInt(k.enrolledAt, 0)
@@ -257,6 +258,32 @@ export const vaultPqcStore = {
     return (await SecureStore.getItemAsync(metaTagKey(token), SECURE_OPTIONS)) || null
   },
 
+  /**
+   * What is stored for the scope, read without validating it: a corrupt or
+   * forged record must still be found, so it can be forgotten. `stored` is
+   * true when a meta or a tag item exists. `serials` are the key serials a
+   * parseable record lists (none for a record that is not JSON).
+   */
+  async peekRecord(token: VaultScopeToken): Promise<{ stored: boolean; serials: string[] }> {
+    assertScope(token)
+    const raw = await SecureStore.getItemAsync(token.storageKey, SECURE_OPTIONS)
+    const tag = await SecureStore.getItemAsync(metaTagKey(token), SECURE_OPTIONS)
+    assertScope(token)
+    const serials = new Set<string>()
+    if (raw) {
+      try {
+        const keys: unknown = (JSON.parse(raw) as { keys?: unknown } | null)?.keys
+        for (const key of Array.isArray(keys) ? keys : []) {
+          const serial: unknown = (key as { serial?: unknown } | null)?.serial
+          if (typeof serial === 'string' && SERIAL_PATTERN.test(serial)) serials.add(serial)
+        }
+      } catch {
+        // Not JSON: nothing to read from it.
+      }
+    }
+    return { stored: Boolean(raw) || Boolean(tag), serials: [...serials] }
+  },
+
   /** True when a meta is on file for the active scope. Corrupt counts as enrolled-but-broken: it throws. */
   async isEnrolled(): Promise<boolean> {
     return (await this.getMeta()) !== null
@@ -345,7 +372,8 @@ export const vaultPqcStore = {
     })
   },
 
-  /** Forget the local setup of the scope: meta and tag. Does not touch the chain. */
+  /** Remove the scope's meta and tag. Does not touch the chain, the basket or
+   * the serial registry; callers use forgetVaultPqcSetup (forget.ts). */
   async clear(token: VaultScopeToken): Promise<void> {
     return enqueueMutation(async () => {
       assertScope(token)

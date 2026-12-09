@@ -136,13 +136,16 @@ export function requirePqcReleasedForActiveScope(what: string): void {
 
 /**
  * Gate for paths that only recover or unstick an existing Vault (the
- * resolvers and the recovery scan): allowed while the switch is off when a
- * Post-quantum meta already exists, so a build that is rolled back cannot
- * strand a held transaction or hide outputs. With no meta they refuse.
+ * resolvers, the recovery scan and forgetVaultPqcSetup): allowed while the
+ * switch is off when a Post-quantum record is already stored, so a build that
+ * is rolled back cannot strand a held transaction or hide outputs. With no
+ * record they refuse. The record is not validated here: a corrupt or
+ * unauthenticated one is exactly what these paths must still reach. This is a
+ * release gate, not an authority check; each path authenticates what it uses.
  */
 export async function requirePqcReleasedOrEnrolled(scopeToken: VaultScopeToken, what: string): Promise<void> {
   if (isVaultPqcAvailable(scopeToken.chain, scopeToken.profileIndex ?? 0)) return
-  if ((await vaultPqcStore.getMeta(scopeToken)) === null) {
+  if (!(await vaultPqcStore.peekRecord(scopeToken)).stored) {
     throw new VaultError('not-released', `${what} is switched off in this build`)
   }
 }

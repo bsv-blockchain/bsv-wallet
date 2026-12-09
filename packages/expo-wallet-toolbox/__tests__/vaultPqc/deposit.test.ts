@@ -107,6 +107,9 @@ function makeMeta(): VaultPqcMeta {
   }
 }
 
+const META_KEY = () => `vault_pqc_meta_v1_test_${scope.identityKey}`
+const TAG_KEY = () => `vault_pqc_meta_authority_tag_v1_test_${scope.identityKey}`
+
 async function seedMeta(meta: VaultPqcMeta = makeMeta()): Promise<void> {
   await vaultPqcStore.createMeta(vaultPqcStore.captureScopeToken(), meta, tagger)
 }
@@ -530,11 +533,11 @@ describe('resolveHeldVaultPqcDeposit', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
-  test('reports a held deposit it cannot verify as failed, not nothing-held', async () => {
+  test('reports a signed held deposit it cannot verify as failed, not nothing-held', async () => {
     await seedMeta()
     await takeIndexZero()
     // Index 0's instructions over index 1's lock: the ECDSA half is wrong.
-    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [await heldAction('unsigned', 0, 1)], totalActions: 1 })
+    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [await heldAction('nosend', 0, 1)], totalActions: 1 })
     const abort = jest.spyOn(w, 'abortAction')
     const create = jest.spyOn(w, 'createAction')
 
@@ -549,9 +552,88 @@ describe('resolveHeldVaultPqcDeposit', () => {
     await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'action-pending' })
   })
 
-  test('fails closed on a held deposit whose index is still in the pool', async () => {
+  // A never-signed deposit cannot have reached the network, so aborting it is
+  // safe whatever the record says. Without this, a held deposit the resolver
+  // cannot verify blocks deposits and forgetVaultPqcSetup for good.
+  test('aborts a never-signed held deposit it cannot verify, without a pool write', async () => {
     await seedMeta()
-    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [await heldAction('unsigned', 0)], totalActions: 1 })
+    await takeIndexZero()
+    const held = await heldAction('unsigned', 0, 1)
+    const listed = jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [held], totalActions: 1 })
+    const abort = jest.spyOn(w, 'abortAction')
+    const create = jest.spyOn(w, 'createAction')
+    const token = vaultPqcStore.captureScopeToken()
+    const before = await vaultPqcStore.getMeta(token)
+    const tagBefore = await vaultPqcStore.getMetaTag(token)
+
+    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toEqual({ kind: 'aborted', indices: [] })
+    expect(abort).toHaveBeenCalledWith({ reference: held.reference }, ADMIN)
+    expect(create).not.toHaveBeenCalled()
+    expect(await vaultPqcStore.getMeta(token)).toEqual(before)
+    expect(await vaultPqcStore.getMetaTag(token)).toBe(tagBefore)
+    listed.mockResolvedValue({ actions: [], totalActions: 0 })
+    expect((await depositToVaultPqc(w, ADMIN, 200_000)).index).toBe(1)
+  })
+
+  test('aborts a never-signed held deposit whose index is still in the pool, and leaves the pool alone', async () => {
+    await seedMeta()
+    const held = await heldAction('unsigned', 0)
+    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [held], totalActions: 1 })
+    const abort = jest.spyOn(w, 'abortAction')
+
+    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toEqual({ kind: 'aborted', indices: [] })
+    expect(abort).toHaveBeenCalledWith({ reference: held.reference }, ADMIN)
+    expect(await poolIndices()).toEqual([0, 1, 2])
+  })
+
+  test.each([
+    ['an unauthenticated meta', async () => SecureStore.setItemAsync(TAG_KEY(), 'stale-tag')],
+    ['a corrupt meta', async () => SecureStore.setItemAsync(META_KEY(), '{nope')]
+  ])('aborts a never-signed held deposit under %s', async (_name, damage) => {
+    await seedMeta()
+    await takeIndexZero()
+    await damage()
+    const held = await heldAction('unsigned', 0)
+    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [held], totalActions: 1 })
+    const abort = jest.spyOn(w, 'abortAction')
+    const stored = await SecureStore.getItemAsync(META_KEY())
+
+    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toEqual({ kind: 'aborted', indices: [] })
+    expect(abort).toHaveBeenCalledWith({ reference: held.reference }, ADMIN)
+    expect(await SecureStore.getItemAsync(META_KEY())).toBe(stored)
+  })
+
+  test('never aborts or sends a signed held deposit under an unauthenticated meta', async () => {
+    await seedMeta()
+    await takeIndexZero()
+    await SecureStore.setItemAsync(TAG_KEY(), 'stale-tag')
+    jest.spyOn(w, 'listActions').mockResolvedValue({
+      actions: [await heldAction('nosend', 0), await heldAction('unsigned', 1)],
+      totalActions: 2
+    })
+    const abort = jest.spyOn(w, 'abortAction')
+    const create = jest.spyOn(w, 'createAction')
+
+    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toMatchObject({
+      kind: 'failed',
+      error: expect.objectContaining({ code: 'action-pending' })
+    })
+    expect(abort).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  test('with nothing held, an unauthenticated meta is still reported', async () => {
+    await seedMeta()
+    await SecureStore.setItemAsync(TAG_KEY(), 'stale-tag')
+    expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toMatchObject({
+      kind: 'failed',
+      error: expect.objectContaining({ code: 'template-invalid' })
+    })
+  })
+
+  test('fails closed on a signed held deposit whose index is still in the pool', async () => {
+    await seedMeta()
+    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [await heldAction('nosend', 0)], totalActions: 1 })
     const abort = jest.spyOn(w, 'abortAction')
 
     expect(await resolveHeldVaultPqcDeposit(w, ADMIN)).toMatchObject({
