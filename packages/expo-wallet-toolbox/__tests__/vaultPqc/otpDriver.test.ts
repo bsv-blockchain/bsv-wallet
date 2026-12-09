@@ -91,7 +91,11 @@ describe('native adapter OTP', () => {
   const load = (native: Record<string, unknown> | null) => {
     let out: ReturnType<typeof getVaultOtpDriver> = null
     jest.isolateModules(() => {
-      jest.doMock('react-native-yubikey', () => ({ getYubiKeyPiv: () => native }), { virtual: true })
+      // Not `{ virtual: true }`: react-native-yubikey resolves, so a virtual
+      // mock gets a different module ID from driver.ts's require of it. Jest
+      // caches that ID per worker, so after any file that loaded the real
+      // module (vault/driver.test.ts, vaultPqc/tap.test.ts) the mock was missed.
+      jest.doMock('react-native-yubikey', () => ({ getYubiKeyPiv: () => native }))
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const d = require('../../core/services/vault/driver')
       d.setMockDriver(null)
