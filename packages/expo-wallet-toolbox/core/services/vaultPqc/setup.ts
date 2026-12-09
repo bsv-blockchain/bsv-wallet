@@ -13,7 +13,7 @@ import { getVaultChainLookup } from '../vault/markerLookup'
 import { VaultError } from '../vault/types'
 import { checkChallenge, deriveSalt, deriveVaultId, wotsKeysFromM, type PqcWallet } from './derive'
 import { computeVaultPqcMetaTag, type VaultPqcHmacWallet } from './metaAuthority'
-import { findHighestGeneration } from './recovery'
+import { findHighestGeneration, vaultPqcGenerationFunds, type VaultPqcScanRetry } from './recovery'
 import { vaultPqcSerialRegistry } from './serialRegistry'
 import { vaultPqcStore, type VaultPqcKeyRecord, type VaultPqcMeta, type VaultPqcPoolEntry } from './store'
 import { withPqcTap } from './tap'
@@ -47,6 +47,19 @@ export type VaultPqcSetupEvent =
   | { type: 'saving' }
 
 export type VaultPqcSetupProgress = (event: VaultPqcSetupEvent) => unknown
+
+export interface VaultPqcSetupOptions {
+  /**
+   * The owner accepts that outputs of the wallet's latest Post-quantum Vault
+   * generation on chain can never be spent again. Only exactly `true` counts.
+   * Without it, setup refuses (`pqc-funds-at-risk`) when that generation shows
+   * an unspent output or an index the lookup could not settle: writing a new
+   * OTP secret to its keys destroys the only way to spend it.
+   */
+  acknowledgeFundsLoss?: boolean
+  /** Lookup retries of the funds check, as for scanVaultPqc. */
+  scanRetry?: VaultPqcScanRetry
+}
 
 /** Tap failures a new tap can fix. */
 const RETRYABLE = new Set<string>([
@@ -96,16 +109,20 @@ function validateKeys(keys: readonly VaultPqcSetupKey[]): void {
 
 /**
  * Create the wallet's Post-quantum Vault with 2 to 5 keys. Refuses before any
- * tap when a Post-quantum Vault exists (`pqc-exists`) or a serial is in the
- * registry (`key-already-enrolled`). In a key's first tap, a configured slot 2
- * without `overwriteSlot2` is refused (`slot-occupied`) before that key is
- * written.
+ * tap when a Post-quantum Vault exists (`pqc-exists`), a serial is in the
+ * registry (`key-already-enrolled`), or the chain shows an earlier
+ * Post-quantum Vault of this wallet that may still hold funds
+ * (`pqc-funds-at-risk`, see VaultPqcSetupOptions.acknowledgeFundsLoss): the
+ * app should offer recovery (scanVaultPqc, verifyRecoveredVaultPqc) instead.
+ * In a key's first tap, a configured slot 2 without `overwriteSlot2` is
+ * refused (`slot-occupied`) before that key is written.
  */
 export async function setupVaultPqc(
   w: PqcWallet & VaultPqcHmacWallet,
   admin: string,
   keys: VaultPqcSetupKey[],
-  onProgress?: VaultPqcSetupProgress
+  onProgress?: VaultPqcSetupProgress,
+  opts?: VaultPqcSetupOptions
 ): Promise<VaultPqcMeta> {
   validateKeys(keys)
   const token = vaultPqcStore.captureScopeToken()
@@ -123,8 +140,26 @@ export async function setupVaultPqc(
   const driver = getVaultOtpDriver()
   if (!driver) throw new VaultError('unsupported-platform', 'This device cannot write a key one-time password')
 
-  const generation = (await findHighestGeneration(w, admin, getVaultChainLookup(token.chain), token.chain)) + 1
+  const lookup = getVaultChainLookup(token.chain)
+  const previous = await findHighestGeneration(w, admin, lookup, token.chain)
   vaultPqcStore.assertScope(token)
+  // A phone restored from the recovery phrase has no meta, so nothing above
+  // stops a setup over a funded Vault, and `overwriteSlot2` waives the slot
+  // check. The chain is the only witness: no tap is needed to see that the
+  // latest generation still holds outputs locked to this wallet's keys.
+  if (previous > 0 && opts?.acknowledgeFundsLoss !== true) {
+    const funds = await vaultPqcGenerationFunds(w, admin, lookup, token.chain, previous, token, opts?.scanRetry)
+    vaultPqcStore.assertScope(token)
+    if (funds.outputs > 0 || funds.unclear > 0) {
+      throw new VaultError(
+        'pqc-funds-at-risk',
+        'An earlier Post-quantum Vault of this wallet may still hold funds; recover it instead of setting up a new one',
+        undefined,
+        { generation: previous, ...funds }
+      )
+    }
+  }
+  const generation = previous + 1
   const vaultId = await deriveVaultId(w, admin, generation)
   const checkC = checkChallenge(vaultId)
   const salts: string[] = []

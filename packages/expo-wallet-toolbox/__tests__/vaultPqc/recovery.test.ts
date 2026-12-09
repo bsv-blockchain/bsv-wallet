@@ -88,6 +88,7 @@ import { scanVaultPqc, verifyRecoveredVaultPqc } from '../../core/services/vault
 import { vaultPqcSerialRegistry } from '../../core/services/vaultPqc/serialRegistry'
 import { vaultPqcStore, type VaultPqcMeta } from '../../core/services/vaultPqc/store'
 import { PostQuantumWallet } from '../../core/services/vaultPqc/template'
+import { withVaultMutation } from '../../core/services/vaultPqc/transferHelpers'
 import { withdrawFromVaultPqc } from '../../core/services/vaultPqc/withdraw'
 
 const ADMIN = 'admin.test'
@@ -772,5 +773,86 @@ describe('verifyRecoveredVaultPqc', () => {
 
     await expect(verifyRecoveredVaultPqc(w, ADMIN, 'Check')).rejects.toMatchObject({ code: 'vault-empty' })
     expect(await vaultPqcStore.getMeta()).toBeNull()
+  })
+})
+
+describe('serialised with the other Post-quantum operations', () => {
+  /** Lets a test hold a wallet call open until it says so. */
+  function gate(): { opened: Promise<void>; open: () => void } {
+    let open!: () => void
+    const opened = new Promise<void>(resolve => {
+      open = resolve
+    })
+    return { opened, open }
+  }
+  const settle = () => new Promise(resolve => setTimeout(resolve, 20))
+
+  test('a scan started during a withdrawal reads and changes nothing until the withdrawal is done', async () => {
+    await setupVault()
+    const deposit = await depositToVaultPqc(w, ADMIN, 200_000)
+    const order: string[] = []
+    const hold = gate()
+    const realCreate = w.createAction.bind(w)
+    jest.spyOn(w, 'createAction').mockImplementation(async (args: any) => {
+      if (!args?.options?.sendWith && !order.includes('withdrawal builds')) {
+        order.push('withdrawal builds')
+        await hold.opened
+      }
+      return realCreate(args)
+    })
+    const chainLookup = lookup()
+    const history = jest.spyOn(chainLookup, 'transactionsForLockingScript').mockImplementation(async hex => {
+      if (!order.includes('scan reads the chain')) order.push('scan reads the chain')
+      return chain.txidsForScript(hex)
+    })
+    const internalize = jest.spyOn(w, 'internalizeAction')
+
+    yk.insertKey('K1')
+    const withdrawal = withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw').then(r => {
+      order.push('withdrawal done')
+      return r
+    })
+    while (!order.includes('withdrawal builds')) await settle()
+    const scan = scanVaultPqc(w, ADMIN, chainLookup, 'test')
+    await settle()
+    expect(history).not.toHaveBeenCalled()
+    expect(order).toEqual(['withdrawal builds'])
+
+    hold.open()
+    await withdrawal
+    const found = await scan
+    expect(order).toEqual(['withdrawal builds', 'withdrawal done', 'scan reads the chain'])
+    // The scan saw the chain after the spend: the spent deposit is not put back.
+    expect(found.outputs).toEqual([])
+    expect(internalize).not.toHaveBeenCalled()
+    expect(w.localVaultPqcOutpoints()).not.toContain(`${deposit.txid}.0`)
+  })
+
+  test('a verify started during another Post-quantum operation waits for it', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 200_000)
+    await loseThePhone()
+    const hold = gate()
+    const other = withVaultMutation(async () => {
+      await hold.opened
+    })
+    const chainLookup = lookup()
+    const reads = jest.spyOn(chainLookup, 'transactionsForLockingScript')
+    setVaultChainLookup(chainLookup)
+    const tap = jest.spyOn(yk, 'otpChallenge')
+    ;(SecureStore.getItemAsync as jest.Mock).mockClear()
+
+    yk.insertKey('K1')
+    const verify = verifyRecoveredVaultPqc(w, ADMIN, 'Check')
+    await settle()
+    expect(SecureStore.getItemAsync).not.toHaveBeenCalled()
+    expect(reads).not.toHaveBeenCalled()
+    expect(tap).not.toHaveBeenCalled()
+
+    hold.open()
+    await other
+    const result = await verify
+    expect(result.outputs.map(o => o.index)).toEqual([0])
+    expect(reads).toHaveBeenCalled()
   })
 })

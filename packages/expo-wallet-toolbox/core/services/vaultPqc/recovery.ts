@@ -68,7 +68,12 @@ import {
 import { vaultPqcStore, type VaultPqcMeta } from './store'
 import { withPqcTap, type PqcTapOptions } from './tap'
 import { PostQuantumWallet, VAULT_PQC_LOCK_LEN } from './template'
-import { requirePqcReleased, requirePqcReleasedOrEnrolled, scanVaultOutputPages } from './transferHelpers'
+import {
+  requirePqcReleased,
+  requirePqcReleasedOrEnrolled,
+  scanVaultOutputPages,
+  withVaultMutation
+} from './transferHelpers'
 import { vaultPqcAnswerRefill, vaultPqcRefillSaltsFor } from './withdraw'
 
 /** Backstop against a lookup that answers "found" for every script. */
@@ -241,8 +246,9 @@ type Candidate =
   /** This wallet's lock at this index, already spent: its WOTS+ key has signed. */
   | { kind: 'spent' }
   /** `uncertain`: the lookup failed, so this could be a spent output of this
-   * wallet's lock. Not set for what a stranger can plant. */
-  | { kind: 'problem'; reason: string; uncertain?: true }
+   * wallet's lock. Not set for what a stranger can plant. `pending`: this
+   * wallet's lock, unspent, waiting for its confirmation. */
+  | { kind: 'problem'; reason: string; uncertain?: true; pending?: true }
 
 /** The vault output before index i's marker in one transaction, checked
  * without a tap. Never throws. Missing bytes and an unknown spend status are
@@ -324,7 +330,7 @@ async function inspectCandidate(
   if (status === 'unknown') {
     return { kind: 'problem', reason: 'could not confirm the vault output is unspent', uncertain: true }
   }
-  if (!entry.confirmed) return { kind: 'problem', reason: 'pending confirmation' }
+  if (!entry.confirmed) return { kind: 'problem', reason: 'pending confirmation', pending: true }
   return {
     kind: 'ready',
     beef: entry.beef,
@@ -358,15 +364,33 @@ async function knownBasketOutpoints(
   return known
 }
 
-async function scanCore(
-  w: VaultPqcDepositWallet,
+/** What the chain shows for one generation, read without a tap and without
+ * touching the wallet's basket. */
+interface GenerationChainScan {
+  /** The outputs to take: unspent, confirmed, one per lock and index. */
+  kept: { output: ScannedOutput; beef: number[] }[]
+  highestIndex: number
+  problems: VaultPqcScanResult['problems']
+  uncertainIndices: number[]
+  indexReads: VaultPqcIndexRead[]
+  /** Indices with an output of this wallet's lock that waits for its confirmation. */
+  pendingIndices: number[]
+  /** Indices whose marker key or marker history could not be read at all. */
+  unreadIndices: number[]
+}
+
+/** Scan generation `generation` (1 or above) on chain. Needs only the
+ * wallet's public keys; writes nothing. */
+async function scanGenerationOnChain(
+  w: PqcWallet,
   admin: string,
   lookup: VaultChainLookup,
   chain: AppChain,
+  generation: number,
   gap: number,
   token: VaultScopeToken,
   scanRetry?: VaultPqcScanRetry
-): Promise<{ result: VaultPqcScanResult; scanned: ScannedOutput[] }> {
+): Promise<GenerationChainScan> {
   const retry = resolveRetry(scanRetry)
   /** For the other rows of an index that is already uncertain: more attempts
    * cannot clear it, and a flood of rows would multiply the waits. */
@@ -377,15 +401,9 @@ async function scanCore(
   if (token.chain !== chain) {
     throw new VaultError('scope-changed', 'Wallet or network changed during the vault operation')
   }
-  const generation = await findHighestGeneration(w, admin, lookup, chain)
-  vaultPqcStore.assertScope(token)
   const problems: VaultPqcScanResult['problems'] = []
-  if (generation === 0) {
-    return {
-      result: { generation, outputs: [], highestIndex: -1, problems, uncertainIndices: [], indexReads: [] },
-      scanned: []
-    }
-  }
+  const pending = new Set<number>()
+  const unread = new Set<number>()
 
   const ready: { output: ScannedOutput; beef: number[] }[] = []
   /** Indices with a spent output of this wallet's lock. */
@@ -410,6 +428,7 @@ async function scanCore(
     } catch {
       // Not evidence of an unused index: never a miss, and the index counts as used.
       problems.push({ index: i, reason: 'could not derive the marker key for this index' })
+      unread.add(i)
       highestIndex = i
       if (++consecutiveProblems >= VAULT_PQC_RECOVERY_MAX_CONSECUTIVE_PROBLEMS) throw tooManyProblems()
       i++
@@ -434,6 +453,7 @@ async function scanCore(
     const rows = [...new Set(history.txids.map(t => t.toLowerCase()))]
     if (history.status === 'unknown') {
       problems.push({ index: i, reason: `lookup incomplete: ${history.reason}` })
+      unread.add(i)
       if (rows.length === 0) {
         if (++consecutiveProblems >= VAULT_PQC_RECOVERY_MAX_CONSECUTIVE_PROBLEMS) throw tooManyProblems()
         i++
@@ -464,6 +484,7 @@ async function scanCore(
           uncertain.add(i)
           unreadable++
         }
+        if (candidate.pending) pending.add(i)
       } else if (candidate.kind === 'spent') spentHere = true
       else if (candidate.kind === 'ready') {
         const outpoint = `${candidate.output.txid}.${candidate.output.vout}`
@@ -513,6 +534,78 @@ async function scanCore(
     kept.push(...byLock.values())
   }
   kept.sort((a, b) => a.output.index - b.output.index)
+  const sorted = (indices: Set<number>): number[] => [...indices].sort((a, b) => a - b)
+  return {
+    kept,
+    highestIndex,
+    problems,
+    uncertainIndices: sorted(uncertain),
+    indexReads,
+    pendingIndices: sorted(pending),
+    unreadIndices: sorted(unread)
+  }
+}
+
+/**
+ * What a new setup would put at risk in generation `generation`: the chain's
+ * unspent outputs of this wallet's locks there (`outputs`, `satoshis`) and the
+ * indices that are not settled (`unclear`): a marker or transaction the lookup
+ * could not read, a spend status it could not give, or an output that waits
+ * for its confirmation. No tap: the WOTS+ half is not checked, so a copy
+ * someone paid to this wallet's lock counts too. An output locked to another
+ * key (anyone can pay a marker address) is not counted. Throws
+ * `chain-scan-failed` on a persistent run of lookup failures.
+ */
+export async function vaultPqcGenerationFunds(
+  w: PqcWallet,
+  admin: string,
+  lookup: VaultChainLookup,
+  chain: AppChain,
+  generation: number,
+  token: VaultScopeToken,
+  scanRetry?: VaultPqcScanRetry
+): Promise<{ outputs: number; satoshis: number; unclear: number }> {
+  const scan = await scanGenerationOnChain(w, admin, lookup, chain, generation, VAULT_PQC_RECOVERY_GAP, token, scanRetry)
+  return {
+    outputs: scan.kept.length,
+    satoshis: scan.kept.reduce((sum, r) => sum + r.output.satoshis, 0),
+    unclear: new Set([...scan.uncertainIndices, ...scan.pendingIndices, ...scan.unreadIndices]).size
+  }
+}
+
+async function scanCore(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  lookup: VaultChainLookup,
+  chain: AppChain,
+  gap: number,
+  token: VaultScopeToken,
+  scanRetry?: VaultPqcScanRetry
+): Promise<{ result: VaultPqcScanResult; scanned: ScannedOutput[] }> {
+  if (!Number.isSafeInteger(gap) || gap < 1) {
+    throw new VaultError('template-invalid', 'Vault recovery gap must be a positive integer')
+  }
+  if (token.chain !== chain) {
+    throw new VaultError('scope-changed', 'Wallet or network changed during the vault operation')
+  }
+  const generation = await findHighestGeneration(w, admin, lookup, chain)
+  vaultPqcStore.assertScope(token)
+  if (generation === 0) {
+    return {
+      result: { generation, outputs: [], highestIndex: -1, problems: [], uncertainIndices: [], indexReads: [] },
+      scanned: []
+    }
+  }
+  const { kept, highestIndex, problems, uncertainIndices, indexReads } = await scanGenerationOnChain(
+    w,
+    admin,
+    lookup,
+    chain,
+    generation,
+    gap,
+    token,
+    scanRetry
+  )
 
   // Merge by outpoint: what the basket already holds is reported, never re-added.
   const known = await knownBasketOutpoints(w, admin, token)
@@ -567,7 +660,7 @@ async function scanCore(
       outputs: scanned.map(({ lockingScriptHex: _lock, ...o }) => o),
       highestIndex,
       problems,
-      uncertainIndices: [...uncertain].sort((a, b) => a - b),
+      uncertainIndices,
       indexReads
     },
     scanned
@@ -589,8 +682,13 @@ export async function scanVaultPqc(
   retry?: VaultPqcScanRetry
 ): Promise<VaultPqcScanResult> {
   const token = vaultPqcStore.captureScopeToken()
-  await requirePqcReleasedOrEnrolled(token, 'Scanning for a Post-quantum Vault')
-  return (await scanCore(w, admin, lookup, chain, gap, token, retry)).result
+  // In the Post-quantum queue: a scan internalizes outputs, and must not
+  // change the basket under a running withdrawal, deposit or resolver.
+  return await withVaultMutation(async () => {
+    vaultPqcStore.assertScope(token)
+    await requirePqcReleasedOrEnrolled(token, 'Scanning for a Post-quantum Vault')
+    return (await scanCore(w, admin, lookup, chain, gap, token, retry)).result
+  })
 }
 
 /**
@@ -626,85 +724,90 @@ export async function verifyRecoveredVaultPqc(
 }> {
   const { gap = VAULT_PQC_RECOVERY_GAP, scanRetry, ...tapOpts } = opts ?? {}
   const token = vaultPqcStore.captureScopeToken()
-  requirePqcReleased(token, 'Recovering a Post-quantum Vault')
-  if ((await vaultPqcStore.getMeta(token)) !== null) {
-    throw new VaultError('pqc-exists', 'This wallet already has a Post-quantum Vault')
-  }
-  const tagger = vaultPqcMetaTagger(w, admin)
-  const { result, scanned } = await scanCore(w, admin, getVaultChainLookup(token.chain), token.chain, gap, token, scanRetry)
-  if (result.generation === 0 || scanned.length === 0) {
-    throw new VaultError('vault-empty', 'No Post-quantum Vault output on chain to check a key against')
-  }
-  const { generation, highestIndex } = result
-
-  // Everything the tap does not need is derived before it.
-  const vaultId = await deriveVaultId(w, admin, generation)
-  const checks: { output: ScannedOutput; salt: string; ecdsaPublicKey: string }[] = []
-  for (const output of scanned) {
-    checks.push({
-      output,
-      salt: Utils.toHex(await deriveSalt(w, admin, vaultId, output.index)),
-      ecdsaPublicKey: await deriveEcdsaPublicKey(w, admin, generation, output.index)
-    })
-  }
-  const nextIndex = highestIndex + 1
-  const draft = { vaultId, nextIndex, pool: [] } as unknown as VaultPqcMeta
-  const refillSalts = await vaultPqcRefillSaltsFor(w, admin, draft)
-  vaultPqcStore.assertScope(token)
-
-  const tapped = await withPqcTap(
-    reason,
-    [],
-    null,
-    vaultId,
-    async tap => {
-      const check = await tap.challenge(checkChallenge(vaultId))
-      const matched: ScannedOutput[] = []
-      const mismatched: ScannedOutput[] = []
-      for (const { output, salt, ecdsaPublicKey } of checks) {
-        const keys = wotsKeysFromM(await tap.challenge(salt))
-        keys.seed.fill(0)
-        keys.pubSeed.fill(0)
-        const same = buildVaultPqcLock(ecdsaPublicKey, keys.publicKey).toHex() === output.lockingScriptHex
-        ;(same ? matched : mismatched).push(output)
-      }
-      if (matched.length === 0) {
-        throw new VaultError('pqc-check-mismatch', 'This key does not match the Post-quantum Vault on chain')
-      }
-      const pool = await vaultPqcAnswerRefill(tap, refillSalts)
-      return { serial: tap.serial, check, pool, matched, mismatched }
-    },
-    { ...tapOpts, anyKey: true }
-  )
-  vaultPqcStore.assertScope(token)
-
-  // Before the meta: an excluded output left in the basket would make every
-  // withdrawal that selects it refuse at its lock check. A failure here writes
-  // nothing; a new verify scans again (known outputs are not re-added) and
-  // retries.
-  for (const output of tapped.mismatched) {
-    await w.relinquishOutput({ basket: VAULT_PQC_BASKET, output: `${output.txid}.${output.vout}` }, admin)
+  // In the Post-quantum queue, as scanVaultPqc: it internalizes and
+  // relinquishes basket outputs and writes the meta.
+  return await withVaultMutation(async () => {
     vaultPqcStore.assertScope(token)
-  }
+    requirePqcReleased(token, 'Recovering a Post-quantum Vault')
+    if ((await vaultPqcStore.getMeta(token)) !== null) {
+      throw new VaultError('pqc-exists', 'This wallet already has a Post-quantum Vault')
+    }
+    const tagger = vaultPqcMetaTagger(w, admin)
+    const { result, scanned } = await scanCore(w, admin, getVaultChainLookup(token.chain), token.chain, gap, token, scanRetry)
+    if (result.generation === 0 || scanned.length === 0) {
+      throw new VaultError('vault-empty', 'No Post-quantum Vault output on chain to check a key against')
+    }
+    const { generation, highestIndex } = result
 
-  const now = Date.now()
-  const meta: VaultPqcMeta = {
-    v: 1,
-    vaultId,
-    generation,
-    createdAt: now,
-    keys: [{ serial: tapped.serial, nickname: 'Recovered key', enrolledAt: now }],
-    check: tapped.check,
-    nextIndex: nextIndex + tapped.pool.length,
-    pool: tapped.pool
-  }
-  await vaultPqcStore.createMeta(token, meta, tagger)
-  const publicOf = ({ lockingScriptHex: _lock, ...o }: ScannedOutput) => o
-  return {
-    meta,
-    outputs: tapped.matched.map(o => ({ ...publicOf(o), verified: true as const })),
-    excluded: tapped.mismatched.map(publicOf),
-    uncertainIndices: result.uncertainIndices,
-    indexReads: result.indexReads
-  }
+    // Everything the tap does not need is derived before it.
+    const vaultId = await deriveVaultId(w, admin, generation)
+    const checks: { output: ScannedOutput; salt: string; ecdsaPublicKey: string }[] = []
+    for (const output of scanned) {
+      checks.push({
+        output,
+        salt: Utils.toHex(await deriveSalt(w, admin, vaultId, output.index)),
+        ecdsaPublicKey: await deriveEcdsaPublicKey(w, admin, generation, output.index)
+      })
+    }
+    const nextIndex = highestIndex + 1
+    const draft = { vaultId, nextIndex, pool: [] } as unknown as VaultPqcMeta
+    const refillSalts = await vaultPqcRefillSaltsFor(w, admin, draft)
+    vaultPqcStore.assertScope(token)
+
+    const tapped = await withPqcTap(
+      reason,
+      [],
+      null,
+      vaultId,
+      async tap => {
+        const check = await tap.challenge(checkChallenge(vaultId))
+        const matched: ScannedOutput[] = []
+        const mismatched: ScannedOutput[] = []
+        for (const { output, salt, ecdsaPublicKey } of checks) {
+          const keys = wotsKeysFromM(await tap.challenge(salt))
+          keys.seed.fill(0)
+          keys.pubSeed.fill(0)
+          const same = buildVaultPqcLock(ecdsaPublicKey, keys.publicKey).toHex() === output.lockingScriptHex
+          ;(same ? matched : mismatched).push(output)
+        }
+        if (matched.length === 0) {
+          throw new VaultError('pqc-check-mismatch', 'This key does not match the Post-quantum Vault on chain')
+        }
+        const pool = await vaultPqcAnswerRefill(tap, refillSalts)
+        return { serial: tap.serial, check, pool, matched, mismatched }
+      },
+      { ...tapOpts, anyKey: true }
+    )
+    vaultPqcStore.assertScope(token)
+
+    // Before the meta: an excluded output left in the basket would make every
+    // withdrawal that selects it refuse at its lock check. A failure here writes
+    // nothing; a new verify scans again (known outputs are not re-added) and
+    // retries.
+    for (const output of tapped.mismatched) {
+      await w.relinquishOutput({ basket: VAULT_PQC_BASKET, output: `${output.txid}.${output.vout}` }, admin)
+      vaultPqcStore.assertScope(token)
+    }
+
+    const now = Date.now()
+    const meta: VaultPqcMeta = {
+      v: 1,
+      vaultId,
+      generation,
+      createdAt: now,
+      keys: [{ serial: tapped.serial, nickname: 'Recovered key', enrolledAt: now }],
+      check: tapped.check,
+      nextIndex: nextIndex + tapped.pool.length,
+      pool: tapped.pool
+    }
+    await vaultPqcStore.createMeta(token, meta, tagger)
+    const publicOf = ({ lockingScriptHex: _lock, ...o }: ScannedOutput) => o
+    return {
+      meta,
+      outputs: tapped.matched.map(o => ({ ...publicOf(o), verified: true as const })),
+      excluded: tapped.mismatched.map(publicOf),
+      uncertainIndices: result.uncertainIndices,
+      indexReads: result.indexReads
+    }
+  })
 }

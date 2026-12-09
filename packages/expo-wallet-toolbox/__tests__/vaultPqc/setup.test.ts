@@ -39,7 +39,18 @@ jest.mock('../../core/toolboxConfig', () => ({
 }))
 
 import * as SecureStore from 'expo-secure-store'
-import { CompletedProtoWallet, P2PKH, PrivateKey, PublicKey, Utils } from '@bsv/sdk'
+import {
+  CompletedProtoWallet,
+  Hash,
+  LockingScript,
+  P2PKH,
+  PrivateKey,
+  PublicKey,
+  Transaction,
+  UnlockingScript,
+  Utils
+} from '@bsv/sdk'
+import { FakeChain, fakeChainLookup } from '../vault/testSupport/fakeVaultChain'
 import { MockYubiKey } from '../../core/services/vault/mockYubiKey'
 import { setMockDriver } from '../../core/services/vault/driver'
 import { setVaultChainLookup, type VaultChainLookup } from '../../core/services/vault/markerLookup'
@@ -52,6 +63,7 @@ import {
   deriveVaultId,
   markerKeyId,
   wotsKeysFromM,
+  VAULT_PQC_KEY_PROTOCOL,
   VAULT_PQC_MARKER_PROTOCOL
 } from '../../core/services/vaultPqc/derive'
 import { PostQuantumWallet } from '../../core/services/vaultPqc/template'
@@ -83,6 +95,53 @@ async function markerScript(g: number, i = 0): Promise<string> {
     counterparty: 'self'
   })
   return new P2PKH().lock(PublicKey.fromString(publicKey).toAddress()).toHex()
+}
+
+const ACK = { acknowledgeFundsLoss: true }
+/** No real waits between the scan's lookup attempts. */
+const NO_WAIT = { scanRetry: { attempts: 2, delaysMs: [1], sleep: async () => {} } }
+
+/** This wallet's Post-quantum lock for (g, i); the WOTS+ half is a stand-in
+ * (the funds check needs no tap, so it never sees that half). */
+async function walletLock(g: number, i: number, walletKey = wallet): Promise<LockingScript> {
+  const { publicKey } = await walletKey.getPublicKey({
+    protocolID: [...VAULT_PQC_KEY_PROTOCOL],
+    keyID: `${g}-${i}`,
+    counterparty: 'self'
+  })
+  const lock = new PostQuantumWallet().lock(Hash.hash160(Utils.toArray(publicKey, 'hex') as number[]), Array(20).fill(7))
+  return LockingScript.fromBinary(lock.toBinary())
+}
+
+/** Publish a [vault, marker] deposit for (g, i) on `chain`. */
+async function publishDeposit(
+  chain: FakeChain,
+  g: number,
+  i: number,
+  opts: { satoshis?: number; confirmed?: boolean; lock?: LockingScript } = {}
+): Promise<string> {
+  const tx = new Transaction(
+    1,
+    [],
+    [
+      { satoshis: opts.satoshis ?? 200_000, lockingScript: opts.lock ?? (await walletLock(g, i)) },
+      { satoshis: 1, lockingScript: LockingScript.fromHex(await markerScript(g, i)) }
+    ],
+    0
+  )
+  return chain.publish(tx, { confirmed: opts.confirmed ?? true })
+}
+
+/** Publish a transaction that spends output 0 of `txid`. */
+function spendOnChain(chain: FakeChain, txid: string): void {
+  chain.publish(
+    new Transaction(
+      1,
+      [{ sourceTXID: txid, sourceOutputIndex: 0, sequence: 0xffffffff, unlockingScript: new UnlockingScript() }],
+      [{ satoshis: 1, lockingScript: new P2PKH().lock(Array(20).fill(1)) }],
+      0
+    )
+  )
 }
 
 const key = (serial: string, overwriteSlot2 = false) => ({ serial, nickname: `key ${serial}`, overwriteSlot2 })
@@ -344,7 +403,9 @@ describe('setupVaultPqc', () => {
   test('a generation with markers only at index 3 counts as used: setup takes the next one', async () => {
     setVaultChainLookup(lookupWith(new Set([await markerScript(1, 3)])))
     expect(await findHighestGeneration(wallet, ADMIN, lookupWith(new Set([await markerScript(1, 3)])), 'main')).toBe(1)
-    const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))
+    // lookupWith cannot show what the marker's transaction is, so the funds
+    // check would refuse; the owner's acknowledgement skips it.
+    const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m), ACK)
     expect(meta.generation).toBe(2)
   })
 
@@ -354,7 +415,7 @@ describe('setupVaultPqc', () => {
 
   test('takes the generation after the highest one with markers on chain', async () => {
     setVaultChainLookup(lookupWith(new Set([await markerScript(1)])))
-    const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))
+    const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m), ACK)
     expect(meta.generation).toBe(2)
     expect(meta.vaultId).toBe(await deriveVaultId(wallet, ADMIN, 2))
   })
@@ -371,6 +432,128 @@ describe('setupVaultPqc', () => {
       code: 'lookup-unknown'
     })
     expect(begin).not.toHaveBeenCalled()
+  })
+})
+
+describe('setupVaultPqc over an earlier generation (funds check)', () => {
+  let chain: FakeChain
+  let begin: jest.SpyInstance
+  beforeEach(() => {
+    chain = new FakeChain()
+    setVaultChainLookup(fakeChainLookup(chain))
+    begin = jest.spyOn(m, 'beginOtpEnrollment')
+  })
+  const setup = (opts?: Parameters<typeof setupVaultPqc>[4]) =>
+    setupVaultPqc(wallet, ADMIN, [key('A', true), key('B', true)], presentNextKey(m), { ...NO_WAIT, ...opts })
+
+  test('an unspent output in the latest generation refuses before any tap or write', async () => {
+    await publishDeposit(chain, 1, 0)
+    await publishDeposit(chain, 1, 2, { satoshis: 300_000 })
+    await expect(setup()).rejects.toMatchObject({
+      code: 'pqc-funds-at-risk',
+      details: { generation: 1, outputs: 2, satoshis: 500_000, unclear: 0 }
+    })
+    expect(begin).not.toHaveBeenCalled()
+    expect(await vaultPqcStore.getMeta()).toBeNull()
+    expect(await vaultPqcSerialRegistry.has('A')).toBe(false)
+  })
+
+  test('acknowledgeFundsLoss: true proceeds over a funded generation', async () => {
+    await publishDeposit(chain, 1, 0)
+    const meta = await setup(ACK)
+    expect(meta.generation).toBe(2)
+    expect(await vaultPqcStore.getMeta()).toEqual(meta)
+  })
+
+  test('anything but exactly true is not an acknowledgement', async () => {
+    await publishDeposit(chain, 1, 0)
+    await expect(setup({ acknowledgeFundsLoss: 'true' as never })).rejects.toMatchObject({ code: 'pqc-funds-at-risk' })
+  })
+
+  test('an emptied earlier generation proceeds without an acknowledgement', async () => {
+    spendOnChain(chain, await publishDeposit(chain, 1, 0))
+    spendOnChain(chain, await publishDeposit(chain, 1, 1))
+    const meta = await setup()
+    expect(meta.generation).toBe(2)
+  })
+
+  test('only the latest generation is checked', async () => {
+    await publishDeposit(chain, 1, 0)
+    spendOnChain(chain, await publishDeposit(chain, 2, 0))
+    const meta = await setup()
+    expect(meta.generation).toBe(3)
+  })
+
+  test('an unconfirmed deposit counts as funds', async () => {
+    await publishDeposit(chain, 1, 0, { confirmed: false })
+    await expect(setup()).rejects.toMatchObject({
+      code: 'pqc-funds-at-risk',
+      details: { generation: 1, outputs: 0, unclear: 1 }
+    })
+    expect(begin).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    ['the transaction cannot be fetched', { transactionForTxid: async () => null }],
+    [
+      'the transaction fetch throws',
+      {
+        transactionForTxid: async () => {
+          throw new Error('down')
+        }
+      }
+    ],
+    ['the spend status is unknown', { outputStatus: async () => 'unknown' as const }]
+  ])('fails closed when %s', async (_name, broken) => {
+    spendOnChain(chain, await publishDeposit(chain, 1, 0))
+    setVaultChainLookup({ ...fakeChainLookup(chain), ...broken })
+    await expect(setup()).rejects.toMatchObject({
+      code: 'pqc-funds-at-risk',
+      details: { generation: 1, outputs: 0, unclear: 1 }
+    })
+    expect(begin).not.toHaveBeenCalled()
+  })
+
+  test('fails closed when a marker history is incomplete', async () => {
+    spendOnChain(chain, await publishDeposit(chain, 1, 0))
+    const base = fakeChainLookup(chain)
+    const second = await markerScript(1, 1)
+    setVaultChainLookup({
+      ...base,
+      markerHistory: async hex =>
+        hex === second
+          ? { status: 'unknown', reason: 'request-failed', txids: [] }
+          : { status: (await base.transactionsForLockingScript(hex)).length ? 'found' : 'none', txids: await base.transactionsForLockingScript(hex) }
+    } as VaultChainLookup)
+    await expect(setup()).rejects.toMatchObject({ code: 'pqc-funds-at-risk', details: { outputs: 0, unclear: 1 } })
+  })
+
+  test("a stranger's lock at this wallet's marker is not funds", async () => {
+    spendOnChain(chain, await publishDeposit(chain, 1, 0))
+    const stranger = new CompletedProtoWallet(PrivateKey.fromHex('22'.repeat(32)))
+    await publishDeposit(chain, 1, 1, { lock: await walletLock(1, 1, stranger) })
+    const meta = await setup()
+    expect(meta.generation).toBe(2)
+  })
+
+  test('an acknowledgement never bypasses an unreadable generation probe', async () => {
+    setVaultChainLookup({
+      ...fakeChainLookup(chain),
+      transactionsForLockingScript: async () => {
+        throw new Error('down')
+      }
+    })
+    await expect(setup(ACK)).rejects.toMatchObject({ code: 'lookup-unknown' })
+    expect(begin).not.toHaveBeenCalled()
+  })
+
+  test('a first setup (no generation on chain) reads no transaction', async () => {
+    const lookup = fakeChainLookup(chain)
+    const fetch = jest.spyOn(lookup, 'transactionForTxid')
+    setVaultChainLookup(lookup)
+    const meta = await setup()
+    expect(meta.generation).toBe(1)
+    expect(fetch).not.toHaveBeenCalled()
   })
 })
 
