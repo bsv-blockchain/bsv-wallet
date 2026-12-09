@@ -63,7 +63,17 @@ const ALL_CODES: VaultErrorCode[] = [
   'keys-unproven',
   'not-enough-proven-keys',
   'chain-check-required',
-  'no-mnemonic'
+  'no-mnemonic',
+  'otp-no-enrollment',
+  'otp-slot-protected',
+  'otp-verify-failed',
+  'otp-bad-challenge',
+  'pqc-check-mismatch',
+  'pqc-pool-empty',
+  'pqc-not-enrolled',
+  'pqc-exists',
+  'pqc-foreign-output',
+  'pqc-funds-at-risk'
 ]
 
 describe('vaultErrorCopy', () => {
@@ -83,6 +93,29 @@ describe('vaultErrorCopy', () => {
       expect(copy.startsWith('vault_err_')).toBe(true)
       expect(copy).not.toBe('vault_err_generic')
       expect(copy).not.toMatch(/{{/)
+    }
+  })
+
+  test('every code has copy in every locale, and setup copy does not promise the my.yubico.com link goes away', async () => {
+    // The translations module logs its language detection while it loads and
+    // once more when i18n has initialised.
+    const quiet = [jest.spyOn(console, 'log'), jest.spyOn(console, 'warn')].map(spy => spy.mockImplementation(() => {}))
+    try {
+      const { resources } = jest.requireActual('../../core/i18n/translations')
+      for (const [locale, { translation }] of Object.entries(resources) as [
+        string,
+        { translation: Record<string, string> }
+      ][]) {
+        for (const code of ALL_CODES) {
+          const key = `vault_err_${code.replace(/-/g, '_')}`
+          expect([locale, key, typeof translation[key]]).toEqual([locale, key, 'string'])
+          expect(translation[key].length).toBeGreaterThan(0)
+          if (/^vault_err_(otp|pqc)_/.test(key)) expect(translation[key]).not.toMatch(/yubico\.com/i)
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 50))
+    } finally {
+      quiet.forEach(spy => spy.mockRestore())
     }
   })
 

@@ -153,6 +153,12 @@ export type VaultErrorCode =
   /** Post-quantum Vault: a basket output's lock is not this Vault's (a copy
    *  anyone can pay to a published marker). Nothing was signed; retry. */
   | 'pqc-foreign-output'
+  /** Post-quantum Vault setup: the chain shows the wallet's latest
+   *  Post-quantum Vault generation with an output that is unspent or could
+   *  not be read. A new setup overwrites the keys' OTP secret, which is the
+   *  only way to spend it. Details: `{ generation, outputs, satoshis,
+   *  unclear }`. Recover instead, or pass `acknowledgeFundsLoss: true`. */
+  | 'pqc-funds-at-risk'
 
 export class VaultError extends Error {
   code: VaultErrorCode

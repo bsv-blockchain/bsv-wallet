@@ -98,7 +98,17 @@ const KEY: Record<VaultErrorCode, string> = {
   'keys-unproven': 'vault_err_keys_unproven',
   'not-enough-proven-keys': 'vault_err_not_enough_proven_keys',
   'chain-check-required': 'vault_err_chain_check_required',
-  'no-mnemonic': 'vault_err_no_mnemonic'
+  'no-mnemonic': 'vault_err_no_mnemonic',
+  'otp-no-enrollment': 'vault_err_otp_no_enrollment',
+  'otp-slot-protected': 'vault_err_otp_slot_protected',
+  'otp-verify-failed': 'vault_err_otp_verify_failed',
+  'otp-bad-challenge': 'vault_err_otp_bad_challenge',
+  'pqc-check-mismatch': 'vault_err_pqc_check_mismatch',
+  'pqc-pool-empty': 'vault_err_pqc_pool_empty',
+  'pqc-not-enrolled': 'vault_err_pqc_not_enrolled',
+  'pqc-exists': 'vault_err_pqc_exists',
+  'pqc-foreign-output': 'vault_err_pqc_foreign_output',
+  'pqc-funds-at-risk': 'vault_err_pqc_funds_at_risk'
 }
 
 /**
