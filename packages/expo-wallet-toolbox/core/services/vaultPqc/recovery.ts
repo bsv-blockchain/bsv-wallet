@@ -158,9 +158,11 @@ export interface VaultPqcScanResult {
    * spend status of its vault output. Nothing is taken there; scan again. */
   uncertainIndices: number[]
   /** Per index with marker rows: how many transactions pay its marker
-   * (`rows`) and how many of them stayed unreadable after every attempt
-   * (`unreadable`; above 0 exactly when the index is uncertain or spent with
-   * an unread row). Many rows at an uncertain index point to a flood of
+   * (`rows`) and how many of them could not be read (`unreadable`; above 0
+   * exactly when the index is uncertain or spent with an unread row). The
+   * first unreadable row had every attempt; the rows after it get one
+   * attempt each, so `unreadable` is an upper bound of the rows that would
+   * fail every attempt. Many rows at an uncertain index point to a flood of
    * payments to its marker address. */
   indexReads: VaultPqcIndexRead[]
 }
