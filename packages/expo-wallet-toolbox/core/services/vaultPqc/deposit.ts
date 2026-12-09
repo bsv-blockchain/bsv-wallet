@@ -29,7 +29,7 @@ import { VAULT_PQC_ACTION_LABEL } from '../vault/pqcLabel'
 import { VaultError } from '../vault/types'
 import type { VaultScopeToken } from '../vault/vaultStore'
 import { deriveEcdsaPublicKey, type PqcWallet } from './derive'
-import { computeVaultPqcMetaTag, verifyVaultPqcMetaTag, type HmacCapableWallet } from './metaAuthority'
+import { computeVaultPqcMetaTag, verifyVaultPqcMetaTag, type VaultPqcHmacWallet } from './metaAuthority'
 import { deriveVaultPqcMarkerScript } from './recovery'
 import { vaultPqcStore, type VaultPqcMeta, type VaultPqcPoolEntry } from './store'
 import { PostQuantumWallet, VAULT_PQC_LOCK_LEN } from './template'
@@ -39,6 +39,7 @@ import {
   isStandardP2PKH,
   requireOnline,
   requirePrivateBackup,
+  requirePqcReleasedOrEnrolled,
   requireReleased,
   requireReleasedHeldTransaction,
   scanVaultActions,
@@ -60,8 +61,8 @@ export type VaultPqcDepositResolution = VaultDepositResolution | { kind: 'aborte
 
 /** VaultWallet types createHmac/verifyHmac with a required originator; every
  * call here supplies it. */
-function asHmacWallet(w: VaultPqcDepositWallet): HmacCapableWallet {
-  return w as unknown as HmacCapableWallet
+function asHmacWallet(w: VaultPqcDepositWallet): VaultPqcHmacWallet {
+  return w as unknown as VaultPqcHmacWallet
 }
 
 /** The store tagger: the wallet-root authority tag of the meta about to be written. */
@@ -406,6 +407,7 @@ export async function resolveHeldVaultPqcDeposit(
   }
   return await withVaultMutation(async () => {
     try {
+      await requirePqcReleasedOrEnrolled(token, 'Resolving a Post-quantum Vault deposit')
       const meta = await requireAuthenticatedPqcMeta(w, admin, token)
       const unsigned: { reference: string; entry: VaultPqcPoolEntry }[] = []
       const signed: { txid: string }[] = []

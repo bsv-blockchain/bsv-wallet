@@ -28,7 +28,7 @@
  */
 import { LockingScript, Transaction } from '@bsv/sdk'
 import { isBackupPushEnabled } from '../../backup/preference'
-import { getBackupUrl, isVaultAvailable, isVaultEnabled } from '../../toolboxConfig'
+import { getBackupUrl, isVaultAvailable, isVaultEnabled, isVaultPqcAvailable } from '../../toolboxConfig'
 import {
   VAULT_HARD_MAX_INPUTS,
   type VaultActionRow,
@@ -109,6 +109,40 @@ export function requireReleased(
   }
   if ((scopeToken.profileIndex ?? 0) !== 0) {
     throw new VaultError('not-released', `${what} is only available on the default profile`)
+  }
+  requirePqcReleased(scopeToken, what)
+}
+
+/**
+ * The Post-quantum switch: `vaultPqcEnabled` as well as the R1Comb gates
+ * (`isVaultPqcAvailable`). Not injectable, like the mainnet check.
+ */
+export function requirePqcReleased(scopeToken: Pick<VaultScopeToken, 'chain' | 'profileIndex'>, what: string): void {
+  if (!isVaultPqcAvailable(scopeToken.chain, scopeToken.profileIndex ?? 0)) {
+    throw new VaultError('not-released', `${what} is switched off in this build`)
+  }
+}
+
+/**
+ * Gate for a path that has no scope token yet (a tap that writes nothing):
+ * reads the active Post-quantum scope.
+ */
+export function requirePqcReleasedForActiveScope(what: string): void {
+  const scope = vaultPqcStore.getScope()
+  if (!scope) throw new VaultError('not-released', `${what} is switched off in this build`)
+  requirePqcReleased(scope, what)
+}
+
+/**
+ * Gate for paths that only recover or unstick an existing Vault (the
+ * resolvers and the recovery scan): allowed while the switch is off when a
+ * Post-quantum meta already exists, so a build that is rolled back cannot
+ * strand a held transaction or hide outputs. With no meta they refuse.
+ */
+export async function requirePqcReleasedOrEnrolled(scopeToken: VaultScopeToken, what: string): Promise<void> {
+  if (isVaultPqcAvailable(scopeToken.chain, scopeToken.profileIndex ?? 0)) return
+  if ((await vaultPqcStore.getMeta(scopeToken)) === null) {
+    throw new VaultError('not-released', `${what} is switched off in this build`)
   }
 }
 

@@ -12,7 +12,7 @@ import type { VaultStoreScope } from '../vault/vaultStore'
 
 export const VAULT_PQC_META_PROTOCOL_ID = [2, 'vault pqc meta'] as const
 
-export type HmacCapableWallet = Pick<WalletInterface, 'createHmac' | 'verifyHmac'>
+export type VaultPqcHmacWallet = Pick<WalletInterface, 'createHmac' | 'verifyHmac'>
 
 type TaggedFields = Pick<VaultPqcMeta, 'vaultId' | 'generation' | 'createdAt' | 'keys' | 'check' | 'nextIndex' | 'pool'>
 
@@ -41,7 +41,7 @@ function keyId(scope: Pick<VaultStoreScope, 'chain'>): string {
 }
 
 export async function computeVaultPqcMetaTag(
-  wallet: HmacCapableWallet,
+  wallet: VaultPqcHmacWallet,
   adminOriginator: string,
   meta: TaggedFields,
   scope: Pick<VaultStoreScope, 'identityKey' | 'chain'>
@@ -60,7 +60,7 @@ export async function computeVaultPqcMetaTag(
 
 /** Never throws: any failure is "not authentic". */
 export async function verifyVaultPqcMetaTag(
-  wallet: HmacCapableWallet,
+  wallet: VaultPqcHmacWallet,
   adminOriginator: string,
   meta: TaggedFields,
   scope: Pick<VaultStoreScope, 'identityKey' | 'chain'>,

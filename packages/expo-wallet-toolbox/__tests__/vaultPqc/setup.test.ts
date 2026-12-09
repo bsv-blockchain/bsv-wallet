@@ -34,6 +34,10 @@ jest.mock('expo-secure-store', () => {
   }
 })
 
+jest.mock('../../core/toolboxConfig', () => ({
+  isVaultPqcAvailable: jest.fn(() => true)
+}))
+
 import * as SecureStore from 'expo-secure-store'
 import { CompletedProtoWallet, P2PKH, PrivateKey, PublicKey, Utils } from '@bsv/sdk'
 import { MockYubiKey } from '../../core/services/vault/mockYubiKey'

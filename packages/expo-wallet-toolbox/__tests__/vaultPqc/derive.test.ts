@@ -4,7 +4,7 @@ import {
   VAULT_PQC_KEY_PROTOCOL,
   VAULT_PQC_MARKER_PROTOCOL,
   VAULT_PQC_SALT_PROTOCOL,
-  buildLock,
+  buildVaultPqcLock,
   checkChallenge,
   deriveEcdsaPublicKey,
   deriveSalt,
@@ -105,7 +105,7 @@ describe('vault pqc derivation', () => {
   it('builds a 19,636-byte lock equal to the template lock of the two hash160s', async () => {
     const pk = await deriveEcdsaPublicKey(w, ADMIN, 1, 0)
     const { publicKey: wotsPk } = wotsKeysFromM(M_HEX)
-    const lock = buildLock(pk, wotsPk)
+    const lock = buildVaultPqcLock(pk, wotsPk)
     expect(lock.toBinary().length).toBe(VAULT_PQC_LOCK_LEN)
     const direct = new PostQuantumWallet().lock(
       Hash.hash160(Utils.toArray(pk, 'hex') as number[]),
@@ -119,9 +119,9 @@ describe('vault pqc derivation', () => {
 
   it('gives a different lock for the same m with a different (g,i)', async () => {
     const { publicKey: wotsPk } = wotsKeysFromM(M_HEX)
-    const a = buildLock(await deriveEcdsaPublicKey(w, ADMIN, 1, 0), wotsPk)
-    const b = buildLock(await deriveEcdsaPublicKey(w, ADMIN, 1, 1), wotsPk)
-    const c = buildLock(await deriveEcdsaPublicKey(w, ADMIN, 2, 0), wotsPk)
+    const a = buildVaultPqcLock(await deriveEcdsaPublicKey(w, ADMIN, 1, 0), wotsPk)
+    const b = buildVaultPqcLock(await deriveEcdsaPublicKey(w, ADMIN, 1, 1), wotsPk)
+    const c = buildVaultPqcLock(await deriveEcdsaPublicKey(w, ADMIN, 2, 0), wotsPk)
     expect(a.toHex()).not.toBe(b.toHex())
     expect(a.toHex()).not.toBe(c.toHex())
   })

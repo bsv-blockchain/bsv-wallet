@@ -79,7 +79,7 @@ export async function deriveEcdsaPublicKey(w: PqcWallet, admin: string, g: numbe
 }
 
 /** lock_i = PostQuantumWallet.lock(hash160(ecdsaPk), hash160(wotsPk)). */
-export function buildLock(ecdsaPublicKeyHex: string, wotsPublicKey: number[]): LockingScript {
+export function buildVaultPqcLock(ecdsaPublicKeyHex: string, wotsPublicKey: number[]): LockingScript {
   const lock = new PostQuantumWallet().lock(Hash.hash160(hexBytes(ecdsaPublicKeyHex)), Hash.hash160(wotsPublicKey))
   // Re-wrap with this package's @bsv/sdk: the template links its own SDK copy, whose class is not type-compatible.
   return LockingScript.fromBinary(lock.toBinary())

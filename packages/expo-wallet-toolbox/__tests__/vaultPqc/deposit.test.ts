@@ -51,7 +51,8 @@ jest.mock('../../core/services/vault/ceremonyHost', () => ({
 jest.mock('../../core/toolboxConfig', () => ({
   getBackupUrl: jest.fn(() => 'https://backup.example'),
   isVaultEnabled: jest.fn(() => true),
-  isVaultAvailable: jest.fn(() => true)
+  isVaultAvailable: jest.fn(() => true),
+  isVaultPqcAvailable: jest.fn(() => true)
 }))
 jest.mock('../../core/backup/preference', () => ({
   isBackupPushEnabled: jest.fn(async () => true)

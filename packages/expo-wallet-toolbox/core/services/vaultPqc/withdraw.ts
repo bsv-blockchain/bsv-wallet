@@ -52,8 +52,8 @@ import {
   vaultPqcMetaTagger,
   type VaultPqcDepositWallet
 } from './deposit'
-import { buildLock, deriveEcdsaPublicKey, deriveSalt, ecdsaKeyId, VAULT_PQC_KEY_PROTOCOL, wotsKeysFromM } from './derive'
-import { verifyVaultPqcMetaTag, type HmacCapableWallet } from './metaAuthority'
+import { buildVaultPqcLock, deriveEcdsaPublicKey, deriveSalt, ecdsaKeyId, VAULT_PQC_KEY_PROTOCOL, wotsKeysFromM } from './derive'
+import { verifyVaultPqcMetaTag, type VaultPqcHmacWallet } from './metaAuthority'
 import { deriveVaultPqcMarkerScript } from './recovery'
 import { VAULT_PQC_POOL_SIZE } from './setup'
 import { vaultPqcStore, type VaultPqcMeta, type VaultPqcPoolEntry } from './store'
@@ -64,6 +64,8 @@ import {
   PENDING_ACTION_STATUSES,
   requireOnline,
   requirePrivateBackup,
+  requirePqcReleased,
+  requirePqcReleasedOrEnrolled,
   requireReleased,
   requireReleasedHeldTransaction,
   requireWithdrawalAmount,
@@ -121,8 +123,8 @@ export type VaultPqcSpendResult = VaultSpendResult & {
   relinquished: string[]
 }
 
-function asHmacWallet(w: VaultPqcDepositWallet): HmacCapableWallet {
-  return w as unknown as HmacCapableWallet
+function asHmacWallet(w: VaultPqcDepositWallet): VaultPqcHmacWallet {
+  return w as unknown as VaultPqcHmacWallet
 }
 
 /** `{ v: 1, type: 'PQC', generation, index, createdAt }` exactly, or null. */
@@ -531,6 +533,7 @@ export async function resolveHeldVaultPqcWithdrawal(
   return await withVaultMutation(async () => {
     try {
       vaultPqcStore.assertScope(token)
+      await requirePqcReleasedOrEnrolled(token, 'Resolving a Post-quantum Vault withdrawal')
       const unsigned: string[] = []
       const signed: string[] = []
       let unrecognised = 0
@@ -691,6 +694,7 @@ export async function withdrawFromVaultPqc(
   const token = vaultPqcStore.captureScopeToken()
   return await withVaultMutation(async () => {
     vaultPqcStore.assertScope(token)
+    requirePqcReleased(token, 'Post-quantum Vault withdrawal')
     requireWithdrawalAmount(amount)
     // An offline user is never asked to present a key.
     await requireOnline(opts)
@@ -848,7 +852,7 @@ export async function withdrawFromVaultPqc(
               const input = sel.selected[k]
               const keys = wotsKeysFromM(await tap.challenge(salts[k]))
               derived.push(keys)
-              if (buildLock(input.ecdsaPublicKey, keys.publicKey).toHex() !== input.lockingScript.toHex()) {
+              if (buildVaultPqcLock(input.ecdsaPublicKey, keys.publicKey).toHex() !== input.lockingScript.toHex()) {
                 foreign.push(input)
               }
             }
@@ -859,7 +863,7 @@ export async function withdrawFromVaultPqc(
               const keys = wotsKeysFromM(await tap.challenge(copySalts[k]))
               keys.seed.fill(0)
               keys.pubSeed.fill(0)
-              if (buildLock(copy.ecdsaPublicKey, keys.publicKey).toHex() === copy.lockingScriptHex) {
+              if (buildVaultPqcLock(copy.ecdsaPublicKey, keys.publicKey).toHex() === copy.lockingScriptHex) {
                 provenCopies.push(copy.outpoint)
               }
             }

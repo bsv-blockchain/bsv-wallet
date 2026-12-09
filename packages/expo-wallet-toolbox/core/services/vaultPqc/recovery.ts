@@ -55,7 +55,7 @@ import { VaultError } from '../vault/types'
 import type { VaultScopeToken } from '../vault/vaultStore'
 import { VAULT_PQC_BASKET, vaultPqcMetaTagger, type VaultPqcDepositWallet } from './deposit'
 import {
-  buildLock,
+  buildVaultPqcLock,
   checkChallenge,
   deriveEcdsaPublicKey,
   deriveSalt,
@@ -68,7 +68,7 @@ import {
 import { vaultPqcStore, type VaultPqcMeta } from './store'
 import { withPqcTap, type PqcTapOptions } from './tap'
 import { PostQuantumWallet, VAULT_PQC_LOCK_LEN } from './template'
-import { scanVaultOutputPages } from './transferHelpers'
+import { requirePqcReleased, requirePqcReleasedOrEnrolled, scanVaultOutputPages } from './transferHelpers'
 import { vaultPqcAnswerRefill, vaultPqcRefillSaltsFor } from './withdraw'
 
 /** Backstop against a lookup that answers "found" for every script. */
@@ -589,6 +589,7 @@ export async function scanVaultPqc(
   retry?: VaultPqcScanRetry
 ): Promise<VaultPqcScanResult> {
   const token = vaultPqcStore.captureScopeToken()
+  await requirePqcReleasedOrEnrolled(token, 'Scanning for a Post-quantum Vault')
   return (await scanCore(w, admin, lookup, chain, gap, token, retry)).result
 }
 
@@ -625,6 +626,7 @@ export async function verifyRecoveredVaultPqc(
 }> {
   const { gap = VAULT_PQC_RECOVERY_GAP, scanRetry, ...tapOpts } = opts ?? {}
   const token = vaultPqcStore.captureScopeToken()
+  requirePqcReleased(token, 'Recovering a Post-quantum Vault')
   if ((await vaultPqcStore.getMeta(token)) !== null) {
     throw new VaultError('pqc-exists', 'This wallet already has a Post-quantum Vault')
   }
@@ -663,7 +665,7 @@ export async function verifyRecoveredVaultPqc(
         const keys = wotsKeysFromM(await tap.challenge(salt))
         keys.seed.fill(0)
         keys.pubSeed.fill(0)
-        const same = buildLock(ecdsaPublicKey, keys.publicKey).toHex() === output.lockingScriptHex
+        const same = buildVaultPqcLock(ecdsaPublicKey, keys.publicKey).toHex() === output.lockingScriptHex
         ;(same ? matched : mismatched).push(output)
       }
       if (matched.length === 0) {

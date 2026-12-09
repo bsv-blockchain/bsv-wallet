@@ -74,6 +74,7 @@ export {
   isMandalaAvailable,
   isVaultEnabled,
   isVaultAvailable,
+  isVaultPqcAvailable,
   resetToolboxConfig
 } from './toolboxConfig'
 export { isE2eBuild, getE2eBroadcasterUrl, e2eSafeChain } from './e2e/mode'
@@ -489,6 +490,20 @@ export * from './services/vault/markerLookup'
 export * from './services/vault/chainRecovery'
 export * from './services/vault/setupGate'
 export * from './services/vault/walletKind'
+
+// Post-quantum Vault (WOTS+ / OTP-key, behind vaultPqcEnabled): template, derivation, store,
+// meta authority, key registry, tap, setup, deposit, withdraw and recovery. Names are unique
+// across this index (`vaultPqc` / `VAULT_PQC_` prefixes).
+export * from './services/vaultPqc/template'
+export * from './services/vaultPqc/derive'
+export * from './services/vaultPqc/store'
+export * from './services/vaultPqc/metaAuthority'
+export * from './services/vaultPqc/serialRegistry'
+export * from './services/vaultPqc/tap'
+export * from './services/vaultPqc/setup'
+export * from './services/vaultPqc/deposit'
+export * from './services/vaultPqc/withdraw'
+export * from './services/vaultPqc/recovery'
 
 // Connection/pairing state (QR-paired desktop sessions), the vault ceremony
 // context (React face of the ceremonyHost singleton), and the shared

@@ -12,12 +12,13 @@ import { getVaultOtpDriver, type OtpSlotState } from '../vault/driver'
 import { getVaultChainLookup } from '../vault/markerLookup'
 import { VaultError } from '../vault/types'
 import { checkChallenge, deriveSalt, deriveVaultId, wotsKeysFromM, type PqcWallet } from './derive'
-import { computeVaultPqcMetaTag, type HmacCapableWallet } from './metaAuthority'
+import { computeVaultPqcMetaTag, type VaultPqcHmacWallet } from './metaAuthority'
 import { findHighestGeneration } from './recovery'
 import { vaultPqcSerialRegistry } from './serialRegistry'
 import { vaultPqcStore, type VaultPqcKeyRecord, type VaultPqcMeta, type VaultPqcPoolEntry } from './store'
 import { withPqcTap } from './tap'
 import { PostQuantumWallet } from './template'
+import { requirePqcReleased, requirePqcReleasedForActiveScope } from './transferHelpers'
 
 export const VAULT_PQC_MIN_KEYS = 2
 export const VAULT_PQC_MAX_KEYS = 5
@@ -62,6 +63,7 @@ const RETRYABLE = new Set<string>([
 /** One tap of any key: its serial, its OTP slot state and whether it is in the
  * Post-quantum key registry. Writes nothing. */
 export async function previewPqcKey(): Promise<{ serial: string; slots: OtpSlotState; registered: boolean }> {
+  requirePqcReleasedForActiveScope('Reading a Post-quantum Vault key')
   const { serial, slots } = await withPqcTap(
     'Hold your key to read it',
     [],
@@ -101,13 +103,14 @@ function validateKeys(keys: readonly VaultPqcSetupKey[]): void {
  * written.
  */
 export async function setupVaultPqc(
-  w: PqcWallet & HmacCapableWallet,
+  w: PqcWallet & VaultPqcHmacWallet,
   admin: string,
   keys: VaultPqcSetupKey[],
   onProgress?: VaultPqcSetupProgress
 ): Promise<VaultPqcMeta> {
   validateKeys(keys)
   const token = vaultPqcStore.captureScopeToken()
+  requirePqcReleased(token, 'Post-quantum Vault setup')
   const scope = vaultPqcStore.getScope()
   if (!scope) throw new VaultError('pqc-not-enrolled', 'Wallet post-quantum vault scope is not configured')
   if ((await vaultPqcStore.getMeta(token)) !== null) {
