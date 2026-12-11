@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
+
+Moves the 1Color stack to `@bsv/color-permission-module` 0.2.2 and `@bsv/templates` 2.3.0, and the SDK and wallet toolbox to `@bsv/sdk` 4.2.2 and `@bsv/wallet-toolbox-mobile` 2.18.2. No native change: hosts do not rebuild. Raise the host's versions of these packages to the new floors.
 
 ### Added
 
@@ -9,6 +11,9 @@
 
 ### Changed
 
+- **The peer floors moved.** `@bsv/color-permission-module` is `^0.2.2` and `@bsv/templates` is `^2.3.0`. From 0.2.1, the color module files each managed output with a `p color <64 hex>` tag whose value is 32 random bytes. Before, it was the SHA-256 of the derivation suffix. The shape is the same. Nothing in the toolbox recomputes the tag from a suffix.
+- **The peer floors moved again.** `@bsv/sdk` is `^4.2.2` and `@bsv/wallet-toolbox-mobile` is `^2.18.2`.
+- **The admin originator uses the wallet toolbox's own API.** `@bsv/wallet-toolbox-mobile` 2.18 has `Wallet.setAdminOriginator`, `isAdminOriginator` on the `createAction` arguments, an `isAdminOriginator` check in `listActions`, a minimal funding plan for the admin's actions, and the `refuseOfflineNosendAbort` storage option. The BSV Browser patch no longer carries those changes. `WalletContext` calls `wallet.setAdminOriginator(...)` in place of the private `__bsvVaultAdminOriginator` property. `StorageExpoSQLite.validateResolvedActionInput` reads `isAdminOriginator` in place of `__bsvVaultAdminAuthorized`, and is now an instance property (the toolbox declares it as one). `WalletContext` passes `refuseOfflineNosendAbort: true`, so an unreachable chain service keeps the inputs of a noSend transaction reserved. A host that builds its own wallet must call `setAdminOriginator` once.
 - **The address history reads every page.** `getInternalizedUtxos` and `getProcessedTransactions` read the address's actions in pages of 1000 (`ADDRESS_ACTIONS_PAGE`), up to 50 pages. Before, they read one page. A reused address can get more than 1000 payments, and an import past the first page looked new again.
 - **The vault guard refuses the fixed key ID.** `isAddressRailKeyID` is true for `FIXED_ADDRESS_KEY_ID`, so no connected origin can derive the fixed address or sign with its key.
 

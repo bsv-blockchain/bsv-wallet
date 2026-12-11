@@ -15,7 +15,7 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "peerDependencies": {
-    "@bsv/expo-wallet-toolbox": "^0.23.0",
+    "@bsv/expo-wallet-toolbox": "^1.0.0",
     "@bsv/sdk": "^4.0.1",
     "expo-modules-core": "~57.0.0",
     "expo-secure-store": "~57.0.4",

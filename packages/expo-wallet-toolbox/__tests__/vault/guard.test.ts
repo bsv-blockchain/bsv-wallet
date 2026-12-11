@@ -39,7 +39,7 @@ test('wallet history reveals custom instructions only to the configured first-pa
   })
   const wallet = Object.create(Wallet.prototype) as any
   wallet.identityKey = `02${'11'.repeat(32)}`
-  wallet.__bsvVaultAdminOriginator = ADMIN
+  wallet.adminOriginatorValue = ADMIN
   wallet.storage = { listActions: jest.fn(async () => makeResult()) }
   // Members Wallet's constructor sets since toolbox 2.13 and listActions reads.
   wallet.telemetry = { enabled: false }
