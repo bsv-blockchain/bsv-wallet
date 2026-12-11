@@ -299,9 +299,17 @@ export async function getUtxosForAddress(woc: WocConfig, address: string): Promi
   // A live receive address never legitimately carries anywhere near this many
   // UTXOs; sweepAddress fetches one BEEF per distinct txid in the result, so
   // an unbounded row count is also unbounded network fanout.
+  //
+  // From its 2026-12-14 deploy, WhatsOnChain also lists outputs held under the address's
+  // other associated scripts (bare pay-to-pubkey and bare multisig) and marks
+  // each such row with `scriptType` (bsv-blockchain-woc/woc-issues#58). The
+  // sweep internalizes every row as a BRC-29 P2PKH payment, which these are
+  // not: internalizeAction rejects them, and in a transaction that also pays
+  // this address as P2PKH, the rejection would take the good output with it.
+  // A P2PKH row has no `scriptType`, so keep only those.
   return rp.result
     .slice(0, MAX_UTXO_LISTING_ROWS)
-    .filter((r: any) => r.isSpentInMempoolTx === false)
+    .filter((r: any) => r.isSpentInMempoolTx === false && r.scriptType === undefined)
     .map((r: any) => ({ txid: r.tx_hash, vout: r.tx_pos, satoshis: r.value }))
 }
 
