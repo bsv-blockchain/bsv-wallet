@@ -1,7 +1,9 @@
 package com.margelo.nitro.yubikeypiv
 
 import android.app.Activity
+import android.app.Application
 import android.content.pm.PackageManager
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import com.facebook.react.bridge.ReactApplicationContext
@@ -24,6 +26,8 @@ import com.yubico.yubikit.piv.PinPolicy
 import com.yubico.yubikit.piv.PivSession
 import com.yubico.yubikit.piv.Slot
 import com.yubico.yubikit.piv.TouchPolicy
+import com.yubico.yubikit.yubiotp.YubiOtpSession
+import com.yubico.yubikit.yubiotp.Slot as OtpSlot
 import java.io.IOException
 import java.math.BigInteger
 import java.security.AlgorithmParameters
@@ -58,6 +62,7 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
   private val main = Handler(Looper.getMainLooper())
   private val pivCode = Regex("^[0-9]{6,8}$")
   private val serialCode = Regex("^[A-Za-z0-9._:-]{1,64}$")
+  private val otpChallengeCode = Regex("^[0-9a-f]{64}$")
 
   private val manager: YubiKitManager? by lazy {
     val ctx = NitroModules.applicationContext ?: return@lazy null
@@ -177,6 +182,9 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
         if (activity != null) m?.stopNfcDiscovery(activity)
       } catch (_: Throwable) {}
       nfcActivity = null
+      // A key still on the phone is read again once reader mode ends: claim it
+      // for this app, so Android does not open the key's URL in the browser.
+      NfcLinkGuard.rearm()
     }
   }
 
@@ -595,6 +603,88 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
     return promise
   }
 
+  // ── YubiKey OTP (post-quantum Vault) ──
+
+  override fun otpSlotState(expectedSerial: String): Promise<String> {
+    val promise = Promise<String>()
+    if (!serialCode.matches(expectedSerial)) {
+      promise.reject(vaultError("template-invalid", "invalid expected YubiKey serial"))
+      return promise
+    }
+    withOtp(promise, expectedSerial) { otp ->
+      val state = otp.configurationState
+      fun slot(s: OtpSlot) =
+        "{\"configured\":${state.isConfigured(s)},\"touch\":${state.isTouchTriggered(s)}}"
+      "{\"slot1\":${slot(OtpSlot.ONE)},\"slot2\":${slot(OtpSlot.TWO)}}"
+    }
+    return promise
+  }
+
+  override fun beginOtpEnrollment(): Promise<String> {
+    val promise = Promise<String>()
+    // No secrets without the hook that wipes them when the app leaves the
+    // foreground.
+    if (!installOtpEnrollmentWipe()) {
+      promise.reject(vaultError("otp-no-enrollment", "application lifecycle unavailable"))
+      return promise
+    }
+    OtpEnrollment.begin()
+    promise.resolve("{\"ok\":true}")
+    return promise
+  }
+
+  override fun writeOtpEnrollment(expectedSerial: String): Promise<String> {
+    val promise = Promise<String>()
+    if (!serialCode.matches(expectedSerial)) {
+      promise.reject(vaultError("template-invalid", "invalid expected YubiKey serial"))
+      return promise
+    }
+    // Private copies, taken under the enrollment lock: going to the background
+    // during the exchange zeroes the live pair, and must not turn this write
+    // into one of an all-zero secret. The copies are zeroed when the operation ends.
+    val keys = try {
+      synchronized(OtpEnrollment) {
+        val (s1, s2) = OtpEnrollment.secrets()
+        listOf(OtpSlot.ONE to s1.copyOf(), OtpSlot.TWO to s2.copyOf())
+      }
+    } catch (_: OtpEnrollment.NoEnrollmentException) {
+      promise.reject(vaultError("otp-no-enrollment", "no OTP enrollment in progress"))
+      return promise
+    }
+    withOtp(promise, expectedSerial, cleanup = { keys.forEach { (_, key) -> key.fill(0) } }) { otp ->
+      OtpSlots.writeAndVerify(otp, keys)
+      "{\"ok\":true}"
+    }
+    return promise
+  }
+
+  override fun endOtpEnrollment() {
+    OtpEnrollment.end()
+  }
+
+  override fun otpChallenge(expectedSerial: String, challenge: String): Promise<String> {
+    val promise = Promise<String>()
+    if (!serialCode.matches(expectedSerial)) {
+      promise.reject(vaultError("template-invalid", "invalid expected YubiKey serial"))
+      return promise
+    }
+    // Checked before any NFC or USB exchange.
+    if (!otpChallengeCode.matches(challenge)) {
+      promise.reject(vaultError("otp-bad-challenge", "OTP challenge must be 64 lowercase hex characters"))
+      return promise
+    }
+    val challengeBytes = hexToBytes(challenge)
+    withOtp(promise, expectedSerial) { otp ->
+      val r1 = otp.calculateHmacSha1(OtpSlot.ONE, challengeBytes, null)
+      val r2 = otp.calculateHmacSha1(OtpSlot.TWO, challengeBytes, null)
+      if (r1.size != 20 || r2.size != 20) {
+        throw VaultException("wrong-key", "OTP response was not 20 bytes per slot")
+      }
+      "{\"response\":\"${r1.toHex()}${r2.toHex()}\"}"
+    }
+    return promise
+  }
+
   // ── helpers ──
 
   /**
@@ -615,6 +705,33 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
       } catch (t: Throwable) {
         if (t is IOException) forgetRemovedDevice(device)
         promise.reject(mapError(t))
+      }
+    }
+  }
+
+  /**
+   * The OTP counterpart of `withPiv`: `OtpTransport.run` opens the connection,
+   * checks the serial on it and runs `block`. `cleanup` runs once when the
+   * operation ends, however it ends, and the promise always settles.
+   */
+  private fun withOtp(
+    promise: Promise<String>,
+    expectedSerial: String,
+    cleanup: () -> Unit = {},
+    block: (YubiOtpSession) -> String
+  ) {
+    val device = currentDevice
+    if (device == null) {
+      cleanup()
+      promise.reject(vaultError("no-key", "no YubiKey present"))
+      return
+    }
+    OtpTransport.run(device, expectedSerial, ::mapError, block) { json, error, connectionLost ->
+      try {
+        if (connectionLost) forgetRemovedDevice(device)
+        if (error != null) promise.reject(error) else promise.resolve(json!!)
+      } finally {
+        cleanup()
       }
     }
   }
@@ -688,9 +805,6 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
     }
   }
 
-  /** Small carrier so a code path can name its own VAULT_ERR code + detail. */
-  private class VaultException(val code: String, val detail: String) : Exception("$code:$detail")
-
   private fun vaultError(code: String, detail: String): Throwable = Error("VAULT_ERR:$code:$detail")
 
   private fun mapError(t: Throwable): Throwable = when (t) {
@@ -752,6 +866,35 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
   }
 
   companion object {
+    private var otpWipeInstalled = false
+
+    /**
+     * Zero the OTP enrollment when the app goes to the background, that is
+     * when an Activity of this app stops. Not on pause: the system USB
+     * permission dialog pauses the Activity without stopping it, and must not
+     * end an enrollment before its write. Installed once per process, before
+     * the first secrets exist. False when there is no Application to hook.
+     */
+    @Synchronized
+    private fun installOtpEnrollmentWipe(): Boolean {
+      if (otpWipeInstalled) return true
+      val application = NitroModules.applicationContext?.applicationContext as? Application ?: return false
+      application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityStopped(activity: Activity) {
+          OtpEnrollment.end()
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+        override fun onActivityStarted(activity: Activity) {}
+        override fun onActivityResumed(activity: Activity) {}
+        override fun onActivityPaused(activity: Activity) {}
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+        override fun onActivityDestroyed(activity: Activity) {}
+      })
+      otpWipeInstalled = true
+      return true
+    }
+
     private const val VAULT_SLOT = 0x82
     private const val ATTESTATION_ASSET = "yubico-vault-attestation.pem"
     /** Firmware-default PIV management key (0x0102…08 ×3, 24 bytes). */
