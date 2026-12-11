@@ -14,6 +14,10 @@
 
 - **The `i18next` peer range is now `^25.2.1 || ^26.3.4`.** i18next 26.3.4 fixes GHSA-6jcc-5g8w-32mx: `addResourceBundle` with `deep` and `overwrite` could corrupt a built-in object on `Object.prototype`. The toolbox uses none of the options that i18next 26 removed (`initImmediate`, the `interpolation.format` function, `showSupportNotice`, `simplifyPluralSuffix`). A host on i18next 25 still installs without a peer warning. Move the host to `^26.3.4` to get the fix.
 
+### Fixed
+
+- **The address sweep skips outputs that are not P2PKH.** From its 2026-12-14 deploy, WhatsOnChain's `/address/{address}/unspent/all` also lists outputs held under the address's other associated scripts: bare pay-to-pubkey and bare multisig (bsv-blockchain-woc/woc-issues#58). It marks each such row with `script` and `scriptType`. The sweep imports every row as a BRC-29 `wallet payment`, which `internalizeAction` accepts only for the P2PKH script, so these rows failed on every pass and kept the address watched forever. In a transaction that also paid the address as P2PKH, the failure also blocked the good output. `getUtxosForAddress` now drops any row that has a `scriptType`. A P2PKH row has none, so ordinary sweeps do not change. Such an output needs the address's public key, which a spend from the address shows; the fixed receive address is reused, so this can happen to it.
+
 ## 1.0.0
 
 The first stable release. It adds one fix to 0.30.0: Delete Wallet no longer builds the departing wallet again. No native change: hosts do not rebuild. No API changes, so no host action is necessary.
