@@ -13,7 +13,8 @@ linkWorkspacePackages: true
 # `catalog:`, and the overrides pin every transitive copy to the same version.
 catalog:
   '@bsv/sdk': '^4.0.1'
-  '@bsv/templates': '^2.2.0'
+  # TEMPORARY (PR 1858): switch to ^2.4.0 in Task 12
+  '@bsv/templates': 'link:../ts-stack-pq-wallet/packages/helpers/ts-templates'
   '@bsv/wallet-toolbox-client': 'npm:@bsv/wallet-toolbox-mobile@^2.15.1'
   '@bsv/wallet-toolbox-mobile': '^2.15.1'
   '@bsv/color-permission-module': '^0.2.0'
@@ -35,7 +36,8 @@ overrides:
   'react-native': '0.86.3'
   '@react-native/virtualized-lists': '0.86.3'
   '@bsv/sdk': 'catalog:'
-  '@bsv/templates': 'catalog:'
+  # TEMPORARY (PR 1858): switch to ^2.4.0 in Task 12
+  '@bsv/templates': 'link:../ts-stack-pq-wallet/packages/helpers/ts-templates'
   '@bsv/wallet-toolbox-client': 'catalog:'
   '@bsv/wallet-toolbox-mobile': 'catalog:'
   '@bsv/color-permission-module': 'catalog:'

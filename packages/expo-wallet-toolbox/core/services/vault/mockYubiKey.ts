@@ -11,8 +11,8 @@
  * DEV/test only. Never bundled into a path a production user reaches.
  */
 import { p256 } from '@noble/curves/nist.js'
-import { Utils } from '@bsv/sdk'
-import { VaultDriver, KeyEvent } from './driver'
+import { Utils, Hash } from '@bsv/sdk'
+import { VaultDriver, VaultOtpDriver, OtpSlotState, KeyEvent } from './driver'
 import { VaultError } from './types'
 
 type TouchBehavior = 'instant' | 'timeout'
@@ -53,13 +53,18 @@ const freshRecord = (): MockKeyRecord => ({
   otherPivSlotOccupied: false
 })
 
-export class MockYubiKey implements VaultDriver {
+export class MockYubiKey implements VaultDriver, VaultOtpDriver {
   private listeners = new Set<(e: KeyEvent) => void>()
   private present = false
   private serial = 'MOCK-1'
   private keys = new Map<string, MockKeyRecord>()
   private touch: TouchBehavior = 'instant'
   private lastStartMessage: string | undefined
+  /** OTP slot secrets per serial. Kept apart from MockKeyRecord because a PIV
+   * reset does not touch the OTP application. */
+  private otpSecrets = new Map<string, { s1: number[]; s2: number[] }>()
+  private otpPending: { s1: number[]; s2: number[] } | null = null
+  private otpProtected = new Set<1 | 2>()
 
   /** The current serial's record, created on first use. */
   private record(): MockKeyRecord {
@@ -126,6 +131,20 @@ export class MockYubiKey implements VaultDriver {
    * certificate. Production never gets this software driver. */
   setManufacturerAttested(attested: boolean): void {
     this.record().manufacturerAttested = attested
+  }
+
+  /** Make an OTP slot refuse to be overwritten (access code protected). */
+  setOtpSlotProtected(slot: 1 | 2): void {
+    this.otpProtected.add(slot)
+  }
+
+  /** Give a serial known OTP secrets (20 bytes each, hex), as a key that was
+   * enrolled earlier. Needs no key present. */
+  presetOtpSlots(serial: string, s1Hex: string, s2Hex: string): void {
+    const s1 = Utils.toArray(s1Hex, 'hex')
+    const s2 = Utils.toArray(s2Hex, 'hex')
+    if (s1.length !== 20 || s2.length !== 20) throw new Error('OTP secrets must be 20 bytes')
+    this.otpSecrets.set(serial, { s1, s2 })
   }
 
   /** The last NFC alert text passed to start(), for tests. */
@@ -361,7 +380,47 @@ export class MockYubiKey implements VaultDriver {
     return { signature: Utils.toHex(Array.from(der)) }
   }
 
+  // ---- VaultOtpDriver --------------------------------------------------
+  async otpSlotState(expectedSerial: string): Promise<OtpSlotState> {
+    this.requireExpectedSerial(expectedSerial)
+    const configured = this.otpSecrets.has(this.serial)
+    return { slot1: { configured, touch: false }, slot2: { configured, touch: false } }
+  }
+
+  async beginOtpEnrollment(): Promise<void> {
+    this.otpPending = { s1: this.randomBytes(20), s2: this.randomBytes(20) }
+  }
+
+  async writeOtpEnrollment(expectedSerial: string): Promise<void> {
+    this.requireExpectedSerial(expectedSerial)
+    if (!this.otpPending) throw new VaultError('otp-no-enrollment', 'No OTP enrollment has begun')
+    if (this.otpProtected.size > 0) throw new VaultError('otp-slot-protected', 'An OTP slot is protected')
+    this.otpSecrets.set(this.serial, { s1: [...this.otpPending.s1], s2: [...this.otpPending.s2] })
+  }
+
+  endOtpEnrollment(): void {
+    this.otpPending = null
+  }
+
+  async otpChallenge(expectedSerial: string, challengeHex: string): Promise<string> {
+    this.requireExpectedSerial(expectedSerial)
+    if (!/^[0-9a-f]{64}$/.test(challengeHex)) {
+      throw new VaultError('otp-bad-challenge', 'Challenge must be 32 bytes of lowercase hex')
+    }
+    const secrets = this.otpSecrets.get(this.serial)
+    if (!secrets) throw new VaultError('wrong-key', 'OTP slots are not configured')
+    const msg = Utils.toArray(challengeHex, 'hex')
+    return (
+      Utils.toHex(new Hash.SHA1HMAC(secrets.s1).update(msg).digest()) +
+      Utils.toHex(new Hash.SHA1HMAC(secrets.s2).update(msg).digest())
+    )
+  }
+
   // ---- internals -------------------------------------------------------
+  private randomBytes(n: number): number[] {
+    return Array.from(p256.utils.randomSecretKey().slice(0, n))
+  }
+
   private requirePresent(): void {
     if (!this.present) throw new VaultError('no-key', 'No YubiKey present')
   }

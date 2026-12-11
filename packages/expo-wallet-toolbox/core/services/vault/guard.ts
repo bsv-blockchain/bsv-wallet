@@ -41,6 +41,14 @@ import {
 import { DB_EXPORT_PROTOCOL } from '../../storage/encryptedDbImage'
 import { ownOriginatorLabel } from '../../storage/methods/vaultGuardSql'
 import { bakedCommitments, R1C_LOCK_LEN, R1C_MAX_KEYS } from './r1comb'
+import {
+  VAULT_PQC_ID_PROTOCOL,
+  VAULT_PQC_KEY_PROTOCOL,
+  VAULT_PQC_MARKER_PROTOCOL,
+  VAULT_PQC_SALT_PROTOCOL
+} from '../vaultPqc/derive'
+import { VAULT_PQC_META_PROTOCOL_ID } from '../vaultPqc/metaAuthority'
+import { PostQuantumWallet, VAULT_PQC_LOCK_LEN } from '../vaultPqc/template'
 
 const VAULT_LABEL = 'vault'
 // An R1C locking script is about 45 KB before JS string/object overhead. Keep
@@ -119,7 +127,19 @@ const PRIVILEGED_CAPABLE = new Set<keyof WalletInterface>([
  * forwarded createHmac/verifyHmac (WalletConnectionContext.tsx's
  * IMPLEMENTED_METHODS) — only an admin-originator call from this package's
  * own vault code ever reaches it. */
-const VAULT_PROTOCOL_NAMES = new Set(['vault', 'vault salt', 'vault marker', 'vault descriptor', 'vault meta'])
+const VAULT_PROTOCOL_NAMES = new Set([
+  'vault',
+  'vault salt',
+  'vault marker',
+  'vault descriptor',
+  'vault meta',
+  // Post-quantum Vault namespaces (vaultPqc/derive.ts, vaultPqc/metaAuthority.ts).
+  VAULT_PQC_ID_PROTOCOL[1],
+  VAULT_PQC_SALT_PROTOCOL[1],
+  VAULT_PQC_KEY_PROTOCOL[1],
+  VAULT_PQC_MARKER_PROTOCOL[1],
+  VAULT_PQC_META_PROTOCOL_ID[1]
+])
 
 /** The 1Color token protocols (`[2, 'p color <assetTag> <prefix> <suffix>']`)
  * are not reserved here: their `'p '` prefix routes every call under them to
@@ -444,12 +464,36 @@ export function isR1CLockingScript(lockingScript: unknown): boolean {
   }
 }
 
+/** A Post-quantum Vault lock: the PostQuantumWallet template with any two
+ * commitments. Never throws; anything malformed is simply not a match. */
+export function isVaultPqcLockingScript(lockingScript: unknown): boolean {
+  if (typeof lockingScript !== 'string') return false
+  const normalized = lockingScript.trim()
+  if (normalized.length !== VAULT_PQC_LOCK_LEN * 2 || !/^[0-9a-fA-F]+$/.test(normalized)) return false
+  try {
+    // The template only reads the script's bytes, so this package's @bsv/sdk
+    // LockingScript satisfies it although the linked template has its own copy.
+    return PostQuantumWallet.isPostQuantumWallet(LockingScript.fromHex(normalized) as any)
+  } catch {
+    return false
+  }
+}
+
 function isSensitiveAction(action: ExtendedWalletAction): boolean {
   if (action.labels?.includes(VAULT_LABEL)) return true
-  if (action.outputs?.some(output => output.basket.startsWith('admin') || isR1CLockingScript(output.lockingScript))) {
+  if (
+    action.outputs?.some(
+      output =>
+        output.basket.startsWith('admin') ||
+        isR1CLockingScript(output.lockingScript) ||
+        isVaultPqcLockingScript(output.lockingScript)
+    )
+  ) {
     return true
   }
-  return !!action.inputs?.some(input => isR1CLockingScript(input.sourceLockingScript))
+  return !!action.inputs?.some(
+    input => isR1CLockingScript(input.sourceLockingScript) || isVaultPqcLockingScript(input.sourceLockingScript)
+  )
 }
 
 function enrichedArgs(args: ListActionsArgs, offset: number): ListActionsArgs {

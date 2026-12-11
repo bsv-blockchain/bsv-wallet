@@ -74,6 +74,7 @@ export {
   isMandalaAvailable,
   isVaultEnabled,
   isVaultAvailable,
+  isVaultPqcAvailable,
   resetToolboxConfig
 } from './toolboxConfig'
 export { isE2eBuild, getE2eBroadcasterUrl, e2eSafeChain } from './e2e/mode'
@@ -489,6 +490,39 @@ export * from './services/vault/markerLookup'
 export * from './services/vault/chainRecovery'
 export * from './services/vault/setupGate'
 export * from './services/vault/walletKind'
+
+// Post-quantum Vault (WOTS+ / OTP-key, behind vaultPqcEnabled): the public API only, by name.
+// The template, derivation, tap session, meta authority, key registry and the writing half of
+// the store stay inside the package. Every name here carries `VaultPqc` / `VAULT_PQC_`, so it
+// cannot collide with an R1Comb export (those modules use `export *`).
+export { VAULT_PQC_ACTION_LABEL } from './services/vault/pqcLabel'
+export { vaultPqcStoreReader } from './services/vaultPqc/store'
+export type { VaultPqcKeyRecord, VaultPqcMeta, VaultPqcPoolEntry } from './services/vaultPqc/store'
+export {
+  previewVaultPqcKey,
+  setupVaultPqc,
+  VAULT_PQC_MAX_KEYS,
+  VAULT_PQC_MIN_KEYS,
+  VAULT_PQC_POOL_SIZE
+} from './services/vaultPqc/setup'
+export type {
+  VaultPqcSetupEvent,
+  VaultPqcSetupKey,
+  VaultPqcSetupOptions,
+  VaultPqcSetupProgress
+} from './services/vaultPqc/setup'
+export { depositToVaultPqc, resolveHeldVaultPqcDeposit, VAULT_PQC_BASKET } from './services/vaultPqc/deposit'
+export type { VaultPqcDepositResolution, VaultPqcDepositWallet } from './services/vaultPqc/deposit'
+export { refillVaultPqcPool, resolveHeldVaultPqcWithdrawal, withdrawFromVaultPqc } from './services/vaultPqc/withdraw'
+export type { VaultPqcSpendResult, VaultPqcWithdrawalResolution } from './services/vaultPqc/withdraw'
+export { scanVaultPqc, verifyRecoveredVaultPqc, VAULT_PQC_RECOVERY_GAP } from './services/vaultPqc/recovery'
+export type {
+  VaultPqcIndexRead,
+  VaultPqcRecoveredOutput,
+  VaultPqcScanResult,
+  VaultPqcScanRetry
+} from './services/vaultPqc/recovery'
+export { forgetVaultPqcSetup } from './services/vaultPqc/forget'
 
 // Connection/pairing state (QR-paired desktop sessions), the vault ceremony
 // context (React face of the ceremonyHost singleton), and the shared

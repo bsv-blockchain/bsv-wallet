@@ -134,6 +134,31 @@ export type VaultErrorCode =
   /** The wallet was restored from older key slices and has no recovery
    *  phrase, so it cannot make a vault. No details. */
   | 'no-mnemonic'
+  /** OTP write without a begun enrollment. No details. */
+  | 'otp-no-enrollment'
+  /** An OTP slot is access-code protected and will not be overwritten. */
+  | 'otp-slot-protected'
+  /** The card's OTP slot did not answer the verification challenge as expected. */
+  | 'otp-verify-failed'
+  /** The OTP challenge is not 32 bytes of lowercase hex. */
+  | 'otp-bad-challenge'
+  /** Post-quantum Vault: the card's check value differs from the stored one. */
+  | 'pqc-check-mismatch'
+  /** Post-quantum Vault: no unused pool index is left. */
+  | 'pqc-pool-empty'
+  /** Post-quantum Vault: this wallet has no Post-quantum Vault. */
+  | 'pqc-not-enrolled'
+  /** Post-quantum Vault: this wallet already has one; setup is refused. */
+  | 'pqc-exists'
+  /** Post-quantum Vault: a basket output's lock is not this Vault's (a copy
+   *  anyone can pay to a published marker). Nothing was signed; retry. */
+  | 'pqc-foreign-output'
+  /** Post-quantum Vault setup: the chain shows the wallet's latest
+   *  Post-quantum Vault generation with an output that is unspent or could
+   *  not be read. A new setup overwrites the keys' OTP secret, which is the
+   *  only way to spend it. Details: `{ generation, outputs, satoshis,
+   *  unclear }`. Recover instead, or pass `acknowledgeFundsLoss: true`. */
+  | 'pqc-funds-at-risk'
 
 export class VaultError extends Error {
   code: VaultErrorCode

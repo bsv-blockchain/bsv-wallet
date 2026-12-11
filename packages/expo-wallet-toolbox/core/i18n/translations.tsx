@@ -586,6 +586,19 @@ const resources = {
       vault_err_no_transaction: 'The transfer could not be completed. Please try again.',
       vault_err_nfc_lost: 'The connection dropped. Hold the key steady against your phone.',
       vault_err_lookup_unknown: "Couldn't check the blockchain just now. Nothing was changed. Try again in a moment.",
+      vault_err_otp_no_enrollment: 'Key setup has not started. Start the setup again.',
+      vault_err_otp_slot_protected:
+        'A one-time password slot on this key is protected by an access code, so it cannot be changed.',
+      vault_err_otp_verify_failed: 'The key did not confirm the new setup. Hold it to the phone and try again.',
+      vault_err_otp_bad_challenge: 'The request to the key was not valid. Please try again.',
+      vault_err_pqc_check_mismatch: "This key doesn't match this Post-quantum Vault.",
+      vault_err_pqc_pool_empty: 'The Post-quantum Vault has no unused locks left. Tap one of its keys to make more.',
+      vault_err_pqc_not_enrolled: 'No Post-quantum Vault is set up.',
+      vault_err_pqc_exists: 'This wallet already has a Post-quantum Vault.',
+      vault_err_pqc_foreign_output:
+        "A deposit that isn't part of this vault was set aside. Nothing was sent. Try again.",
+      vault_err_pqc_funds_at_risk:
+        'An earlier Post-quantum Vault may still hold funds. Recover it instead. A new setup overwrites its keys, and those funds are lost.',
       vault_err_keys_unproven:
         "Some keys in this vault haven't been checked on this phone yet. Hold each key to the phone to check it, or continue without the unchecked keys.",
       vault_err_not_enough_proven_keys:
@@ -1819,6 +1832,17 @@ const resources = {
       vault_err_no_transaction: '转账未能完成。请重试。',
       vault_err_nfc_lost: '连接已断开。请将密钥稳定贴在手机上。',
       vault_err_lookup_unknown: '暂时无法检查区块链。未做任何更改。请稍后重试。',
+      vault_err_otp_no_enrollment: '密钥设置尚未开始。请重新开始设置。',
+      vault_err_otp_slot_protected: '这把密钥的一次性密码槽受访问码保护，无法更改。',
+      vault_err_otp_verify_failed: '密钥未能确认新的设置。请将它贴近手机后重试。',
+      vault_err_otp_bad_challenge: '发给密钥的请求无效。请重试。',
+      vault_err_pqc_check_mismatch: '这把密钥与此抗量子保险库不匹配。',
+      vault_err_pqc_pool_empty: '抗量子保险库没有未使用的锁了。请轻触它的一把密钥以生成更多。',
+      vault_err_pqc_not_enrolled: '尚未设置抗量子保险库。',
+      vault_err_pqc_exists: '此钱包已有一个抗量子保险库。',
+      vault_err_pqc_foreign_output: '一笔不属于此保险库的存款已被移出。未发送任何内容。请重试。',
+      vault_err_pqc_funds_at_risk:
+        '之前的抗量子保险库可能仍有资金。请改为恢复它。重新设置会覆盖它的密钥，这些资金将会丢失。',
       vault_err_keys_unproven:
         '此保险库中有些密钥尚未在这部手机上验证。请将每把密钥贴近手机进行验证，或不使用未验证的密钥继续。',
       vault_err_not_enough_proven_keys:
@@ -3038,6 +3062,20 @@ const resources = {
       vault_err_no_transaction: 'स्थानांतरण पूरा नहीं हो सका। कृपया पुनः प्रयास करें।',
       vault_err_nfc_lost: 'कनेक्शन टूट गया। कुंजी को फ़ोन पर स्थिर रखें।',
       vault_err_lookup_unknown: 'अभी ब्लॉकचेन की जाँच नहीं हो सकी। कुछ भी नहीं बदला गया। थोड़ी देर बाद फिर कोशिश करें।',
+      vault_err_otp_no_enrollment: 'कुंजी का सेटअप शुरू नहीं हुआ है। सेटअप फिर से शुरू करें।',
+      vault_err_otp_slot_protected:
+        'इस कुंजी का वन-टाइम पासवर्ड स्लॉट एक्सेस कोड से सुरक्षित है, इसलिए इसे बदला नहीं जा सकता।',
+      vault_err_otp_verify_failed: 'कुंजी ने नए सेटअप की पुष्टि नहीं की। इसे फ़ोन से लगाकर फिर कोशिश करें।',
+      vault_err_otp_bad_challenge: 'कुंजी को भेजा गया अनुरोध मान्य नहीं था। कृपया पुनः प्रयास करें।',
+      vault_err_pqc_check_mismatch: 'यह कुंजी इस पोस्ट-क्वांटम वॉल्ट से मेल नहीं खाती।',
+      vault_err_pqc_pool_empty:
+        'पोस्ट-क्वांटम वॉल्ट में कोई अप्रयुक्त लॉक नहीं बचा है। और बनाने के लिए इसकी किसी कुंजी को टैप करें।',
+      vault_err_pqc_not_enrolled: 'कोई पोस्ट-क्वांटम वॉल्ट सेट अप नहीं है।',
+      vault_err_pqc_exists: 'इस वॉलेट में पहले से एक पोस्ट-क्वांटम वॉल्ट है।',
+      vault_err_pqc_foreign_output:
+        'एक जमा जो इस वॉल्ट का हिस्सा नहीं है, अलग कर दी गई। कुछ भी नहीं भेजा गया। फिर कोशिश करें।',
+      vault_err_pqc_funds_at_risk:
+        'पहले के पोस्ट-क्वांटम वॉल्ट में अब भी धनराशि हो सकती है। इसके बजाय उसे बहाल करें। नया सेटअप उसकी कुंजियों को बदल देता है और वह धनराशि खो जाती है।',
       vault_err_keys_unproven:
         'इस वॉल्ट की कुछ कुंजियाँ इस फ़ोन पर अभी जाँची नहीं गई हैं। हर कुंजी को फ़ोन से छुआकर जाँचें, या बिना जाँची कुंजियों के आगे बढ़ें।',
       vault_err_not_enough_proven_keys:
@@ -4309,6 +4347,21 @@ const resources = {
       vault_err_nfc_lost: 'Se perdió la conexión. Mantén la llave firme contra el teléfono.',
       vault_err_lookup_unknown:
         'No se pudo comprobar la blockchain en este momento. No se cambió nada. Inténtalo de nuevo en un momento.',
+      vault_err_otp_no_enrollment: 'La configuración de la llave no ha comenzado. Vuelve a iniciar la configuración.',
+      vault_err_otp_slot_protected:
+        'Una ranura de contraseña de un solo uso de esta llave está protegida con un código de acceso y no se puede cambiar.',
+      vault_err_otp_verify_failed:
+        'La llave no confirmó la nueva configuración. Acércala al teléfono e inténtalo de nuevo.',
+      vault_err_otp_bad_challenge: 'La solicitud enviada a la llave no era válida. Inténtalo de nuevo.',
+      vault_err_pqc_check_mismatch: 'Esta llave no coincide con esta caja fuerte poscuántica.',
+      vault_err_pqc_pool_empty:
+        'La caja fuerte poscuántica no tiene cerraduras sin usar. Toca una de sus llaves para crear más.',
+      vault_err_pqc_not_enrolled: 'No hay ninguna caja fuerte poscuántica configurada.',
+      vault_err_pqc_exists: 'Esta cartera ya tiene una caja fuerte poscuántica.',
+      vault_err_pqc_foreign_output:
+        'Se apartó un depósito que no forma parte de esta caja fuerte. No se envió nada. Inténtalo de nuevo.',
+      vault_err_pqc_funds_at_risk:
+        'Una caja fuerte poscuántica anterior aún puede tener fondos. Recupérala en su lugar. Una nueva configuración sobrescribe sus llaves y esos fondos se pierden.',
       vault_err_keys_unproven:
         'Algunas llaves de esta bóveda aún no se han comprobado en este teléfono. Acerca cada llave al teléfono para comprobarla, o continúa sin las llaves sin comprobar.',
       vault_err_not_enough_proven_keys:
@@ -5597,6 +5650,21 @@ const resources = {
       vault_err_nfc_lost: 'La connexion a été perdue. Maintenez la clé bien à plat contre votre téléphone.',
       vault_err_lookup_unknown:
         "Impossible de vérifier la blockchain pour le moment. Rien n'a été modifié. Réessayez dans un instant.",
+      vault_err_otp_no_enrollment: 'La configuration de la clé n’a pas commencé. Recommencez la configuration.',
+      vault_err_otp_slot_protected:
+        'Un emplacement de mot de passe à usage unique de cette clé est protégé par un code d’accès et ne peut pas être modifié.',
+      vault_err_otp_verify_failed:
+        'La clé n’a pas confirmé la nouvelle configuration. Approchez-la du téléphone et réessayez.',
+      vault_err_otp_bad_challenge: 'La demande envoyée à la clé n’était pas valide. Veuillez réessayer.',
+      vault_err_pqc_check_mismatch: 'Cette clé ne correspond pas à ce coffre post-quantique.',
+      vault_err_pqc_pool_empty:
+        'Le coffre post-quantique n’a plus de verrous inutilisés. Approchez l’une de ses clés pour en créer d’autres.',
+      vault_err_pqc_not_enrolled: 'Aucun coffre post-quantique n’est configuré.',
+      vault_err_pqc_exists: 'Ce portefeuille a déjà un coffre post-quantique.',
+      vault_err_pqc_foreign_output:
+        'Un dépôt qui ne fait pas partie de ce coffre a été mis de côté. Rien n’a été envoyé. Réessayez.',
+      vault_err_pqc_funds_at_risk:
+        'Un coffre post-quantique précédent contient peut-être encore des fonds. Récupérez-le plutôt. Une nouvelle configuration écrase ses clés et ces fonds sont perdus.',
       vault_err_keys_unproven:
         "Certaines clés de ce coffre n'ont pas encore été vérifiées sur ce téléphone. Approchez chaque clé du téléphone pour la vérifier, ou continuez sans les clés non vérifiées.",
       vault_err_not_enough_proven_keys:
@@ -6852,6 +6920,18 @@ const resources = {
       vault_err_no_transaction: 'تعذّر إتمام التحويل. يرجى المحاولة مرة أخرى.',
       vault_err_nfc_lost: 'انقطع الاتصال. أمسك المفتاح ثابتًا على الهاتف.',
       vault_err_lookup_unknown: 'تعذّر فحص البلوكتشين الآن. لم يتم تغيير أي شيء. حاول مرة أخرى بعد قليل.',
+      vault_err_otp_no_enrollment: 'لم يبدأ إعداد المفتاح. ابدأ الإعداد من جديد.',
+      vault_err_otp_slot_protected:
+        'إحدى خانات كلمة المرور لمرة واحدة في هذا المفتاح محمية برمز وصول، ولا يمكن تغييرها.',
+      vault_err_otp_verify_failed: 'لم يؤكد المفتاح الإعداد الجديد. قرّبه من الهاتف وحاول مرة أخرى.',
+      vault_err_otp_bad_challenge: 'الطلب المرسل إلى المفتاح غير صالح. يرجى المحاولة مرة أخرى.',
+      vault_err_pqc_check_mismatch: 'هذا المفتاح لا يطابق هذه الخزنة المقاومة للكم.',
+      vault_err_pqc_pool_empty: 'لم تعد في الخزنة المقاومة للكم أقفال غير مستخدمة. قرّب أحد مفاتيحها لإنشاء المزيد.',
+      vault_err_pqc_not_enrolled: 'لم يتم إعداد خزنة مقاومة للكم.',
+      vault_err_pqc_exists: 'لهذه المحفظة خزنة مقاومة للكم بالفعل.',
+      vault_err_pqc_foreign_output: 'تم استبعاد إيداع ليس جزءًا من هذه الخزنة. لم يتم إرسال أي شيء. حاول مرة أخرى.',
+      vault_err_pqc_funds_at_risk:
+        'قد تكون في خزنة مقاومة للكم سابقة أموال حتى الآن. استعدها بدلًا من ذلك. الإعداد الجديد يستبدل مفاتيحها وتضيع تلك الأموال.',
       vault_err_keys_unproven:
         'لم يتم بعد فحص بعض مفاتيح هذه الخزنة على هذا الهاتف. قرّب كل مفتاح من الهاتف لفحصه، أو تابع بدون المفاتيح التي لم تُفحص.',
       vault_err_not_enough_proven_keys:
@@ -8096,6 +8176,21 @@ const resources = {
       vault_err_nfc_lost: 'A ligação caiu. Mantenha a chave firme contra o telemóvel.',
       vault_err_lookup_unknown:
         'Não foi possível verificar a blockchain agora. Nada foi alterado. Tente novamente em instantes.',
+      vault_err_otp_no_enrollment: 'A configuração da chave ainda não começou. Inicie a configuração novamente.',
+      vault_err_otp_slot_protected:
+        'Um slot de palavra-passe de uso único desta chave está protegido por um código de acesso e não pode ser alterado.',
+      vault_err_otp_verify_failed:
+        'A chave não confirmou a nova configuração. Encoste-a ao telemóvel e tente novamente.',
+      vault_err_otp_bad_challenge: 'O pedido enviado à chave não era válido. Tente novamente.',
+      vault_err_pqc_check_mismatch: 'Esta chave não corresponde a este cofre pós-quântico.',
+      vault_err_pqc_pool_empty:
+        'O cofre pós-quântico não tem fechaduras por usar. Encoste uma das chaves dele para criar mais.',
+      vault_err_pqc_not_enrolled: 'Nenhum cofre pós-quântico está configurado.',
+      vault_err_pqc_exists: 'Esta carteira já tem um cofre pós-quântico.',
+      vault_err_pqc_foreign_output:
+        'Um depósito que não faz parte deste cofre foi posto de lado. Nada foi enviado. Tente novamente.',
+      vault_err_pqc_funds_at_risk:
+        'Um cofre pós-quântico anterior ainda pode ter fundos. Recupere-o em vez disso. Uma nova configuração substitui as chaves dele e esses fundos perdem-se.',
       vault_err_keys_unproven:
         'Algumas chaves deste cofre ainda não foram verificadas neste telefone. Aproxime cada chave do telefone para verificá-la, ou continue sem as chaves não verificadas.',
       vault_err_not_enough_proven_keys:
@@ -9364,6 +9459,19 @@ const resources = {
       vault_err_no_transaction: 'স্থানান্তর সম্পন্ন করা যায়নি। আবার চেষ্টা করুন।',
       vault_err_nfc_lost: 'সংযোগ বিচ্ছিন্ন হয়েছে। কী-টি ফোনের সঙ্গে স্থিরভাবে ধরে রাখুন।',
       vault_err_lookup_unknown: 'এই মুহূর্তে ব্লকচেইন যাচাই করা যায়নি। কিছুই বদলানো হয়নি। একটু পরে আবার চেষ্টা করুন।',
+      vault_err_otp_no_enrollment: 'কী সেটআপ শুরু হয়নি। সেটআপ আবার শুরু করুন।',
+      vault_err_otp_slot_protected:
+        'এই কী-র একটি ওয়ান-টাইম পাসওয়ার্ড স্লট অ্যাক্সেস কোড দিয়ে সুরক্ষিত, তাই এটি বদলানো যাবে না।',
+      vault_err_otp_verify_failed: 'কী নতুন সেটআপ নিশ্চিত করেনি। এটি ফোনের কাছে ধরে আবার চেষ্টা করুন।',
+      vault_err_otp_bad_challenge: 'কী-তে পাঠানো অনুরোধটি বৈধ ছিল না। অনুগ্রহ করে আবার চেষ্টা করুন।',
+      vault_err_pqc_check_mismatch: 'এই কী এই পোস্ট-কোয়ান্টাম ভল্টের সঙ্গে মেলে না।',
+      vault_err_pqc_pool_empty: 'পোস্ট-কোয়ান্টাম ভল্টে আর কোনো অব্যবহৃত লক নেই। আরও তৈরি করতে এর একটি কী ট্যাপ করুন।',
+      vault_err_pqc_not_enrolled: 'কোনো পোস্ট-কোয়ান্টাম ভল্ট সেট আপ করা নেই।',
+      vault_err_pqc_exists: 'এই ওয়ালেটে ইতিমধ্যে একটি পোস্ট-কোয়ান্টাম ভল্ট আছে।',
+      vault_err_pqc_foreign_output:
+        'এই ভল্টের অংশ নয় এমন একটি জমা সরিয়ে রাখা হয়েছে। কিছুই পাঠানো হয়নি। আবার চেষ্টা করুন।',
+      vault_err_pqc_funds_at_risk:
+        'আগের একটি পোস্ট-কোয়ান্টাম ভল্টে এখনো তহবিল থাকতে পারে। তার বদলে সেটি পুনরুদ্ধার করুন। নতুন সেটআপ তার কী-গুলো মুছে নতুন করে লেখে এবং সেই তহবিল হারিয়ে যায়।',
       vault_err_keys_unproven:
         'এই ভল্টের কিছু কী এখনো এই ফোনে যাচাই করা হয়নি। প্রতিটি কী ফোনের কাছে ধরে যাচাই করুন, অথবা যাচাই-না-করা কী ছাড়াই এগিয়ে যান।',
       vault_err_not_enough_proven_keys:
@@ -10626,6 +10734,20 @@ const resources = {
       vault_err_no_transaction: 'Не удалось выполнить перевод. Попробуйте ещё раз.',
       vault_err_nfc_lost: 'Связь прервалась. Держите ключ неподвижно у телефона.',
       vault_err_lookup_unknown: 'Не удалось проверить блокчейн. Ничего не изменено. Попробуйте ещё раз через минуту.',
+      vault_err_otp_no_enrollment: 'Настройка ключа не начата. Начните настройку заново.',
+      vault_err_otp_slot_protected:
+        'Слот одноразового пароля на этом ключе защищён кодом доступа, поэтому изменить его нельзя.',
+      vault_err_otp_verify_failed: 'Ключ не подтвердил новую настройку. Приложите его к телефону и попробуйте ещё раз.',
+      vault_err_otp_bad_challenge: 'Запрос к ключу был недопустимым. Попробуйте ещё раз.',
+      vault_err_pqc_check_mismatch: 'Этот ключ не подходит к этому постквантовому хранилищу.',
+      vault_err_pqc_pool_empty:
+        'В постквантовом хранилище не осталось неиспользованных замков. Приложите один из его ключей, чтобы создать новые.',
+      vault_err_pqc_not_enrolled: 'Постквантовое хранилище не настроено.',
+      vault_err_pqc_exists: 'У этого кошелька уже есть постквантовое хранилище.',
+      vault_err_pqc_foreign_output:
+        'Депозит, который не относится к этому хранилищу, отложен. Ничего не отправлено. Попробуйте ещё раз.',
+      vault_err_pqc_funds_at_risk:
+        'В прежнем постквантовом хранилище ещё могут быть средства. Лучше восстановите его. Новая настройка перезаписывает его ключи, и эти средства будут потеряны.',
       vault_err_keys_unproven:
         'Некоторые ключи этого хранилища ещё не проверены на этом телефоне. Приложите каждый ключ к телефону, чтобы проверить его, или продолжите без непроверенных ключей.',
       vault_err_not_enough_proven_keys:
@@ -11901,6 +12023,20 @@ const resources = {
       vault_err_nfc_lost: 'Koneksi terputus. Tahan kunci dengan stabil di ponsel Anda.',
       vault_err_lookup_unknown:
         'Tidak dapat memeriksa blockchain saat ini. Tidak ada yang diubah. Coba lagi sebentar lagi.',
+      vault_err_otp_no_enrollment: 'Penyiapan kunci belum dimulai. Mulai lagi penyiapannya.',
+      vault_err_otp_slot_protected:
+        'Slot kata sandi sekali pakai pada kunci ini dilindungi kode akses, sehingga tidak dapat diubah.',
+      vault_err_otp_verify_failed: 'Kunci tidak mengonfirmasi penyiapan baru. Tempelkan ke ponsel dan coba lagi.',
+      vault_err_otp_bad_challenge: 'Permintaan ke kunci tidak valid. Silakan coba lagi.',
+      vault_err_pqc_check_mismatch: 'Kunci ini tidak cocok dengan brankas pasca-kuantum ini.',
+      vault_err_pqc_pool_empty:
+        'Brankas pasca-kuantum tidak punya gembok yang belum dipakai. Tempelkan salah satu kuncinya untuk membuat lagi.',
+      vault_err_pqc_not_enrolled: 'Belum ada brankas pasca-kuantum yang disiapkan.',
+      vault_err_pqc_exists: 'Dompet ini sudah memiliki brankas pasca-kuantum.',
+      vault_err_pqc_foreign_output:
+        'Setoran yang bukan bagian dari brankas ini telah disisihkan. Tidak ada yang dikirim. Coba lagi.',
+      vault_err_pqc_funds_at_risk:
+        'Brankas pasca-kuantum sebelumnya mungkin masih berisi dana. Pulihkan brankas itu saja. Penyiapan baru menimpa kuncinya dan dana itu hilang.',
       vault_err_keys_unproven:
         'Beberapa kunci di brankas ini belum diperiksa di ponsel ini. Tempelkan setiap kunci ke ponsel untuk memeriksanya, atau lanjutkan tanpa kunci yang belum diperiksa.',
       vault_err_not_enough_proven_keys:
@@ -13174,6 +13310,21 @@ const resources = {
       vault_err_nfc_lost: '接続が切れました。鍵をスマートフォンにしっかり当ててください。',
       vault_err_lookup_unknown:
         'いまはブロックチェーンを確認できませんでした。何も変更されていません。しばらくしてからもう一度お試しください。',
+      vault_err_otp_no_enrollment: '鍵の設定が始まっていません。設定を最初からやり直してください。',
+      vault_err_otp_slot_protected:
+        'この鍵のワンタイムパスワードスロットはアクセスコードで保護されているため、変更できません。',
+      vault_err_otp_verify_failed:
+        '鍵が新しい設定を確認しませんでした。スマートフォンに当てて、もう一度お試しください。',
+      vault_err_otp_bad_challenge: '鍵へのリクエストが無効でした。もう一度お試しください。',
+      vault_err_pqc_check_mismatch: 'この鍵はこの耐量子保管庫と一致しません。',
+      vault_err_pqc_pool_empty:
+        '耐量子保管庫に未使用のロックがありません。保管庫の鍵のどれかをタップして追加してください。',
+      vault_err_pqc_not_enrolled: '耐量子保管庫は設定されていません。',
+      vault_err_pqc_exists: 'このウォレットにはすでに耐量子保管庫があります。',
+      vault_err_pqc_foreign_output:
+        'この保管庫のものではない入金を取り除きました。何も送信されていません。もう一度お試しください。',
+      vault_err_pqc_funds_at_risk:
+        '以前の耐量子保管庫にまだ資金が残っている可能性があります。代わりにその保管庫を復元してください。新しく設定すると鍵が上書きされ、その資金は失われます。',
       vault_err_keys_unproven:
         'この金庫の一部のキーは、このスマートフォンでまだ確認されていません。各キーをスマートフォンにかざして確認するか、未確認のキーを除いて続けてください。',
       vault_err_not_enough_proven_keys:
@@ -14455,6 +14606,21 @@ const resources = {
       vault_err_nfc_lost: 'Połączenie zostało przerwane. Trzymaj klucz nieruchomo przy telefonie.',
       vault_err_lookup_unknown:
         'Nie udało się teraz sprawdzić blockchaina. Nic nie zostało zmienione. Spróbuj ponownie za chwilę.',
+      vault_err_otp_no_enrollment: 'Konfiguracja klucza nie została rozpoczęta. Rozpocznij konfigurację od nowa.',
+      vault_err_otp_slot_protected:
+        'Gniazdo hasła jednorazowego w tym kluczu jest chronione kodem dostępu i nie można go zmienić.',
+      vault_err_otp_verify_failed:
+        'Klucz nie potwierdził nowej konfiguracji. Przyłóż go do telefonu i spróbuj ponownie.',
+      vault_err_otp_bad_challenge: 'Żądanie wysłane do klucza było nieprawidłowe. Spróbuj ponownie.',
+      vault_err_pqc_check_mismatch: 'Ten klucz nie pasuje do tego sejfu postkwantowego.',
+      vault_err_pqc_pool_empty:
+        'W sejfie postkwantowym nie ma już nieużytych zamków. Przyłóż jeden z jego kluczy, aby utworzyć kolejne.',
+      vault_err_pqc_not_enrolled: 'Sejf postkwantowy nie jest skonfigurowany.',
+      vault_err_pqc_exists: 'Ten portfel ma już sejf postkwantowy.',
+      vault_err_pqc_foreign_output:
+        'Wpłata, która nie należy do tego sejfu, została odłożona. Nic nie zostało wysłane. Spróbuj ponownie.',
+      vault_err_pqc_funds_at_risk:
+        'We wcześniejszym sejfie postkwantowym mogą nadal być środki. Zamiast tego odzyskaj go. Nowa konfiguracja nadpisuje jego klucze i te środki przepadają.',
       vault_err_keys_unproven:
         'Niektóre klucze tego sejfu nie zostały jeszcze sprawdzone na tym telefonie. Przyłóż każdy klucz do telefonu, aby go sprawdzić, albo kontynuuj bez niesprawdzonych kluczy.',
       vault_err_not_enough_proven_keys:
@@ -15764,6 +15930,22 @@ const resources = {
       vault_err_nfc_lost: 'Die Verbindung ist abgerissen. Halte den Schlüssel ruhig an dein Telefon.',
       vault_err_lookup_unknown:
         'Die Blockchain ließ sich gerade nicht prüfen. Nichts wurde geändert. Versuch es gleich noch einmal.',
+      vault_err_otp_no_enrollment:
+        'Die Einrichtung des Schlüssels hat noch nicht begonnen. Starte die Einrichtung noch einmal.',
+      vault_err_otp_slot_protected:
+        'Ein Einmalpasswort-Slot dieses Schlüssels ist mit einem Zugangscode geschützt und lässt sich nicht ändern.',
+      vault_err_otp_verify_failed:
+        'Der Schlüssel hat die neue Einrichtung nicht bestätigt. Halte ihn ans Telefon und versuch es noch einmal.',
+      vault_err_otp_bad_challenge: 'Die Anfrage an den Schlüssel war ungültig. Bitte versuch es noch einmal.',
+      vault_err_pqc_check_mismatch: 'Dieser Schlüssel passt nicht zu diesem Post-Quanten-Tresor.',
+      vault_err_pqc_pool_empty:
+        'Der Post-Quanten-Tresor hat keine unbenutzten Schlösser mehr. Halte einen seiner Schlüssel ans Telefon, um neue zu erzeugen.',
+      vault_err_pqc_not_enrolled: 'Es ist kein Post-Quanten-Tresor eingerichtet.',
+      vault_err_pqc_exists: 'Dieses Wallet hat schon einen Post-Quanten-Tresor.',
+      vault_err_pqc_foreign_output:
+        'Eine Einzahlung, die nicht zu diesem Tresor gehört, wurde beiseitegelegt. Nichts wurde gesendet. Versuch es noch einmal.',
+      vault_err_pqc_funds_at_risk:
+        'In einem früheren Post-Quanten-Tresor kann noch Guthaben liegen. Stell ihn stattdessen wieder her. Eine neue Einrichtung überschreibt seine Schlüssel, und dieses Guthaben geht verloren.',
       vault_err_keys_unproven:
         'Einige Schlüssel in diesem Tresor wurden auf diesem Telefon noch nicht geprüft. Halte jeden Schlüssel an das Telefon, um ihn zu prüfen, oder mach ohne die ungeprüften Schlüssel weiter.',
       vault_err_not_enough_proven_keys:
@@ -17028,6 +17210,21 @@ const resources = {
       vault_err_nfc_lost: 'Tengingin rofnaði. Haltu lyklinum kyrrum við símann.',
       vault_err_lookup_unknown:
         'Ekki tókst að athuga blokkarkeðjuna núna. Ekkert var breytt. Reyndu aftur eftir augnablik.',
+      vault_err_otp_no_enrollment: 'Uppsetning lykilsins er ekki hafin. Byrjaðu uppsetninguna aftur.',
+      vault_err_otp_slot_protected:
+        'Rými fyrir einnota lykilorð á þessum lykli er varið með aðgangskóða og því er ekki hægt að breyta því.',
+      vault_err_otp_verify_failed:
+        'Lykillinn staðfesti ekki nýju uppsetninguna. Haltu honum við símann og reyndu aftur.',
+      vault_err_otp_bad_challenge: 'Beiðnin til lykilsins var ekki gild. Reyndu aftur.',
+      vault_err_pqc_check_mismatch: 'Þessi lykill passar ekki við þetta skammtaþolna öryggishólf.',
+      vault_err_pqc_pool_empty:
+        'Skammtaþolna öryggishólfið á enga ónotaða lása eftir. Haltu einum af lyklum þess við símann til að búa til fleiri.',
+      vault_err_pqc_not_enrolled: 'Ekkert skammtaþolið öryggishólf er uppsett.',
+      vault_err_pqc_exists: 'Þetta veski er þegar með skammtaþolið öryggishólf.',
+      vault_err_pqc_foreign_output:
+        'Innlögn sem tilheyrir ekki þessu öryggishólfi var lögð til hliðar. Ekkert var sent. Reyndu aftur.',
+      vault_err_pqc_funds_at_risk:
+        'Fyrra skammtaþolið öryggishólf gæti enn geymt fé. Endurheimtu það í staðinn. Ný uppsetning skrifar yfir lykla þess og það fé glatast.',
       vault_err_keys_unproven:
         'Sumir lyklar í þessu öryggishólfi hafa ekki verið athugaðir á þessum síma enn. Haltu hverjum lykli að símanum til að athuga hann, eða haltu áfram án óathugaðra lykla.',
       vault_err_not_enough_proven_keys:

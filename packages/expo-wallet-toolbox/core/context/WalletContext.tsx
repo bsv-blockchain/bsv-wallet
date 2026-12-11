@@ -222,7 +222,7 @@ import {
   useProfiles,
   type ProfileRecord
 } from '../profiles/profileStore'
-import { vaultStore } from '../services/vault/vaultStore'
+import { clearVaultScopes, configureVaultScopes } from '../services/vaultScopes'
 import { guardVaultAccess } from '../services/vault/guard'
 import { StorageProvider, ChaintracksServiceClient } from '@bsv/wallet-toolbox-mobile'
 import { StorageExpoSQLite } from '../storage'
@@ -2849,7 +2849,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
           logWithTimestamp(F, 'Discarding a build the network switch overtook')
           return null
         }
-        vaultStore.configureScope({ identityKey: keyDeriver.identityKey, chain: backupChain, profileIndex })
+        configureVaultScopes({ identityKey: keyDeriver.identityKey, chain: backupChain, profileIndex })
         // The identity is public; Delete Wallet needs it to find this profile's
         // databases. The network is where a cold start falls back to (see the
         // auto-build effect).
@@ -3177,7 +3177,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
     withdrawCurrentPrompts()
     // Invalidate Vault operations before the first teardown await. Otherwise a
     // signer/listing already in flight can resume against the departing wallet.
-    vaultStore.clearScope()
+    clearVaultScopes()
     vaultCeremony.cancel()
     // Same reason for the color module: no new token submit may start once
     // teardown has begun, and its store is about to be destroyed below.
@@ -3225,7 +3225,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
     setMandala(undefined)
 
     // Tear down current wallet state (but keep mnemonic / config)
-    vaultStore.clearScope()
+    clearVaultScopes()
     updateManagers({})
     walletBuiltRef.current = false
     setWalletBuilt(false)
@@ -4059,7 +4059,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
       monitorRef.current = null
       offlineChaintracksRef.current = undefined
       headerStoreRef.current = undefined
-      vaultStore.clearScope()
+      clearVaultScopes()
       vaultCeremony.cancel()
     }
   }, [])
@@ -4071,7 +4071,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
     buildGenRef.current.bump()
     // Synchronous on purpose: invalidate transfer tokens and release any PIN /
     // hardware session before monitor or storage teardown yields.
-    vaultStore.clearScope()
+    clearVaultScopes()
     vaultCeremony.cancel()
     // And stop the color module starting any new token submit; its store is
     // the database destroyed below.
@@ -4180,7 +4180,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
       mandalaRef.current = undefined
       setMandala(undefined)
 
-      vaultStore.clearScope()
+      clearVaultScopes()
       updateManagers({})
       setConfigStatus('initial')
       walletBuiltRef.current = false
