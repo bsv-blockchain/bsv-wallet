@@ -558,12 +558,14 @@ const resources = {
       vault_err_pin_required: 'Enter your PIN.',
       vault_err_unsupported_platform: 'YubiKey support is unavailable on this device.',
       vault_err_slot_occupied: 'The key slot is already in use.',
+      vault_err_slot_invalid: 'That PIV slot cannot hold a Vault key. Use a retired slot from 82 through 95.',
+      vault_err_no_free_vault_slot: 'This YubiKey has no free retired slot left for a Vault key.',
       vault_replace_key_warning:
         'Replacing it permanently destroys the existing P-256 private key. Any vault funds that require that key could become unspendable.',
       vault_replace_key_confirm: 'Replace existing key',
       vault_resume_draft_confirm_title: 'Use this prepared key?',
       vault_resume_draft_confirm_body:
-        'A previously prepared key — {{nickname}} · …{{tail}} — is ready to add, but this device did not just verify it on a card. Only continue if you recognize it.',
+        'A previously prepared key — {{nickname}} · {{serial}} — is ready to add, but this device did not just verify it on a card. Only continue if you recognize it.',
       vault_resume_draft_confirm_use: 'Use this key',
       vault_resume_draft_confirm_discard: 'Discard it',
       vault_err_enrollment_partial:
@@ -1795,11 +1797,13 @@ const resources = {
       vault_err_pin_required: '请输入您的 PIN 码。',
       vault_err_unsupported_platform: '此设备不支持 YubiKey。',
       vault_err_slot_occupied: '密钥槽已被占用。',
+      vault_err_slot_invalid: '该 PIV 槽不能存放 Vault 密钥。请使用 82 到 95 的退役槽。',
+      vault_err_no_free_vault_slot: '这把 YubiKey 已没有空闲的退役槽来存放 Vault 密钥。',
       vault_replace_key_warning: '替换它将永久销毁现有的 P-256 私钥。任何需要该密钥的保险库资金可能变得无法花费。',
       vault_replace_key_confirm: '替换现有密钥',
       vault_resume_draft_confirm_title: '使用这个已准备好的密钥？',
       vault_resume_draft_confirm_body:
-        '有一个先前准备好的密钥——{{nickname}} · …{{tail}}——已就绪待添加，但本设备刚才并未在卡片上验证它。只有在你确认这是你自己的密钥时才继续。',
+        '有一个先前准备好的密钥——{{nickname}} · {{serial}}——已就绪待添加，但本设备刚才并未在卡片上验证它。只有在你确认这是你自己的密钥时才继续。',
       vault_resume_draft_confirm_use: '使用此密钥',
       vault_resume_draft_confirm_discard: '丢弃它',
       vault_err_enrollment_partial: '更改密钥后 YubiKey 设置中断。请按照重试说明操作；此密钥尚未添加到保险库。',
@@ -3010,12 +3014,14 @@ const resources = {
       vault_err_pin_required: 'अपना PIN दर्ज करें।',
       vault_err_unsupported_platform: 'इस उपकरण पर YubiKey समर्थन उपलब्ध नहीं है।',
       vault_err_slot_occupied: 'कुंजी स्लॉट पहले से उपयोग में है।',
+      vault_err_slot_invalid: 'यह PIV स्लॉट Vault कुंजी नहीं रख सकता। 82 से 95 तक का सेवानिवृत्त स्लॉट चुनें।',
+      vault_err_no_free_vault_slot: 'इस YubiKey पर Vault कुंजी के लिए कोई खाली सेवानिवृत्त स्लॉट नहीं बचा।',
       vault_replace_key_warning:
         'इसे बदलने पर मौजूदा P-256 निजी कुंजी स्थायी रूप से नष्ट हो जाएगी। उस कुंजी पर निर्भर वॉल्ट राशि अख़र्च योग्य हो सकती है।',
       vault_replace_key_confirm: 'मौजूदा कुंजी बदलें',
       vault_resume_draft_confirm_title: 'क्या इस तैयार कुंजी का उपयोग करें?',
       vault_resume_draft_confirm_body:
-        'पहले से तैयार एक कुंजी — {{nickname}} · …{{tail}} — जोड़ने के लिए तैयार है, लेकिन इस डिवाइस ने अभी कार्ड पर इसे सत्यापित नहीं किया। केवल तभी आगे बढ़ें जब आप इसे पहचानते हों।',
+        'पहले से तैयार एक कुंजी — {{nickname}} · {{serial}} — जोड़ने के लिए तैयार है, लेकिन इस डिवाइस ने अभी कार्ड पर इसे सत्यापित नहीं किया। केवल तभी आगे बढ़ें जब आप इसे पहचानते हों।',
       vault_resume_draft_confirm_use: 'इस कुंजी का उपयोग करें',
       vault_resume_draft_confirm_discard: 'इसे अस्वीकार करें',
       vault_err_enrollment_partial:
@@ -4280,12 +4286,14 @@ const resources = {
       vault_err_pin_required: 'Introduce tu PIN.',
       vault_err_unsupported_platform: 'La compatibilidad con YubiKey no está disponible en este dispositivo.',
       vault_err_slot_occupied: 'La ranura de la llave ya está en uso.',
+      vault_err_slot_invalid: 'Esa ranura PIV no puede guardar una clave del Vault. Usa una ranura retirada del 82 al 95.',
+      vault_err_no_free_vault_slot: 'Esta YubiKey no tiene ninguna ranura retirada libre para una clave del Vault.',
       vault_replace_key_warning:
         'Sustituirla destruye de forma permanente la clave privada P-256 existente. Los fondos de la caja fuerte que necesiten esa clave podrían volverse inutilizables.',
       vault_replace_key_confirm: 'Sustituir la clave existente',
       vault_resume_draft_confirm_title: '¿Usar esta clave preparada?',
       vault_resume_draft_confirm_body:
-        'Hay una clave preparada previamente — {{nickname}} · …{{tail}} — lista para añadirse, pero este dispositivo no acaba de verificarla en una tarjeta. Continúa solo si la reconoces.',
+        'Hay una clave preparada previamente — {{nickname}} · {{serial}} — lista para añadirse, pero este dispositivo no acaba de verificarla en una tarjeta. Continúa solo si la reconoces.',
       vault_resume_draft_confirm_use: 'Usar esta clave',
       vault_resume_draft_confirm_discard: 'Descartarla',
       vault_err_enrollment_partial:
@@ -5568,12 +5576,16 @@ const resources = {
       vault_err_pin_required: 'Saisissez votre PIN.',
       vault_err_unsupported_platform: "La prise en charge de YubiKey n'est pas disponible sur cet appareil.",
       vault_err_slot_occupied: "L'emplacement de la clé est déjà utilisé.",
+      vault_err_slot_invalid:
+        'Cet emplacement PIV ne peut pas contenir une clé du coffre. Choisissez un emplacement retiré de 82 à 95.',
+      vault_err_no_free_vault_slot:
+        "Cette YubiKey n'a plus d'emplacement retiré libre pour une clé du coffre.",
       vault_replace_key_warning:
         'La remplacer détruit définitivement la clé privée P-256 existante. Les fonds du coffre qui dépendent de cette clé pourraient devenir indépensables.',
       vault_replace_key_confirm: 'Remplacer la clé existante',
       vault_resume_draft_confirm_title: 'Utiliser cette clé préparée ?',
       vault_resume_draft_confirm_body:
-        'Une clé préparée précédemment — {{nickname}} · …{{tail}} — est prête à être ajoutée, mais cet appareil ne vient pas de la vérifier sur une carte. Continuez uniquement si vous la reconnaissez.',
+        'Une clé préparée précédemment — {{nickname}} · {{serial}} — est prête à être ajoutée, mais cet appareil ne vient pas de la vérifier sur une carte. Continuez uniquement si vous la reconnaissez.',
       vault_resume_draft_confirm_use: 'Utiliser cette clé',
       vault_resume_draft_confirm_discard: 'La rejeter',
       vault_err_enrollment_partial:
@@ -6825,12 +6837,14 @@ const resources = {
       vault_err_pin_required: 'أدخل رمز PIN.',
       vault_err_unsupported_platform: 'دعم YubiKey غير متوفر على هذا الجهاز.',
       vault_err_slot_occupied: 'خانة المفتاح مستخدمة بالفعل.',
+      vault_err_slot_invalid: 'لا يمكن لهذا الموضع PIV أن يحمل مفتاح الخزنة. استخدم موضعاً متقاعداً من 82 إلى 95.',
+      vault_err_no_free_vault_slot: 'لا يوجد في مفتاح YubiKey هذا موضع متقاعد فارغ لمفتاح خزنة.',
       vault_replace_key_warning:
         'استبدالها يدمّر نهائيًا مفتاح P-256 الخاص الحالي. قد تصبح أموال الخزنة التي تعتمد على ذلك المفتاح غير قابلة للإنفاق.',
       vault_replace_key_confirm: 'استبدال المفتاح الحالي',
       vault_resume_draft_confirm_title: 'هل تريد استخدام هذا المفتاح المُجهَّز؟',
       vault_resume_draft_confirm_body:
-        'هناك مفتاح تم تجهيزه مسبقًا — {{nickname}} · …{{tail}} — جاهز للإضافة، لكن هذا الجهاز لم يتحقق للتو منه على بطاقة. تابع فقط إذا كنت تتعرف عليه.',
+        'هناك مفتاح تم تجهيزه مسبقًا — {{nickname}} · {{serial}} — جاهز للإضافة، لكن هذا الجهاز لم يتحقق للتو منه على بطاقة. تابع فقط إذا كنت تتعرف عليه.',
       vault_resume_draft_confirm_use: 'استخدام هذا المفتاح',
       vault_resume_draft_confirm_discard: 'تجاهله',
       vault_err_enrollment_partial:
@@ -8067,12 +8081,14 @@ const resources = {
       vault_err_pin_required: 'Digite o seu PIN.',
       vault_err_unsupported_platform: 'O suporte a YubiKey não está disponível neste dispositivo.',
       vault_err_slot_occupied: 'O slot da chave já está em uso.',
+      vault_err_slot_invalid: 'Esse slot PIV não pode guardar uma chave do cofre. Use um slot aposentado de 82 a 95.',
+      vault_err_no_free_vault_slot: 'Esta YubiKey não tem slot aposentado livre para uma chave do cofre.',
       vault_replace_key_warning:
         'Substituí-la destrói permanentemente a chave privada P-256 existente. Os fundos do cofre que dependem dessa chave podem ficar impossíveis de gastar.',
       vault_replace_key_confirm: 'Substituir a chave existente',
       vault_resume_draft_confirm_title: 'Usar esta chave preparada?',
       vault_resume_draft_confirm_body:
-        'Uma chave preparada anteriormente — {{nickname}} · …{{tail}} — está pronta para ser adicionada, mas este dispositivo não acabou de verificá-la em um cartão. Continue apenas se você a reconhecer.',
+        'Uma chave preparada anteriormente — {{nickname}} · {{serial}} — está pronta para ser adicionada, mas este dispositivo não acabou de verificá-la em um cartão. Continue apenas se você a reconhecer.',
       vault_resume_draft_confirm_use: 'Usar esta chave',
       vault_resume_draft_confirm_discard: 'Descartá-la',
       vault_err_enrollment_partial:
@@ -9336,12 +9352,14 @@ const resources = {
       vault_err_pin_required: 'আপনার PIN লিখুন।',
       vault_err_unsupported_platform: 'এই ডিভাইসে YubiKey সমর্থন উপলব্ধ নেই।',
       vault_err_slot_occupied: 'কী স্লট ইতিমধ্যে ব্যবহৃত হচ্ছে।',
+      vault_err_slot_invalid: 'এই PIV স্লট একটি ভল্ট কী রাখতে পারে না। 82 থেকে 95 পর্যন্ত একটি অবসরপ্রাপ্ত স্লট ব্যবহার করুন।',
+      vault_err_no_free_vault_slot: 'এই YubiKey-তে ভল্ট কীর জন্য কোনো খালি অবসরপ্রাপ্ত স্লট নেই।',
       vault_replace_key_warning:
         'এটি প্রতিস্থাপন করলে বিদ্যমান P-256 প্রাইভেট কী স্থায়ীভাবে ধ্বংস হবে। সেই কীর উপর নির্ভরশীল ভল্টের তহবিল খরচের অযোগ্য হয়ে যেতে পারে।',
       vault_replace_key_confirm: 'বিদ্যমান কী প্রতিস্থাপন করুন',
       vault_resume_draft_confirm_title: 'এই প্রস্তুত কী ব্যবহার করবেন?',
       vault_resume_draft_confirm_body:
-        'একটি পূর্বে প্রস্তুত করা কী — {{nickname}} · …{{tail}} — যোগ করার জন্য প্রস্তুত, তবে এই ডিভাইসটি এইমাত্র কার্ডে এটি যাচাই করেনি। শুধুমাত্র তখনই এগিয়ে যান যদি আপনি এটি চেনেন।',
+        'একটি পূর্বে প্রস্তুত করা কী — {{nickname}} · {{serial}} — যোগ করার জন্য প্রস্তুত, তবে এই ডিভাইসটি এইমাত্র কার্ডে এটি যাচাই করেনি। শুধুমাত্র তখনই এগিয়ে যান যদি আপনি এটি চেনেন।',
       vault_resume_draft_confirm_use: 'এই কী ব্যবহার করুন',
       vault_resume_draft_confirm_discard: 'এটি বাতিল করুন',
       vault_err_enrollment_partial:
@@ -10598,12 +10616,14 @@ const resources = {
       vault_err_pin_required: 'Введите PIN-код.',
       vault_err_unsupported_platform: 'Поддержка YubiKey недоступна на этом устройстве.',
       vault_err_slot_occupied: 'Слот ключа уже занят.',
+      vault_err_slot_invalid: 'Этот слот PIV не может хранить ключ сейфа. Выберите слот из диапазона 82–95.',
+      vault_err_no_free_vault_slot: 'На этом YubiKey не осталось свободного слота для ключа сейфа.',
       vault_replace_key_warning:
         'Замена безвозвратно уничтожит существующий закрытый ключ P-256. Средства хранилища, которым нужен этот ключ, могут стать непотратимыми.',
       vault_replace_key_confirm: 'Заменить существующий ключ',
       vault_resume_draft_confirm_title: 'Использовать этот подготовленный ключ?',
       vault_resume_draft_confirm_body:
-        'Ранее подготовленный ключ — {{nickname}} · …{{tail}} — готов к добавлению, но это устройство только что не проверяло его на карте. Продолжайте, только если узнаёте его.',
+        'Ранее подготовленный ключ — {{nickname}} · {{serial}} — готов к добавлению, но это устройство только что не проверяло его на карте. Продолжайте, только если узнаёте его.',
       vault_resume_draft_confirm_use: 'Использовать этот ключ',
       vault_resume_draft_confirm_discard: 'Отклонить',
       vault_err_enrollment_partial:
@@ -11872,12 +11892,14 @@ const resources = {
       vault_err_pin_required: 'Masukkan PIN Anda.',
       vault_err_unsupported_platform: 'Dukungan YubiKey tidak tersedia di perangkat ini.',
       vault_err_slot_occupied: 'Slot kunci sudah digunakan.',
+      vault_err_slot_invalid: 'Slot PIV itu tidak dapat menyimpan kunci Vault. Gunakan slot pensiun dari 82 sampai 95.',
+      vault_err_no_free_vault_slot: 'YubiKey ini tidak punya slot pensiun kosong untuk kunci Vault.',
       vault_replace_key_warning:
         'Menggantinya akan menghancurkan kunci privat P-256 yang ada secara permanen. Dana brankas yang memerlukan kunci itu bisa menjadi tidak dapat dibelanjakan.',
       vault_replace_key_confirm: 'Ganti kunci yang ada',
       vault_resume_draft_confirm_title: 'Gunakan kunci yang sudah disiapkan ini?',
       vault_resume_draft_confirm_body:
-        'Kunci yang disiapkan sebelumnya — {{nickname}} · …{{tail}} — siap ditambahkan, tetapi perangkat ini belum baru saja memverifikasinya pada kartu. Lanjutkan hanya jika Anda mengenalinya.',
+        'Kunci yang disiapkan sebelumnya — {{nickname}} · {{serial}} — siap ditambahkan, tetapi perangkat ini belum baru saja memverifikasinya pada kartu. Lanjutkan hanya jika Anda mengenalinya.',
       vault_resume_draft_confirm_use: 'Gunakan kunci ini',
       vault_resume_draft_confirm_discard: 'Buang kunci ini',
       vault_err_enrollment_partial:
@@ -13146,12 +13168,14 @@ const resources = {
       vault_err_pin_required: 'PIN を入力してください。',
       vault_err_unsupported_platform: 'このデバイスでは YubiKey がサポートされていません。',
       vault_err_slot_occupied: 'キースロットはすでに使用されています。',
+      vault_err_slot_invalid: 'その PIV スロットには Vault 鍵を置けません。82 から 95 のリタイアスロットを選んでください。',
+      vault_err_no_free_vault_slot: 'この YubiKey には Vault 鍵を置く空きリタイアスロットがありません。',
       vault_replace_key_warning:
         '置き換えると既存の P-256 秘密鍵は完全に破棄されます。その鍵を必要とする保管庫の残高は使用できなくなる可能性があります。',
       vault_replace_key_confirm: '既存のキーを置き換える',
       vault_resume_draft_confirm_title: 'この準備済みキーを使用しますか？',
       vault_resume_draft_confirm_body:
-        '以前に準備されたキー — {{nickname}} · …{{tail}} — が追加可能な状態ですが、このデバイスは今カード上でそれを確認したわけではありません。心当たりがある場合のみ続行してください。',
+        '以前に準備されたキー — {{nickname}} · {{serial}} — が追加可能な状態ですが、このデバイスは今カード上でそれを確認したわけではありません。心当たりがある場合のみ続行してください。',
       vault_resume_draft_confirm_use: 'このキーを使用',
       vault_resume_draft_confirm_discard: '破棄する',
       vault_err_enrollment_partial:
@@ -14426,12 +14450,14 @@ const resources = {
       vault_err_pin_required: 'Wprowadź PIN.',
       vault_err_unsupported_platform: 'Obsługa YubiKey jest niedostępna na tym urządzeniu.',
       vault_err_slot_occupied: 'Gniazdo klucza jest już zajęte.',
+      vault_err_slot_invalid: 'Ten slot PIV nie może trzymać klucza sejfu. Użyj wycofanego slotu od 82 do 95.',
+      vault_err_no_free_vault_slot: 'Ten YubiKey nie ma wolnego wycofanego slotu na klucz sejfu.',
       vault_replace_key_warning:
         'Zastąpienie trwale niszczy istniejący klucz prywatny P-256. Środki w sejfie wymagające tego klucza mogą stać się niemożliwe do wydania.',
       vault_replace_key_confirm: 'Zastąp istniejący klucz',
       vault_resume_draft_confirm_title: 'Użyć tego przygotowanego klucza?',
       vault_resume_draft_confirm_body:
-        'Wcześniej przygotowany klucz — {{nickname}} · …{{tail}} — jest gotowy do dodania, ale to urządzenie właśnie go nie zweryfikowało na karcie. Kontynuuj tylko wtedy, gdy go rozpoznajesz.',
+        'Wcześniej przygotowany klucz — {{nickname}} · {{serial}} — jest gotowy do dodania, ale to urządzenie właśnie go nie zweryfikowało na karcie. Kontynuuj tylko wtedy, gdy go rozpoznajesz.',
       vault_resume_draft_confirm_use: 'Użyj tego klucza',
       vault_resume_draft_confirm_discard: 'Odrzuć go',
       vault_err_enrollment_partial:
@@ -15735,12 +15761,14 @@ const resources = {
       vault_err_pin_required: 'Gib deine PIN ein.',
       vault_err_unsupported_platform: 'YubiKey-Unterstützung ist auf diesem Gerät nicht verfügbar.',
       vault_err_slot_occupied: 'Der Schlüssel-Slot ist schon belegt.',
+      vault_err_slot_invalid: 'Dieser PIV-Slot kann keinen Vault-Schlüssel aufnehmen. Nimm einen Retired-Slot von 82 bis 95.',
+      vault_err_no_free_vault_slot: 'Dieser YubiKey hat keinen freien Retired-Slot mehr für einen Vault-Schlüssel.',
       vault_replace_key_warning:
         'Ersetzen zerstört den vorhandenen privaten P-256-Schlüssel dauerhaft. Tresor-Guthaben, das diesen Schlüssel braucht, kann dadurch nicht mehr ausgebbar sein.',
       vault_replace_key_confirm: 'Vorhandenen Schlüssel ersetzen',
       vault_resume_draft_confirm_title: 'Diesen vorbereiteten Schlüssel verwenden?',
       vault_resume_draft_confirm_body:
-        'Ein früher vorbereiteter Schlüssel — {{nickname}} · …{{tail}} — kann hinzugefügt werden, aber dieses Gerät hat ihn gerade nicht auf einer Karte geprüft. Mach nur weiter, wenn du ihn erkennst.',
+        'Ein früher vorbereiteter Schlüssel — {{nickname}} · {{serial}} — kann hinzugefügt werden, aber dieses Gerät hat ihn gerade nicht auf einer Karte geprüft. Mach nur weiter, wenn du ihn erkennst.',
       vault_resume_draft_confirm_use: 'Diesen Schlüssel verwenden',
       vault_resume_draft_confirm_discard: 'Verwerfen',
       vault_err_enrollment_partial:
@@ -16999,12 +17027,14 @@ const resources = {
       vault_err_pin_required: 'Sláðu inn PIN.',
       vault_err_unsupported_platform: 'YubiKey er ekki studdur á þessu tæki.',
       vault_err_slot_occupied: 'Rými lykilsins er þegar í notkun.',
+      vault_err_slot_invalid: 'Þessi PIV-renna getur ekki haldið Vault-lykli. Notaðu Retired-rennu frá 82 til 95.',
+      vault_err_no_free_vault_slot: 'Þessi YubiKey hefur enga lausa Retired-rennu fyrir Vault-lykil.',
       vault_replace_key_warning:
         'Skipti eyðileggja núverandi einkalykil P-256 varanlega. Fé í öryggishólfi sem þarf þennan lykil getur orðið óeyðanlegt.',
       vault_replace_key_confirm: 'Skipta út núverandi lykli',
       vault_resume_draft_confirm_title: 'Nota þennan undirbúna lykil?',
       vault_resume_draft_confirm_body:
-        'Áður undirbúinn lykill — {{nickname}} · …{{tail}} — er tilbúinn til að bæta við, en þetta tæki staðfesti hann ekki núna á korti. Haltu aðeins áfram ef þú þekkir hann.',
+        'Áður undirbúinn lykill — {{nickname}} · {{serial}} — er tilbúinn til að bæta við, en þetta tæki staðfesti hann ekki núna á korti. Haltu aðeins áfram ef þú þekkir hann.',
       vault_resume_draft_confirm_use: 'Nota þennan lykil',
       vault_resume_draft_confirm_discard: 'Henda',
       vault_err_enrollment_partial:

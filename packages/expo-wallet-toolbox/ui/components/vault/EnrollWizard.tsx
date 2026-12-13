@@ -61,7 +61,7 @@ import PressableScale from '../ui/PressableScale'
 import { showAlert } from '../ui/AlertCard'
 import { showToast } from '../ui/Toast'
 import { vaultErrorCopy } from './vaultErrorCopy'
-import { vaultKeyLabel } from './KeyChooser'
+import { formatVaultSerial, vaultKeyLabel } from './KeyChooser'
 import {
   useTheme,
   useWallet,
@@ -617,7 +617,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
             title: t('vault_resume_draft_confirm_title'),
             message: t('vault_resume_draft_confirm_body', {
               nickname: entry.record.nickname,
-              tail: entry.record.serial.slice(-4)
+              serial: formatVaultSerial(entry.record.serial)
             }),
             buttons: [
               { text: t('vault_resume_draft_confirm_use'), key: 'use' },
@@ -861,7 +861,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
           // identifies the card. Without even a serial the copy degrades to the
           // generic line inside vaultErrorCopy.
           copy = vaultErrorCopy(err.code, {
-            nickname: dupPending?.nickname ?? dupEnrolled?.nickname ?? (tapped ? `…${tapped.slice(-4)}` : undefined)
+            nickname: dupPending?.nickname ?? dupEnrolled?.nickname ?? (tapped ? formatVaultSerial(tapped) : undefined)
           })
         } else if (err?.code === 'pin-locked') {
           // Enrolment-specific: there is no "use another of your vault keys"
@@ -1437,7 +1437,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
           {recoverableDrafts.map(entry => (
             <ActionButton
               key={entry.record.serial}
-              label={`${t('vault_enrollment_resume')} · …${entry.record.serial.slice(-4)}`}
+              label={`${t('vault_enrollment_resume')} · ${formatVaultSerial(entry.record.serial)}`}
               variant="outline"
               enabled={pivAck && pinOk && !busy}
               onPress={() => void resumeDraft(entry)}
@@ -1574,7 +1574,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
           <TriangleAlert size={48} color={colors.warning} style={styles.hero} />
           <Text style={[styles.h1, { color: colors.textPrimary }]}>{t('vault_reset_title')}</Text>
           <BalancedText style={[styles.p, { color: colors.textSecondary }]}>
-            {resetSerial ? `…${resetSerial.slice(-4)}` : ''}
+            {resetSerial ? formatVaultSerial(resetSerial) : ''}
           </BalancedText>
           <BalancedText style={[styles.p, { color: colors.textSecondary }]}>{t('vault_reset_body')}</BalancedText>
           <PressableScale
@@ -1629,7 +1629,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
                 {t('vault_enrollment_resume_pin_hint')}
               </Text>
               <ActionButton
-                label={`${t('vault_enrollment_resume')} · …${resumableDraft.record.serial.slice(-4)}`}
+                label={`${t('vault_enrollment_resume')} · ${formatVaultSerial(resumableDraft.record.serial)}`}
                 variant="outline"
                 enabled={pinOk && !resetting}
                 onPress={() => void resumeDraft(resumableDraft)}

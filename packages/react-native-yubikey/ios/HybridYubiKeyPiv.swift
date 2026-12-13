@@ -234,18 +234,41 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
     return promise
   }
 
-  func preflightDedicatedPiv(expectedSerial: String, allowOccupiedVaultSlot: Bool) throws -> Promise<String> {
+  func preflightDedicatedPiv(
+    expectedSerial: String,
+    allowOccupiedVaultSlot: Bool,
+    slot: Variant_NullType_Double?
+  ) throws -> Promise<String> {
     try Self.requireExpectedSerial(expectedSerial)
     let promise = Promise<String>()
+    let slotNumber = Self.slotNumber(slot)
+    let requested: UInt?
+    if slotNumber == nil {
+      requested = nil
+    } else {
+      do { requested = try VaultPivSlot.resolve(slotNumber) } catch {
+        promise.reject(withError: error)
+        return promise
+      }
+    }
     withSession(promise) { session in
       self.withExpectedSerial(session, expectedSerial, promise) {
         // Verify the immutable factory F9 certificate against the bundled,
         // production-only Yubico trust graph before any global PIV credential
-        // mutation. Only then authenticate the factory management key and prove
-        // the user slots empty.
+        // mutation. Then authenticate the stored or factory management key.
+        // Authentication slots must be empty. Retired slots are reported.
         self.requireFactoryAttestation(session, expectedSerial, promise) { _ in
-          self.authenticateManagementKey(session, promise) {
-            self.inspectEmptyUserSlots(session, index: 0, allowOccupiedVaultSlot: allowOccupiedVaultSlot, promise: promise)
+          self.authenticateManagementKey(session, serial: expectedSerial, promise) { source in
+            self.surveyUserSlots(session, index: 0, occupiedRetired: [], promise: promise) { occupied in
+              if let requested, occupied.contains(requested), !allowOccupiedVaultSlot {
+                promise.reject(withError: Self.vaultError(
+                  "slot-occupied", "PIV slot 0x\(String(requested, radix: 16)) is occupied"))
+                return
+              }
+              let slots = occupied.sorted().map(String.init).joined(separator: ",")
+              promise.resolve(withResult:
+                "{\"ok\":true,\"inspection\":\"attestation\",\"manufacturerAttestation\":\"verified\",\"occupiedRetiredSlots\":[\(slots)],\"managementKey\":\"\(source)\"}")
+            }
           }
         }
       }
@@ -253,57 +276,65 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
     return promise
   }
 
-  func generateVaultKey(expectedSerial: String) throws -> Promise<String> {
+  func generateVaultKey(
+    expectedSerial: String,
+    slot: Variant_NullType_Double?,
+    replaceOccupied: Bool
+  ) throws -> Promise<String> {
     try Self.requireExpectedSerial(expectedSerial)
     let promise = Promise<String>()
-    guard let pivSlot = YKFPIVSlot(rawValue: Self.vaultSlot) else {
-      promise.reject(withError: Self.vaultError("template-invalid", "Vault slot 0x82 is unavailable"))
-      return promise
+    let slotNumber = Self.slotNumber(slot)
+    if slotNumber != nil {
+      do { _ = try VaultPivSlot.resolve(slotNumber) } catch {
+        promise.reject(withError: error)
+        return promise
+      }
     }
     withSession(promise) { session in
       self.withExpectedSerial(session, expectedSerial, promise) {
-        self.authenticateManagementKey(session, promise) {
-          // NOT session.generateKey: YubiKit drops the PIN and touch policies on
-          // the floor. See generateVaultKeyPair.
-          self.generateVaultKeyPair(session, slot: Self.vaultSlot) { generated in
-            guard case .success(let sec1) = generated else {
-              if case .failure(let error) = generated { return promise.reject(withError: error) }
-              return promise.reject(withError: Self.vaultError("wrong-key", "could not export public key"))
+        self.authenticateManagementKey(session, serial: expectedSerial, promise) { _ in
+          self.selectGenerationSlot(session, requested: slotNumber, replaceOccupied: replaceOccupied, index: 0, promise: promise) { rawSlot in
+            guard let pivSlot = YKFPIVSlot(rawValue: rawSlot) else {
+              promise.reject(withError: Self.vaultError("template-invalid", "Vault slot 0x\(String(rawSlot, radix: 16)) is unavailable"))
+              return
             }
-            // ATTEST and the factory F9 read stay on this exact session. Do not
-            // return a public key to JS until its slot, key, serial, and policies
-            // have all been bound by the verified manufacturer chain.
-            session.attestKey(in: pivSlot) { statement, attestError in
-              if let attestError {
-                return promise.reject(withError: Self.vaultError(
-                  "attestation-invalid", "generated slot could not be attested: \(attestError.localizedDescription)"))
+            // NOT session.generateKey: YubiKit drops the PIN and touch policies on
+            // the floor. See generateVaultKeyPair. Policies stay PIN-once / touch-cached.
+            self.generateVaultKeyPair(session, slot: rawSlot) { generated in
+              guard case .success(let sec1) = generated else {
+                if case .failure(let error) = generated { return promise.reject(withError: error) }
+                return promise.reject(withError: Self.vaultError("wrong-key", "could not export public key"))
               }
-              guard let statement else {
-                return promise.reject(withError: Self.vaultError(
-                  "attestation-invalid", "generated slot returned no attestation"))
-              }
-              self.requireFactoryAttestation(session, expectedSerial, promise) { f9 in
-                do {
-                  let authorities = try Self.attestationAuthorities.get()
-                  try YubicoPivAttestation.verifyGeneratedVaultKey(
-                    statement,
-                    f9: f9,
-                    generatedSec1: sec1,
-                    expectedSerial: expectedSerial,
-                    authorities: authorities
-                  )
-                } catch {
-                  // Carry WHICH check rejected it. verifyGeneratedVaultKey has
-                  // six distinct reasons (serial, policy bytes, subject CN,
-                  // pubkey mismatch, issuer signature, unknown critical
-                  // extension) and collapsing them into one string is the same
-                  // mistake requireFactoryAttestation made — it cost a device
-                  // session to find that the answer there was "no device serial".
-                  let reason = (error as? YubicoPivAttestation.VerificationError)?.errorDescription ?? "\(error)"
+              // ATTEST and the factory F9 read stay on this exact session. The
+              // statement must bind the point to the slot that was just written.
+              session.attestKey(in: pivSlot) { statement, attestError in
+                if let attestError {
                   return promise.reject(withError: Self.vaultError(
-                    "attestation-invalid", "generated Vault key failed manufacturer attestation: \(reason)"))
+                    "attestation-invalid", "generated slot could not be attested: \(attestError.localizedDescription)"))
                 }
-                promise.resolve(withResult: "{\"publicKey\":\"\(sec1.hexString)\",\"manufacturerAttestation\":\"verified\"}")
+                guard let statement else {
+                  return promise.reject(withError: Self.vaultError(
+                    "attestation-invalid", "generated slot returned no attestation"))
+                }
+                self.requireFactoryAttestation(session, expectedSerial, promise) { f9 in
+                  do {
+                    let authorities = try Self.attestationAuthorities.get()
+                    try YubicoPivAttestation.verifyGeneratedVaultKey(
+                      statement,
+                      f9: f9,
+                      generatedSec1: sec1,
+                      expectedSerial: expectedSerial,
+                      expectedSlot: rawSlot,
+                      authorities: authorities
+                    )
+                  } catch {
+                    let reason = (error as? YubicoPivAttestation.VerificationError)?.errorDescription ?? "\(error)"
+                    return promise.reject(withError: Self.vaultError(
+                      "attestation-invalid", "generated Vault key failed manufacturer attestation: \(reason)"))
+                  }
+                  promise.resolve(withResult:
+                    "{\"publicKey\":\"\(sec1.hexString)\",\"manufacturerAttestation\":\"verified\",\"slot\":\(rawSlot)}")
+                }
               }
             }
           }
@@ -318,7 +349,7 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
     let promise = Promise<String>()
     withSession(promise) { session in
       self.withExpectedSerial(session, expectedSerial, promise) {
-        self.authenticateManagementKey(session, promise) {
+        self.authenticateManagementKey(session, serial: expectedSerial, promise) { _ in
           let version = session.version
           let fw57 = version.major > 5 || (version.major == 5 && version.minor >= 7)
           let type: YKFPIVManagementKeyType = fw57 ? .aes192() : .tripleDES()
@@ -332,8 +363,17 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
             return promise.reject(withError: Self.vaultError("driver-unavailable", "native CSPRNG failed"))
           }
           session.setManagementKey(replacement, type: type, requiresTouch: false) { error in
+            if let error {
+              replacement.resetBytes(in: 0..<replacement.count)
+              return promise.reject(withError: Self.mapError(error))
+            }
+            do {
+              try VaultManagementKeyStore.save(serial: expectedSerial, key: replacement)
+            } catch {
+              replacement.resetBytes(in: 0..<replacement.count)
+              return promise.reject(withError: error)
+            }
             replacement.resetBytes(in: 0..<replacement.count)
-            if let error { return promise.reject(withError: Self.mapError(error)) }
             promise.resolve(withResult: "{\"ok\":true}")
           }
         }
@@ -350,10 +390,14 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
   /// 0x82, which is not in this set.
   private static let certReadableSlots: Set<UInt> = [0x9a, 0x9c, 0x9d, 0x9e, 0xf9]
 
-  func readVaultPublicKey(expectedSerial: String) throws -> Promise<String> {
+  func readVaultPublicKey(expectedSerial: String, slot: Variant_NullType_Double?) throws -> Promise<String> {
     try Self.requireExpectedSerial(expectedSerial)
     let promise = Promise<String>()
-    let rawSlot = Self.vaultSlot
+    let rawSlot: UInt
+    do { rawSlot = try VaultPivSlot.resolve(Self.slotNumber(slot)) } catch {
+      promise.reject(withError: error)
+      return promise
+    }
     guard let pivSlot = YKFPIVSlot(rawValue: rawSlot) else {
       promise.reject(withError: Self.vaultError("no-key", "bad slot"))
       return promise
@@ -405,12 +449,17 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
   /// attestation slot, and transport ambiguity all prove nothing, and the sole
   /// caller is about to erase whatever is in this slot, so each of those
   /// reports occupied.
-  func isVaultSlotOccupied(expectedSerial: String) throws -> Promise<String> {
+  func isVaultSlotOccupied(expectedSerial: String, slot: Variant_NullType_Double?) throws -> Promise<String> {
     try Self.requireExpectedSerial(expectedSerial)
     let promise = Promise<String>()
+    let rawSlot: UInt
+    do { rawSlot = try VaultPivSlot.resolve(Self.slotNumber(slot)) } catch {
+      promise.reject(withError: error)
+      return promise
+    }
     withSession(promise) { session in
       self.withExpectedSerial(session, expectedSerial, promise) {
-        self.readSlotOccupancy(session, slot: Self.vaultSlot) { occupancy in
+        self.readSlotOccupancy(session, slot: rawSlot) { occupancy in
           // Fail closed: only an explicit REFERENCE DATA NOT FOUND reports free.
           // The sole caller is about to erase whatever is in this slot.
           promise.resolve(withResult: "{\"occupied\":\(occupancy != .empty)}")
@@ -420,12 +469,24 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
     return promise
   }
 
-  func signEcdsa(expectedSerial: String, pin: String, digest: String) throws -> Promise<String> {
+  func signEcdsa(
+    expectedSerial: String,
+    pin: String,
+    digest: String,
+    slot: Variant_NullType_Double?,
+    expectedPublicKey: Variant_NullType_String?
+  ) throws -> Promise<String> {
     try Self.requireExpectedSerial(expectedSerial)
     try Self.requirePivCode(pin, label: "PIN")
     let promise = Promise<String>()
-    guard let pivSlot = YKFPIVSlot(rawValue: Self.vaultSlot) else {
-      promise.reject(withError: Self.vaultError("template-invalid", "Vault slot 0x82 is unavailable"))
+    let rawSlot: UInt
+    let expectedKey = Self.nullableString(expectedPublicKey)
+    do { rawSlot = try VaultPivSlot.resolve(Self.slotNumber(slot)) } catch {
+      promise.reject(withError: error)
+      return promise
+    }
+    guard let pivSlot = YKFPIVSlot(rawValue: rawSlot) else {
+      promise.reject(withError: Self.vaultError("template-invalid", "Vault slot 0x\(String(rawSlot, radix: 16)) is unavailable"))
       return promise
     }
     // MUST be exactly 32 bytes, checked BEFORE any card command. YKFPIVPadding
@@ -445,6 +506,7 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
         // A wrong/locked PIN is classified by verifyPinGated (it used to fall
         // through mapError and come out as wrong-key with no retry count).
         Self.verifyPinGated(session, pin: pin, settled, promise) {
+          self.requireMatchingPoint(session, slot: pivSlot, rawSlot: rawSlot, expected: expectedKey, promise: promise) {
           // .ecdsaSignatureDigestX962SHA256 is the DIGEST variant — YKFPIVPadding
           // passes it through unhashed (`hash = [data mutableCopy]`). Never use the
           // ...MessageX962... variants: those hash locally with CommonCrypto and
@@ -461,6 +523,7 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
               return settled.reject(promise, Self.vaultError("touch-timeout", "no signature returned"))
             }
             settled.resolve(promise, "{\"signature\":\"\(signature.hexString)\"}")
+          }
           }
         }
       }
@@ -489,6 +552,7 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
         session.reset { error in
           watchdog.cancel()
           if let error { return settled.reject(promise, Self.mapError(error)) }
+          VaultManagementKeyStore.delete(serial: expectedSerial)
           settled.resolve(promise, "{\"ok\":true}")
         }
       }
@@ -548,26 +612,179 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
     }
   }
 
-  /// Authenticate with the firmware-default management key so generation or
-  /// management-key rotation can proceed, then run `next`. Pre-5.7 keys default to
-  /// TDES, fw >= 5.7 to AES-192; both ship the same 24-byte default value. A
-  /// failure means a custom management key we cannot supply → mgmt-key-custom.
+  /// Authenticate with the device-stored management key when this phone has one,
+  /// otherwise the firmware default. `next` receives `"stored"` or `"default"`.
+  /// A failure of both is a custom key this phone cannot administer.
   private func authenticateManagementKey(
     _ session: YKFPIVSession,
+    serial: String,
     _ promise: Promise<String>,
-    _ next: @escaping () -> Void
+    _ next: @escaping (String) -> Void
   ) {
     let version = session.version
     let fw57 = version.major > 5 || (version.major == 5 && version.minor >= 7)
     // 4.4: these are class factory methods on YKFPIVManagementKeyType, so call
     // them (they are not enum cases).
     let type: YKFPIVManagementKeyType = fw57 ? .aes192() : .tripleDES()
+    let finish: (String) -> Void = { source in next(source) }
+    if let stored = VaultManagementKeyStore.load(serial: serial) {
+      session.authenticate(withManagementKey: stored, type: type) { error in
+        if error == nil { return finish("stored") }
+        session.authenticate(withManagementKey: Self.defaultManagementKey, type: type) { fallback in
+          if fallback != nil {
+            return promise.reject(withError: Self.vaultError("mgmt-key-custom", "default management key rejected"))
+          }
+          finish("default")
+        }
+      }
+      return
+    }
     session.authenticate(withManagementKey: Self.defaultManagementKey, type: type) { error in
       if error != nil {
         return promise.reject(withError: Self.vaultError("mgmt-key-custom", "default management key rejected"))
       }
+      finish("default")
+    }
+  }
+
+  /// Walk retired slots, then authentication slots. Retired occupancy is collected.
+  /// An occupied authentication slot rejects. Ambiguous reads count as occupied.
+  private func surveyUserSlots(
+    _ session: YKFPIVSession,
+    index: Int,
+    occupiedRetired: [UInt],
+    promise: Promise<String>,
+    _ done: @escaping ([UInt]) -> Void
+  ) {
+    let retired = Array(UInt(0x82)...UInt(0x95))
+    let auth: [UInt] = [0x9a, 0x9c, 0x9d, 0x9e]
+    let slots = retired + auth
+    guard index < slots.count else {
+      done(occupiedRetired)
+      return
+    }
+    let rawSlot = slots[index]
+    guard YKFPIVSlot(rawValue: rawSlot) != nil else {
+      promise.reject(withError: Self.vaultError("slot-occupied", "could not address PIV slot"))
+      return
+    }
+    readSlotOccupancy(session, slot: rawSlot) { occupancy in
+      let retiredSlot = VaultPivSlot.isRetired(rawSlot)
+      if occupancy != .empty {
+        if !retiredSlot {
+          promise.reject(withError: Self.vaultError(
+            "slot-occupied", "PIV slot 0x\(String(rawSlot, radix: 16)) is occupied"))
+          return
+        }
+        self.surveyUserSlots(
+          session, index: index + 1, occupiedRetired: occupiedRetired + [rawSlot], promise: promise, done)
+        return
+      }
+      self.surveyUserSlots(session, index: index + 1, occupiedRetired: occupiedRetired, promise: promise, done)
+    }
+  }
+
+  /// Nil request scans 0x82...0x95 for the first provably empty slot.
+  /// An explicit slot is overwritten only when `replaceOccupied` is set.
+  /// Nil + replace keeps historical slot 0x82.
+  private func selectGenerationSlot(
+    _ session: YKFPIVSession,
+    requested: Double?,
+    replaceOccupied: Bool,
+    index: Int,
+    promise: Promise<String>,
+    _ done: @escaping (UInt) -> Void
+  ) {
+    if requested != nil || replaceOccupied {
+      let rawSlot: UInt
+      do {
+        rawSlot = try requested == nil ? VaultPivSlot.defaultSlot : VaultPivSlot.resolve(requested)
+      } catch {
+        promise.reject(withError: error)
+        return
+      }
+      readSlotOccupancy(session, slot: rawSlot) { occupancy in
+        if occupancy != .empty && !replaceOccupied {
+          promise.reject(withError: Self.vaultError(
+            "slot-occupied", "PIV slot 0x\(String(rawSlot, radix: 16)) is occupied"))
+          return
+        }
+        done(rawSlot)
+      }
+      return
+    }
+    let slots = Array(UInt(0x82)...UInt(0x95))
+    guard index < slots.count else {
+      promise.reject(withError: Self.vaultError(
+        "no-free-vault-slot", "Every retired PIV slot 0x82–0x95 already holds a key"))
+      return
+    }
+    let rawSlot = slots[index]
+    readSlotOccupancy(session, slot: rawSlot) { occupancy in
+      if occupancy == .empty {
+        done(rawSlot)
+      } else {
+        self.selectGenerationSlot(
+          session, requested: nil, replaceOccupied: false, index: index + 1, promise: promise, done)
+      }
+    }
+  }
+
+  /// Same-session check that the slot's attested point is the enrolled key.
+  private func requireMatchingPoint(
+    _ session: YKFPIVSession,
+    slot: YKFPIVSlot,
+    rawSlot: UInt,
+    expected: String?,
+    promise: Promise<String>,
+    _ next: @escaping () -> Void
+  ) {
+    guard let expected, !expected.isEmpty else {
+      next()
+      return
+    }
+    session.attestKey(in: slot) { certificate, error in
+      if let error {
+        let ns = error as NSError
+        if ns.code == 0x6A88 {
+          promise.reject(withError: Self.vaultError("no-key", "No key in slot 0x\(String(rawSlot, radix: 16))"))
+          return
+        }
+        promise.reject(withError: Self.mapError(error))
+        return
+      }
+      guard let certificate, let key = SecCertificateCopyKey(certificate),
+            let point = Self.secKeyToSec1(key), Self.pointsMatch(point, expected) else {
+        promise.reject(withError: Self.vaultError(
+          "wrong-key", "slot 0x\(String(rawSlot, radix: 16)) public key does not match the enrolled key"))
+        return
+      }
       next()
     }
+  }
+
+  private static func slotNumber(_ slot: Variant_NullType_Double?) -> Double? {
+    guard let slot else { return nil }
+    if case .second(let value) = slot { return value }
+    return nil
+  }
+
+  private static func nullableString(_ value: Variant_NullType_String?) -> String? {
+    guard let value else { return nil }
+    if case .second(let text) = value { return text }
+    return nil
+  }
+
+  private static func pointsMatch(_ uncompressed: Data, _ expectedHex: String) -> Bool {
+    let expected = expectedHex.lowercased().replacingOccurrences(of: "0x", with: "")
+    let raw = uncompressed.hexString.lowercased()
+    if expected == raw { return true }
+    guard uncompressed.count == 65, uncompressed.first == 0x04 else { return false }
+    let y = uncompressed.last ?? 0
+    let prefix: UInt8 = (y & 1) == 1 ? 0x03 : 0x02
+    var compressed = Data([prefix])
+    compressed.append(uncompressed.subdata(in: 1..<33))
+    return expected == compressed.hexString.lowercased()
   }
 
   /// GENERATE ASYMMETRIC KEYPAIR with the PIN and touch policies actually applied.
@@ -692,47 +909,6 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
       }
       // A metadata body means the slot has a key. An empty body proves nothing.
       completion((data?.isEmpty ?? true) ? .indeterminate : .occupied)
-    }
-  }
-
-  private func inspectEmptyUserSlots(
-    _ session: YKFPIVSession,
-    index: Int,
-    allowOccupiedVaultSlot: Bool,
-    promise: Promise<String>
-  ) {
-    guard index < Self.userPivSlots.count else {
-      promise.resolve(withResult: "{\"ok\":true,\"inspection\":\"attestation\",\"manufacturerAttestation\":\"verified\"}")
-      return
-    }
-    let rawSlot = Self.userPivSlots[index]
-    if allowOccupiedVaultSlot && rawSlot == Self.vaultSlot {
-      inspectEmptyUserSlots(session, index: index + 1, allowOccupiedVaultSlot: allowOccupiedVaultSlot, promise: promise)
-      return
-    }
-    // Still validated, but the value is no longer needed: the occupancy read
-    // sends a raw APDU keyed by the slot BYTE rather than a YKFPIVSlot.
-    guard YKFPIVSlot(rawValue: rawSlot) != nil else {
-      promise.reject(withError: Self.vaultError("slot-occupied", "could not address PIV slot"))
-      return
-    }
-    // Asked with GET METADATA, not inferred from ATTEST's status word: ATTEST
-    // answers an EMPTY retired slot with 0x6A80 on firmware 5.7.4+, which the
-    // old rule read as occupied — refusing every modern YubiKey here.
-    readSlotOccupancy(session, slot: rawSlot) { occupancy in
-      switch occupancy {
-      case .empty:
-        self.inspectEmptyUserSlots(
-          session, index: index + 1, allowOccupiedVaultSlot: allowOccupiedVaultSlot, promise: promise)
-      case .occupied:
-        promise.reject(withError: Self.vaultError(
-          "slot-occupied", "PIV slot 0x\(String(rawSlot, radix: 16)) is occupied"))
-      case .indeterminate:
-        // An imported key, a firmware without GET METADATA, or transport
-        // ambiguity cannot prove emptiness, so global PIN/PUK changes are refused.
-        promise.reject(withError: Self.vaultError(
-          "slot-occupied", "could not prove PIV slot 0x\(String(rawSlot, radix: 16)) empty"))
-      }
     }
   }
 
@@ -864,12 +1040,6 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
   /// What the card said about a slot. `.indeterminate` is never "probably
   /// empty": every caller treats it as occupied.
   private enum SlotOccupancy { case occupied, empty, indeterminate }
-
-  private static let vaultSlot: UInt = 0x82
-  /** Every user-key slot; 0xf9 is the factory attestation key and is expected
-   * to be occupied on a dedicated/factory-reset PIV application. */
-  private static let userPivSlots: [UInt] =
-    Array(UInt(0x82)...UInt(0x95)) + [UInt(0x9a), UInt(0x9c), UInt(0x9d), UInt(0x9e)]
 
   /// Firmware-default PIV management key (0x0102…08 ×3, 24 bytes).
   private static let defaultManagementKey = Data([

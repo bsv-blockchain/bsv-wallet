@@ -498,8 +498,8 @@ describe('vault signer', () => {
       expect(verifies(await signer.sign(digestAt(i)), digestAt(i), h.pubA)).toBe(true)
     }
     expect(signSpy).toHaveBeenCalledTimes(3)
-    expect(signSpy).toHaveBeenNthCalledWith(1, SERIAL_A, PIN, digestAt(0))
-    expect(signSpy).toHaveBeenNthCalledWith(3, SERIAL_A, PIN, digestAt(2))
+    expect(signSpy).toHaveBeenNthCalledWith(1, SERIAL_A, PIN, digestAt(0), VAULT_SLOT, h.pubA)
+    expect(signSpy).toHaveBeenNthCalledWith(3, SERIAL_A, PIN, digestAt(2), VAULT_SLOT, h.pubA)
     expect(verifyPinSpy).toHaveBeenCalledTimes(1) // 'once' PIN policy: verified at arm only
     expect(startSpy).not.toHaveBeenCalled() // persistent reader with the key present: no session to open
     signer.release()

@@ -27,7 +27,7 @@ import { i18n, type VaultErrorCode } from '@bsv/expo-wallet-toolbox'
 const t = (k: string, o?: Record<string, unknown>) => i18n.t(k, o) as string
 
 export interface VaultErrorParams {
-  /** The key the copy is about, as `nickname · …tail4` (KeyChooser's vaultKeyLabel) or a bare nickname. */
+  /** The key the copy is about, as `nickname ·` full serial (`vaultKeyLabel`) or a bare nickname. */
   nickname?: string
   /** Every enrolled key, joined with ', '. */
   names?: string
@@ -64,6 +64,8 @@ const KEY: Record<VaultErrorCode, string> = {
   'mgmt-key-custom': 'vault_err_mgmt_key_custom',
   'attestation-invalid': 'vault_err_attestation_invalid',
   'slot-occupied': 'vault_err_slot_occupied',
+  'slot-invalid': 'vault_err_slot_invalid',
+  'no-free-vault-slot': 'vault_err_no_free_vault_slot',
   'enrollment-partial': 'vault_err_enrollment_partial',
   'template-invalid': 'vault_err_template_invalid',
   'serial-mismatch': 'vault_err_serial_mismatch',

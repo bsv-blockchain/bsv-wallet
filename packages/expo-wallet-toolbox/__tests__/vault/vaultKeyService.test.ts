@@ -377,6 +377,7 @@ describe('enrollKey', () => {
     mock.insertKey('MOCK-2')
     setMockDriver(mock)
     await mock.protectManagementKey('MOCK-2')
+    mock.forgetStoredManagementKey()
     const pin2 = jest.spyOn(mock, 'changePin')
     const puk2 = jest.spyOn(mock, 'changePuk')
     const generate2 = jest.spyOn(mock, 'generateVaultKey')
@@ -704,7 +705,8 @@ describe('enrollKey', () => {
     expect(puk).toHaveBeenCalledWith('MOCK-1', '12345678', '87654321')
     expect(protect).toHaveBeenCalledTimes(1)
     await expect(mock.changePuk('MOCK-1', '12345678', '11223344')).rejects.toMatchObject({ code: 'puk-invalid' })
-    await expect(mock.generateVaultKey('MOCK-1')).rejects.toMatchObject({ code: 'mgmt-key-custom' })
+    await expect(mock.generateVaultKey('MOCK-1', VAULT_SLOT)).rejects.toMatchObject({ code: 'slot-occupied' })
+    await expect(mock.generateVaultKey('MOCK-1')).resolves.toMatchObject({ slot: 0x83 })
   })
 
   test('reports a generated key explicitly when management protection does not confirm', async () => {
@@ -816,15 +818,17 @@ describe('enrollKey', () => {
     expect((await mock.getKeyInfo()).pinRetries).toBe(3)
   })
 
-  test('refuses an occupied slot before changing the PUK or generating over it', async () => {
+  test('an occupied retired slot is left in place and the next empty slot is enrolled', async () => {
     mock.occupySlot() // e.g. an age-plugin-yubikey identity in slot 82
     const existing = (await mock.readVaultPublicKey('MOCK-1'))!.publicKey
     const genSpy = jest.spyOn(mock, 'generateVaultKey')
     const pukSpy = jest.spyOn(mock, 'changePuk')
-    await expect(enrollKey(args())).rejects.toMatchObject({ code: 'slot-occupied' })
-    expect(genSpy).not.toHaveBeenCalled()
+    const record = await enrollKey(args())
+    expect(record.slot).toBe(0x83)
+    expect(genSpy).toHaveBeenCalledWith('MOCK-1', 0x83, false)
     expect(pukSpy).not.toHaveBeenCalled()
-    expect(compressPubkey((await mock.readVaultPublicKey('MOCK-1'))!.publicKey)).toBe(compressPubkey(existing))
+    expect(compressPubkey((await mock.readVaultPublicKey('MOCK-1', 0x82))!.publicKey)).toBe(compressPubkey(existing))
+    expect(compressPubkey((await mock.readVaultPublicKey('MOCK-1', 0x83))!.publicKey)).toBe(record.pubkey)
   })
 
   describe('replacing an occupied Vault slot (reset-new-phone gate)', () => {
@@ -1655,5 +1659,79 @@ describe('addVaultKey / disableVault', () => {
     expect(meta.keys.map(k => k.serial)).toEqual(['10000001', '10000002'])
     expect(meta.staged).toEqual(rec(4))
     expect(await vaultStore.getMetaTag()).not.toBeNull()
+  })
+})
+
+describe('retired PIV slot selection', () => {
+  test('a fresh card with no slot still lands in 0x82 and rotates credentials', async () => {
+    const puk = jest.spyOn(mock, 'changePuk')
+    const protect = jest.spyOn(mock, 'protectManagementKey')
+    const record = await enrollKey(args())
+    expect(record.slot).toBe(0x82)
+    expect(puk).toHaveBeenCalled()
+    expect(protect).toHaveBeenCalledTimes(1)
+  })
+
+  test('an explicit retired slot is persisted and signed', async () => {
+    const record = await enrollKey(args({ slot: 0x90 }))
+    expect(record.slot).toBe(0x90)
+    expect(compressPubkey((await mock.readVaultPublicKey('MOCK-1', 0x90))!.publicKey)).toBe(record.pubkey)
+    expect(await mock.readVaultPublicKey('MOCK-1', 0x82)).toBeNull()
+    await mock.verifyPin('MOCK-1', '654321')
+    await expect(mock.signEcdsa('MOCK-1', '654321', 'ab'.repeat(32), 0x90, record.pubkey)).resolves.toHaveProperty(
+      'signature'
+    )
+  })
+
+  test('slots outside 0x82–0x95 are rejected before the card is touched', async () => {
+    const info = jest.spyOn(mock, 'getKeyInfo')
+    for (const slot of [0x9a, 0x9c, 0x9d, 0x9e, 0x9b, 0xf9, 0x80, 0x81, 1.5]) {
+      await expect(enrollKey(args({ slot }))).rejects.toMatchObject({ code: 'slot-invalid' })
+    }
+    expect(info).not.toHaveBeenCalled()
+  })
+
+  test('an explicit occupied slot is refused unless replacement is consented', async () => {
+    mock.occupySlot(0x90)
+    const before = (await mock.readVaultPublicKey('MOCK-1', 0x90))!.publicKey
+    await expect(enrollKey(args({ slot: 0x90 }))).rejects.toMatchObject({ code: 'slot-occupied' })
+    expect((await mock.readVaultPublicKey('MOCK-1', 0x90))!.publicKey).toBe(before)
+
+    const record = await enrollKey(args({ slot: 0x90, replaceOccupiedVaultSlot: true, acknowledgeFundsLoss: true }))
+    expect(record.slot).toBe(0x90)
+    expect((await mock.readVaultPublicKey('MOCK-1', 0x90))!.publicKey).not.toBe(before)
+  })
+
+  test('a second enrollment keeps the existing key, PIN and PUK and uses the next slot', async () => {
+    const first = await enrollKey(args())
+    await vaultStore.discardEnrollmentDraft(first.serial)
+    mock.setPin('654321')
+    const puk = jest.spyOn(mock, 'changePuk')
+    const protect = jest.spyOn(mock, 'protectManagementKey')
+    const changePin = jest.spyOn(mock, 'changePin')
+    const second = await enrollKey(
+      args({
+        getPin: async () => '654321',
+        requestPinChange: async () => {
+          throw new Error('pin change should not be requested')
+        }
+      })
+    )
+    expect(second.slot).toBe(0x83)
+    expect(second.pubkey).not.toBe(first.pubkey)
+    expect(compressPubkey((await mock.readVaultPublicKey('MOCK-1', 0x82))!.publicKey)).toBe(first.pubkey)
+    expect(puk).not.toHaveBeenCalled()
+    expect(protect).not.toHaveBeenCalled()
+    expect(changePin).not.toHaveBeenCalled()
+    await expect(
+      mock.signEcdsa('MOCK-1', '654321', 'cd'.repeat(32), 0x82, '02' + '11'.repeat(32))
+    ).rejects.toMatchObject({ code: 'wrong-key' })
+  })
+
+  test('a card with every retired slot occupied cannot take another vault key', async () => {
+    for (let slot = 0x82; slot <= 0x95; slot++) mock.occupySlot(slot)
+    await expect(enrollKey(args({ getPin: async () => '123456' }))).rejects.toMatchObject({
+      code: 'no-free-vault-slot'
+    })
   })
 })

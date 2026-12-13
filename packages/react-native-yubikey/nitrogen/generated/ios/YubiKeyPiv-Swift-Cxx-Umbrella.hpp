@@ -13,12 +13,15 @@ namespace margelo::nitro::yubikeypiv { class HybridYubiKeyPivSpec; }
 
 // Include C++ defined types
 #include "HybridYubiKeyPivSpec.hpp"
+#include <NitroModules/Null.hpp>
 #include <NitroModules/Promise.hpp>
 #include <NitroModules/Result.hpp>
 #include <exception>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <variant>
 
 // C++ helpers for Swift
 #include "YubiKeyPiv-Swift-Cxx-Bridge.hpp"

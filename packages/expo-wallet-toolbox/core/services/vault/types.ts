@@ -34,6 +34,10 @@ export type VaultErrorCode =
    * malformed, mismatched, or outside the pinned Yubico production chains. */
   | 'attestation-invalid'
   | 'slot-occupied'
+  /** Slot was not a retired PIV slot 0x82–0x95. */
+  | 'slot-invalid'
+  /** Every retired slot 0x82–0x95 already holds a key. */
+  | 'no-free-vault-slot'
   /** A slot key exists, but management-key rotation did not confirm. The
    * attached VaultEnrollmentPartialError record can be challenged/recovered;
    * it must never be silently persisted as enrolled. */

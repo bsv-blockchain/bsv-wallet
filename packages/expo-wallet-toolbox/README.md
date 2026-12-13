@@ -27,7 +27,9 @@ npm install @bsv/expo-wallet-toolbox @bsv/react-native-localpay-transport react-
 `react-native-yubikey` is optional — the vault subsystem
 (`services/vault/driver.ts`) detects its absence at runtime and disables
 vault/hardware-key features gracefully; install it only if you want
-YubiKey PIV custody support.
+YubiKey PIV custody support. A Vault key lives in one retired PIV slot,
+`0x82` through `0x95` (default `0x82`). Each enrolled key records its own
+slot. See `packages/react-native-yubikey/README.md`.
 
 **The command above is not the whole story.** `core`/`ui` import roughly
 four dozen packages beyond the four listed — Expo native modules

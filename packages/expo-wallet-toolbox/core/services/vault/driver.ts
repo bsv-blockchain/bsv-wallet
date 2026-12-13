@@ -11,6 +11,7 @@
  * "no YubiKey capability on this device", and every caller treats it as such —
  * the vault UI hides, exactly like localpay's getLocalPayTransport() null path.
  */
+import { resolveVaultSlot } from './pivSlot'
 import { vaultErrorFromNative } from './types'
 
 export interface KeyEvent {
@@ -42,25 +43,36 @@ export interface VaultDriver {
   changePin(expectedSerial: string, oldPin: string, newPin: string): Promise<{ ok: boolean; retriesLeft: number }>
   /** Rotate the PIV unblock code. Neither value may be logged or persisted. */
   changePuk(expectedSerial: string, oldPuk: string, newPuk: string): Promise<{ ok: boolean; retriesLeft: number }>
-  /** Authenticate the default management key and reject occupied user slots
-   * before global PIV credentials are changed. Explicit replacement may exempt
-   * only Vault slot 0x82; every other user slot remains protected. Native also verifies
-   * the factory F9 certificate through the pinned production Yubico chain,
-   * offline. Never mutates. */
+  /** Authenticate the management key and report retired-slot occupancy.
+   * Authentication slots 0x9A/0x9C/0x9D/0x9E must be empty. Retired slots may
+   * be occupied. `slot` null/omitted means no explicit slot; an explicit
+   * occupied slot is rejected unless `allowOccupiedVaultSlot`. Native also
+   * verifies the factory F9 certificate. Never mutates. */
   preflightDedicatedPiv(
     expectedSerial: string,
-    allowOccupiedVaultSlot?: boolean
+    allowOccupiedVaultSlot?: boolean,
+    slot?: number | null
   ): Promise<{
     ok: true
     inspection: 'metadata' | 'attestation'
     manufacturerAttestation: 'verified'
+    /** Retired slots that already hold a key. Absent on an older native build. */
+    occupiedRetiredSlots?: number[]
+    /** Which management key authenticated. Absent means the factory default. */
+    managementKey?: 'default' | 'stored'
   }>
-  /** Generate a fresh P-256 key in the fixed Vault slot 0x82, with touch
-   * policy CACHED and PIN policy ONCE (spec D6). Native returns only after a
-   * same-session manufacturer attestation binds the exact key and policies. */
-  generateVaultKey(expectedSerial: string): Promise<{
+  /** Generate a fresh P-256 key, touch policy CACHED and PIN policy ONCE.
+   * Omitted `slot` selects the first empty retired slot (0x82 on a fresh card).
+   * `replaceOccupied` overwrites only that slot. Native returns only after a
+   * same-session attestation binds the point to the chosen slot. */
+  generateVaultKey(
+    expectedSerial: string,
+    slot?: number | null,
+    replaceOccupied?: boolean
+  ): Promise<{
     publicKey: string
     manufacturerAttestation: 'verified'
+    slot: number
   }>
   /**
    * Replace the factory management key with native CSPRNG material and discard
@@ -80,17 +92,26 @@ export interface VaultDriver {
    * "is the slot empty?" must go to `isVaultSlotOccupied`, and callers here
    * only ever use a non-null result to compare against a key they already
    * hold. */
-  readVaultPublicKey(expectedSerial: string): Promise<{ publicKey: string } | null>
-  /** Whether the Vault slot holds a key, answered by the card on both
-   * platforms (iOS attests the slot, Android reads its metadata).
+  readVaultPublicKey(expectedSerial: string, slot?: number | null): Promise<{ publicKey: string } | null>
+  /** Whether the selected retired slot holds a key. Omitted `slot` is 0x82.
+   * Answered by the card on both platforms (iOS attests the slot, Android
+   * reads its metadata).
    *
    * FAILS CLOSED: only the card's explicit reference-not-found reports false.
    * An imported key, a missing attestation slot or any other status reports
    * true, because none of them prove the slot empty. */
-  isVaultSlotOccupied(expectedSerial: string): Promise<{ occupied: boolean }>
+  isVaultSlotOccupied(expectedSerial: string, slot?: number | null): Promise<{ occupied: boolean }>
   /** Sign a pre-computed 32-byte digest (64 hex chars) with the slot's P-256
-   * key. Returns a DER signature as hex. TOUCH-gated, PIN-gated. */
-  signEcdsa(expectedSerial: string, pin: string, digest: string): Promise<{ signature: string }>
+   * key. Omitted `slot` is 0x82. When `expectedPublicKey` is set, the card's
+   * point in that slot must match before a signature is produced. Returns a
+   * DER signature as hex. TOUCH-gated, PIN-gated. */
+  signEcdsa(
+    expectedSerial: string,
+    pin: string,
+    digest: string,
+    slot?: number | null,
+    expectedPublicKey?: string | null
+  ): Promise<{ signature: string }>
 }
 
 /** Shape of the native Nitro module (JSON-string API). Kept local so a missing
@@ -105,13 +126,19 @@ interface NativeYubiKeyPiv {
   verifyPin(expectedSerial: string, pin: string): Promise<string>
   changePin(expectedSerial: string, oldPin: string, newPin: string): Promise<string>
   changePuk(expectedSerial: string, oldPuk: string, newPuk: string): Promise<string>
-  preflightDedicatedPiv(expectedSerial: string, allowOccupiedVaultSlot: boolean): Promise<string>
-  generateVaultKey(expectedSerial: string): Promise<string>
+  preflightDedicatedPiv(expectedSerial: string, allowOccupiedVaultSlot: boolean, slot: number | null): Promise<string>
+  generateVaultKey(expectedSerial: string, slot: number | null, replaceOccupied: boolean): Promise<string>
   protectManagementKey(expectedSerial: string): Promise<string>
   resetPivApplication(expectedSerial: string): Promise<string>
-  readVaultPublicKey(expectedSerial: string): Promise<string>
-  isVaultSlotOccupied(expectedSerial: string): Promise<string>
-  signEcdsa(expectedSerial: string, pin: string, digest: string): Promise<string>
+  readVaultPublicKey(expectedSerial: string, slot: number | null): Promise<string>
+  isVaultSlotOccupied(expectedSerial: string, slot: number | null): Promise<string>
+  signEcdsa(
+    expectedSerial: string,
+    pin: string,
+    digest: string,
+    slot: number | null,
+    expectedPublicKey: string | null
+  ): Promise<string>
 }
 
 let injectedMock: VaultDriver | null = null
@@ -210,23 +237,34 @@ function adaptNative(native: NativeYubiKeyPiv): VaultDriver {
     verifyPin: (serial, pin) => parse(native.verifyPin(serial, pin)),
     changePin: (serial, o, n) => parse(native.changePin(serial, o, n)),
     changePuk: (serial, o, n) => parse(native.changePuk(serial, o, n)),
-    preflightDedicatedPiv: (serial, allowOccupiedVaultSlot = false) =>
-      parse(native.preflightDedicatedPiv(serial, allowOccupiedVaultSlot)),
+    preflightDedicatedPiv: (serial, allowOccupiedVaultSlot = false, slot) =>
+      parse(native.preflightDedicatedPiv(serial, allowOccupiedVaultSlot, slot ?? null)),
     // 'cached' (spec D6): the card signs every vault input on-chain, up to
     // VAULT_INPUTS_PER_TAP digests per tap, so one touch must cover a batch —
     // the card keeps a touch valid for 15 s. 'always' would need a touch per
     // input. 'once' lets the PIN verified at session start cover the batch.
-    generateVaultKey: serial => parse(native.generateVaultKey(serial)),
+    // Null slot asks native to pick the first empty retired slot.
+    generateVaultKey: async (serial, slot, replaceOccupied = false) => {
+      const generated = await parse<{
+        publicKey: string
+        manufacturerAttestation: 'verified'
+        slot?: number
+      }>(native.generateVaultKey(serial, slot ?? null, replaceOccupied))
+      const chosen = typeof generated.slot === 'number' ? generated.slot : resolveVaultSlot(slot)
+      return { ...generated, slot: chosen }
+    },
     protectManagementKey: serial => parse(native.protectManagementKey(serial)),
     resetPivApplication: serial => parse(native.resetPivApplication(serial)),
-    readVaultPublicKey: async serial => {
-      const r = await parse<{ publicKey: string | null }>(native.readVaultPublicKey(serial))
+    readVaultPublicKey: async (serial, slot) => {
+      const r = await parse<{ publicKey: string | null }>(native.readVaultPublicKey(serial, slot ?? null))
       return r.publicKey ? { publicKey: r.publicKey } : null
     },
     // No `?? true` fallback: a native module too old to implement this would
     // report every slot empty, which is the answer that authorizes an erase.
-    isVaultSlotOccupied: serial => parse<{ occupied: boolean }>(native.isVaultSlotOccupied(serial)),
-    signEcdsa: (serial, pin, digest) => parse(native.signEcdsa(serial, pin, digest))
+    isVaultSlotOccupied: (serial, slot) =>
+      parse<{ occupied: boolean }>(native.isVaultSlotOccupied(serial, slot ?? null)),
+    signEcdsa: (serial, pin, digest, slot, expectedPublicKey) =>
+      parse(native.signEcdsa(serial, pin, digest, slot ?? null, expectedPublicKey ?? null))
   }
 }
 

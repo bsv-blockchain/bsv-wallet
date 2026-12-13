@@ -8,6 +8,19 @@ Jest with `jest-expo` and React Native Testing Library is already how this repo 
 
 End-to-end uses Playwright (Chromium). The browser wallet bridge is an HTTP loopback on `127.0.0.1`, which is what Android Chrome and the `bsv-browser` client speak. A real browser can drive that without a phone. Maestro drives the installed iOS and Android apps (see [Device end-to-end (Maestro)](#device-end-to-end-maestro)). Those jobs need a harness build and a simulator or emulator, so they run only for the `release` label, a `v*` tag, or by hand. They are not a substitute for the Playwright gate.
 
+## Vault PIV slots
+
+Vault enrollment, occupancy, attestation and signing take an optional retired
+slot. Jest covers the default (`0x82`), the range `0x82`–`0x95`, rejection of
+`0x9A`/`0x9C`/`0x9D`/`0x9E`/`0x9B`/`0xF9`/`0x80`/`0x81`, first-empty selection,
+and `no-free-vault-slot`. The Android unit suite is
+`packages/react-native-yubikey/android` → `VaultPivSlotTest` (and the
+attestation test, which now binds the statement to the selected slot).
+
+```bash
+pnpm exec jest packages/expo-wallet-toolbox/__tests__/vault/pivSlot.test.ts packages/expo-wallet-toolbox/__tests__/vault/vaultKeyService.test.ts --watchman=false
+```
+
 ## Layers
 
 | Layer            | What it covers                                                                                                                                | Command                 |

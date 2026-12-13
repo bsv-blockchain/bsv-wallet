@@ -339,10 +339,11 @@ describe('native adapter', () => {
 
     await expect(getVaultDriver()!.generateVaultKey('S1')).resolves.toEqual({
       publicKey: '04' + '11'.repeat(64),
-      manufacturerAttestation: 'verified'
+      manufacturerAttestation: 'verified',
+      slot: 0x82
     })
 
-    expect(calls[0]).toEqual(['generateVaultKey', 'S1'])
+    expect(calls[0]).toEqual(['generateVaultKey', 'S1', null, false])
   })
 
   it('parses the native slot-occupancy answer, which is not the key read', async () => {
@@ -371,7 +372,7 @@ describe('native adapter', () => {
       inspection: 'attestation',
       manufacturerAttestation: 'verified'
     })
-    expect(calls).toEqual([['preflightDedicatedPiv', 'S1', false]])
+    expect(calls).toEqual([['preflightDedicatedPiv', 'S1', false, null]])
   })
 
   it('forwards the expected serial to every fixed-slot operation', async () => {
@@ -383,7 +384,7 @@ describe('native adapter', () => {
 
     await getVaultDriver()!.generateVaultKey('S1')
     await getVaultDriver()!.signEcdsa('S1', '123456', 'aa'.repeat(32))
-    expect(calls).toEqual([['generateVaultKey', 'S1']])
+    expect(calls).toEqual([['generateVaultKey', 'S1', null, false]])
   })
 
   it('forwards the NFC alert text to startDiscovery, and an empty string when none is given', () => {

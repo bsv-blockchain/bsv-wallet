@@ -9,6 +9,7 @@
  */
 import * as SecureStore from 'expo-secure-store'
 import { p256 } from '@noble/curves/nist.js'
+import { isRetiredVaultSlot, VAULT_SLOT } from './pivSlot'
 import { VaultError } from './types'
 import { APP_CHAINS, isAppChain, type AppChain } from '../../networks'
 
@@ -33,7 +34,6 @@ const MAX_KEYS = 5
  * held only while a replacement waits for the removal of the key it replaces.
  * Keep in step with VaultKeyService.ts (which imports this module). */
 const MAX_ACTIVE_KEYS = MAX_KEYS + 1
-const VAULT_SLOT = 0x82
 
 export type VaultScopeChain = AppChain
 
@@ -121,7 +121,11 @@ export interface VaultEnrollmentDraftEntry {
 }
 
 export type VaultEnrollmentQuarantineStage =
-  'pin-change-uncertain' | 'pin-changed' | 'puk-change-uncertain' | 'puk-changed' | 'generation-uncertain'
+  | 'pin-change-uncertain'
+  | 'pin-changed'
+  | 'puk-change-uncertain'
+  | 'puk-changed'
+  | 'generation-uncertain'
 
 /** An irreversible/ambiguous global PIV credential change occurred before a
  * public slot key existed. No credential is stored. Generic enrollment must
@@ -437,9 +441,11 @@ export function isVaultKeyRecord(value: unknown): value is VaultKeyRecord {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
   const k = value as Record<string, unknown>
   if (Object.keys(k).some(name => !['serial', 'slot', 'pubkey', 'nickname', 'enrolledAt'].includes(name))) return false
+  // Records written before slot selection omit the field. They are slot 0x82.
+  if (k.slot === undefined) k.slot = VAULT_SLOT
   return (
     isVaultSerial(k.serial) &&
-    k.slot === VAULT_SLOT &&
+    isRetiredVaultSlot(k.slot) &&
     isCanonicalP256(k.pubkey) &&
     typeof k.nickname === 'string' &&
     k.nickname.length >= 1 &&
@@ -659,7 +665,11 @@ function mergePendingRemoval(
 /** Every key pair of `meta` a tap can prove: the list, the key being removed
  * and the staged key. */
 function metaPairs(meta: VaultMeta): VaultKeyRecord[] {
-  return [...meta.keys, ...(meta.pendingRemoval ? [meta.pendingRemoval.key] : []), ...(meta.staged ? [meta.staged] : [])]
+  return [
+    ...meta.keys,
+    ...(meta.pendingRemoval ? [meta.pendingRemoval.key] : []),
+    ...(meta.staged ? [meta.staged] : [])
+  ]
 }
 
 /** Pairs of `meta` proven by a durable record or a session proof of this scope.
@@ -1134,13 +1144,14 @@ export const vaultStore = {
       // current's adoption state counts only when its own tag verifies: a
       // store-only attacker may have edited adopted or stripped recovery.
       const currentTrusted = current ? await storedTagMatches(token, current, tagger) : false
-      const currentProven = current && currentTrusted
-        ? current.recovery?.required
-          ? metaPairs(current).filter(k =>
-              (current.recovery!.adopted ?? []).some(p => p.serial === k.serial && p.pubkey === k.pubkey)
-            )
-          : metaPairs(current)
-        : []
+      const currentProven =
+        current && currentTrusted
+          ? current.recovery?.required
+            ? metaPairs(current).filter(k =>
+                (current.recovery!.adopted ?? []).some(p => p.serial === k.serial && p.pubkey === k.pubkey)
+              )
+            : metaPairs(current)
+          : []
       const stagedPair = current?.staged && currentTrusted ? [current.staged] : []
       const carried: { serial: string; pubkey: string }[] = []
       for (const k of [...currentProven, ...stagedPair]) {

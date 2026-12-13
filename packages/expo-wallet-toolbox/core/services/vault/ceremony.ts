@@ -61,6 +61,7 @@
 import { Utils } from '@bsv/sdk'
 import { VaultDriver } from './driver'
 import { acquireVaultHardwareLease } from './hardwareLease'
+import { VAULT_SLOT } from './pivSlot'
 import { VaultError, VaultErrorCode } from './types'
 
 export type CeremonyPhase =
@@ -842,7 +843,13 @@ export class CeremonyController {
             if (released) throw deadSigner()
             this.set({ phase: 'awaiting-touch', error: undefined })
             try {
-              const { signature } = await driver.signEcdsa(key.serial, pin, digestHex)
+              const { signature } = await driver.signEcdsa(
+                key.serial,
+                pin,
+                digestHex,
+                key.slot ?? VAULT_SLOT,
+                key.pubkey
+              )
               // signEcdsa is a native call cancel() cannot interrupt: if the
               // signer was released while we were parked, the answer is not ours
               // to hand out.

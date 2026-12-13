@@ -17,21 +17,29 @@ export interface YubiKeyPiv extends HybridObject<{ ios: 'swift'; android: 'kotli
   changePin(expectedSerial: string, oldPin: string, newPin: string): Promise<string>
   changePuk(expectedSerial: string, oldPuk: string, newPuk: string): Promise<string>
   /** Verify the factory F9 certificate through the pinned production Yubico
-   * chain, authenticate the factory management key, and reject occupied user
-   * PIV slots. Explicit replacement may exempt only Vault slot 0x82. Offline
-   * and non-mutating. */
-  preflightDedicatedPiv(expectedSerial: string, allowOccupiedVaultSlot: boolean): Promise<string> // JSON {ok:true,inspection,manufacturerAttestation:'verified'}
-  /** Fixed to PIV slot 0x82, P-256, PIN once, touch cached. Resolves only
-   * after same-session manufacturer attestation of the generated key. */
-  generateVaultKey(expectedSerial: string): Promise<string> // JSON {publicKey,manufacturerAttestation:'verified'}
-  /** Authenticate the factory management key, replace it with native CSPRNG
-   * material, then discard that material without crossing the JS bridge. */
+   * chain and authenticate the management key (device-stored secret, else the
+   * factory default). Authentication slots 0x9A/0x9C/0x9D/0x9E must be empty.
+   * Retired slots 0x82–0x95 may be occupied; they are reported, not rejected.
+   * `slot` null means "no explicit slot". When `slot` names an occupied retired
+   * slot, `allowOccupiedVaultSlot` is the only exemption. Offline and non-mutating.
+   * JSON adds `occupiedRetiredSlots` and `managementKey` (`default`|`stored`). */
+  preflightDedicatedPiv(expectedSerial: string, allowOccupiedVaultSlot: boolean, slot: number | null): Promise<string> // JSON {ok:true,inspection,manufacturerAttestation:'verified',occupiedRetiredSlots,managementKey}
+  /** P-256, PIN once, touch cached, in `slot` or — when `slot` is null — the
+   * first empty retired slot from 0x82 through 0x95. `replaceOccupied` overwrites
+   * only that slot. Resolves only after same-session manufacturer attestation
+   * that binds the point to the chosen slot.
+   * JSON {publicKey,manufacturerAttestation:'verified',slot}. */
+  generateVaultKey(expectedSerial: string, slot: number | null, replaceOccupied: boolean): Promise<string>
+  /** Authenticate the current management key, replace it with native CSPRNG
+   * material, and keep that material in device-only secure storage keyed by
+   * serial. It never crosses the JS bridge. */
   protectManagementKey(expectedSerial: string): Promise<string>
-  /** Reads only the fixed Vault slot 0x82. May report `null` for a key that IS
-   * present: iOS cannot read a retired slot's certificate at all, so a caller
+  /** Reads one retired Vault slot. Null `slot` is 0x82. May report `null` for a
+   * key that IS present when the platform cannot return the point; a caller
    * asking "is this slot empty?" must use `isVaultSlotOccupied` instead. */
-  readVaultPublicKey(expectedSerial: string): Promise<string> // JSON {publicKey|null}
-  /** Whether Vault slot 0x82 holds a key, answered by the card itself.
+  readVaultPublicKey(expectedSerial: string, slot: number | null): Promise<string> // JSON {publicKey|null}
+  /** Whether the selected retired slot holds a key, answered by the card itself.
+   * Null `slot` is 0x82.
    *
    * Deliberately NOT `readVaultPublicKey() !== null`: that returns a public
    * key, and on iOS a retired slot has no readable certificate to return one
@@ -42,12 +50,21 @@ export interface YubiKeyPiv extends HybridObject<{ ios: 'swift'; android: 'kotli
    * reports `false`. An imported key, an overwritten attestation slot or any
    * other status reports `true`, because none of them prove the slot is empty
    * and the caller is about to destroy whatever is in it. */
-  isVaultSlotOccupied(expectedSerial: string): Promise<string> // JSON {occupied}
+  isVaultSlotOccupied(expectedSerial: string, slot: number | null): Promise<string> // JSON {occupied}
   /** Sign a pre-computed 32-byte digest with the slot's P-256 key.
    *
    * `digest` is 64 hex chars, passed to the card UNCHANGED — no hashing on
-   * either side. Resolves JSON {signature} as DER hex. TOUCH-gated. */
-  signEcdsa(expectedSerial: string, pin: string, digest: string): Promise<string>
+   * either side. Null `slot` is 0x82. When `expectedPublicKey` is set (compressed
+   * or uncompressed SEC1 hex), the card's point in that slot is checked in the
+   * same session before the signature is produced. Resolves JSON {signature}
+   * as DER hex. TOUCH-gated. */
+  signEcdsa(
+    expectedSerial: string,
+    pin: string,
+    digest: string,
+    slot: number | null,
+    expectedPublicKey: string | null
+  ): Promise<string>
   /** Reset the whole PIV application to just-installed state. Destroys every
    * key, certificate and credential in it, Vault slot 0x82 included. Both
    * SDKs block the PIN and the PUK first — PIV requires both blocked before

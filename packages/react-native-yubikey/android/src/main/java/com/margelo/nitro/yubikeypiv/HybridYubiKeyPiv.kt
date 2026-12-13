@@ -329,10 +329,21 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
     return promise
   }
 
-  override fun preflightDedicatedPiv(expectedSerial: String, allowOccupiedVaultSlot: Boolean): Promise<String> {
+  override fun preflightDedicatedPiv(
+    expectedSerial: String,
+    allowOccupiedVaultSlot: Boolean,
+    slot: Variant_NullType_Double?
+  ): Promise<String> {
+    val slotNumber = slot?.asSecondOrNull()
     val promise = Promise<String>()
     if (!serialCode.matches(expectedSerial)) {
       promise.reject(vaultError("template-invalid", "invalid expected YubiKey serial"))
+      return promise
+    }
+    val requested = try {
+      if (slotNumber == null) null else VaultPivSlot.resolve(slotNumber)
+    } catch (e: VaultPivSlot.Invalid) {
+      promise.reject(vaultError(e.code, e.message ?: e.code))
       return promise
     }
     withPiv(promise) { piv ->
@@ -341,64 +352,66 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
       // credential before changing the PIN, PUK, or management key. This is
       // offline and never consults Android's system trust store or an AIA URL.
       requireFactoryAttestation(piv, expectedSerial)
-      // Authentication is read-only and happens before any PIN/PUK mutation.
-      // A custom or transport-ambiguous management-key result fails closed.
-      authenticateManagementKey(piv)
-      val userSlots = Slot.values().filter {
-        it != Slot.ATTESTATION && !(allowOccupiedVaultSlot && it.value == VAULT_SLOT)
-      }
+      // Stored device secret first, then the factory default. A failure of both
+      // is a custom key this phone cannot administer.
+      val managementKey = authenticateManagementKey(piv, expectedSerial)
       val inspection = when {
-        piv.supports(PivSession.FEATURE_METADATA) -> {
-          for (slot in userSlots) {
-            try {
-              piv.getSlotMetadata(slot)
-              throw VaultException("slot-occupied", "PIV slot 0x${Integer.toHexString(slot.value)} is occupied")
-            } catch (e: ApduException) {
-              if ((e.sw.toInt() and 0xffff) != 0x6a88) {
-                throw VaultException(
-                  "slot-occupied",
-                  "could not prove PIV slot 0x${Integer.toHexString(slot.value)} empty"
-                )
-              }
-            }
-          }
-          "metadata"
-        }
-        piv.supports(PivSession.FEATURE_ATTESTATION) -> {
-          for (slot in userSlots) {
-            try {
-              piv.attestKey(slot)
-              throw VaultException("slot-occupied", "PIV slot 0x${Integer.toHexString(slot.value)} is occupied")
-            } catch (e: ApduException) {
-              if ((e.sw.toInt() and 0xffff) != 0x6a88) {
-                throw VaultException(
-                  "slot-occupied",
-                  "could not prove PIV slot 0x${Integer.toHexString(slot.value)} empty"
-                )
-              }
-            }
-          }
-          "attestation"
-        }
+        piv.supports(PivSession.FEATURE_METADATA) -> "metadata"
+        piv.supports(PivSession.FEATURE_ATTESTATION) -> "attestation"
         else -> throw VaultException("slot-occupied", "this YubiKey cannot prove its user PIV slots are empty")
       }
-      "{\"ok\":true,\"inspection\":\"$inspection\",\"manufacturerAttestation\":\"verified\"}"
+      val occupiedRetired = mutableListOf<Int>()
+      for (candidate in Slot.values()) {
+        if (candidate == Slot.ATTESTATION) continue
+        val value = candidate.value
+        val retired = VaultPivSlot.isRetired(value)
+        val auth = value == 0x9a || value == 0x9c || value == 0x9d || value == 0x9e
+        if (!retired && !auth) continue
+        val occupied = slotOccupied(piv, candidate)
+        // Authentication slots stay a hard failure. Retired slots are reported
+        // so a later enrollment can use the first empty one.
+        if (auth && occupied) {
+          throw VaultException("slot-occupied", "PIV slot 0x${Integer.toHexString(value)} is occupied")
+        }
+        if (retired && occupied) occupiedRetired.add(value)
+      }
+      if (requested != null && requested in occupiedRetired && !allowOccupiedVaultSlot) {
+        throw VaultException("slot-occupied", "PIV slot 0x${Integer.toHexString(requested)} is occupied")
+      }
+      val slotsJson = occupiedRetired.sorted().joinToString(",")
+      "{\"ok\":true,\"inspection\":\"$inspection\",\"manufacturerAttestation\":\"verified\",\"occupiedRetiredSlots\":[$slotsJson],\"managementKey\":\"$managementKey\"}"
     }
     return promise
   }
 
-  override fun generateVaultKey(expectedSerial: String): Promise<String> {
+  override fun generateVaultKey(
+    expectedSerial: String,
+    slot: Variant_NullType_Double?,
+    replaceOccupied: Boolean
+  ): Promise<String> {
+    val slotNumber = slot?.asSecondOrNull()
     val promise = Promise<String>()
     if (!serialCode.matches(expectedSerial)) {
       promise.reject(vaultError("template-invalid", "invalid expected YubiKey serial"))
       return promise
     }
+    if (slotNumber != null) {
+      try {
+        VaultPivSlot.resolve(slotNumber)
+      } catch (e: VaultPivSlot.Invalid) {
+        promise.reject(vaultError(e.code, e.message ?: e.code))
+        return promise
+      }
+    }
     withPiv(promise) { piv ->
       requireExpectedSerial(piv, expectedSerial)
-      authenticateManagementKey(piv)
-      // YubiKit 3.1 generateKey(...) returns PublicKeyValues.
+      authenticateManagementKey(piv, expectedSerial)
+      val chosen = chooseGenerationSlot(piv, slotNumber, replaceOccupied)
+      val target = Slot.fromValue(chosen)
+      // YubiKit 3.1 generateKey(...) returns PublicKeyValues. PIN once and
+      // touch cached are unchanged; only the slot varies.
       val pub = piv.generateKey(
-        Slot.fromValue(VAULT_SLOT),
+        target,
         KeyType.ECCP256,
         PinPolicy.ONCE,
         TouchPolicy.CACHED
@@ -411,11 +424,10 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
         throw VaultException("wrong-key", "generated key was not a canonical P-256 point")
       }
       // ATTEST and the F9 read occur on this same PivSession as generation.
-      // The statement must bind the exact returned point to slot 0x82 with the
-      // requested policies and this session's serial, and F9 must still chain
-      // through the pinned production allowlist.
+      // The statement must bind the exact returned point to the chosen slot
+      // with the requested policies and this session's serial.
       val statement = try {
-        piv.attestKey(Slot.fromValue(VAULT_SLOT))
+        piv.attestKey(target)
       } catch (e: ApduException) {
         if ((e.sw.toInt() and 0xffff) == 0x6a88) {
           throw VaultException("attestation-invalid", "generated slot could not be attested")
@@ -429,12 +441,13 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
           f9,
           encoded,
           expectedSerial,
+          chosen,
           attestationAuthorities
         )
       } catch (_: Throwable) {
         throw VaultException("attestation-invalid", "generated Vault key failed manufacturer attestation")
       }
-      "{\"publicKey\":\"${encoded.toHex()}\",\"manufacturerAttestation\":\"verified\"}"
+      "{\"publicKey\":\"${encoded.toHex()}\",\"manufacturerAttestation\":\"verified\",\"slot\":$chosen}"
     }
     return promise
   }
@@ -447,7 +460,7 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
     }
     withPiv(promise) { piv ->
       requireExpectedSerial(piv, expectedSerial)
-      authenticateManagementKey(piv)
+      authenticateManagementKey(piv, expectedSerial)
       val v = piv.version
       val major = v.major.toInt()
       val minor = v.minor.toInt()
@@ -459,9 +472,13 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
       val replacement = ByteArray(type.keyLength)
       try {
         SecureRandom().nextBytes(replacement)
-        // The credential is intentionally unrecoverable: Vault needs the PIV
-        // signing key, never future administrative access to the token.
+        // The credential never crosses the JS bridge. It is wrapped into
+        // device-only storage so a later enrollment on this phone can write
+        // another empty retired slot. Signing does not use it.
         piv.setManagementKey(type, replacement, false)
+        val ctx = NitroModules.applicationContext
+          ?: throw VaultException("driver-unavailable", "application context unavailable")
+        VaultManagementKeyStore.save(ctx, expectedSerial, replacement)
       } finally {
         replacement.fill(0)
       }
@@ -470,16 +487,23 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
     return promise
   }
 
-  override fun readVaultPublicKey(expectedSerial: String): Promise<String> {
+  override fun readVaultPublicKey(expectedSerial: String, slot: Variant_NullType_Double?): Promise<String> {
+    val slotNumber = slot?.asSecondOrNull()
     val promise = Promise<String>()
     if (!serialCode.matches(expectedSerial)) {
       promise.reject(vaultError("template-invalid", "invalid expected YubiKey serial"))
       return promise
     }
+    val resolved = try {
+      VaultPivSlot.resolve(slotNumber)
+    } catch (e: VaultPivSlot.Invalid) {
+      promise.reject(vaultError(e.code, e.message ?: e.code))
+      return promise
+    }
     withPiv(promise) { piv ->
       requireExpectedSerial(piv, expectedSerial)
       try {
-        val meta = piv.getSlotMetadata(Slot.fromValue(VAULT_SLOT))
+        val meta = piv.getSlotMetadata(Slot.fromValue(resolved))
         val pub = meta.publicKeyValues as PublicKeyValues.Ec
         "{\"publicKey\":\"${pub.encodedPoint.toHex()}\"}"
       } catch (e: ApduException) {
@@ -492,7 +516,7 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
   }
 
   /**
-   * Is Vault slot 0x82 occupied? Same slot metadata read as
+   * Is the selected retired slot occupied? Null slot is 0x82. Same metadata read as
    * `readVaultPublicKey`, but it answers occupancy rather than returning a key,
    * so it stays true on a card whose metadata is present but whose public key
    * is not an EC point this build can decode. iOS cannot read a retired slot's
@@ -504,28 +528,44 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
    * failure still rejects — the caller is about to erase this slot, so nothing
    * short of the card saying "no key here" may report one absent.
    */
-  override fun isVaultSlotOccupied(expectedSerial: String): Promise<String> {
+  override fun isVaultSlotOccupied(expectedSerial: String, slot: Variant_NullType_Double?): Promise<String> {
+    val slotNumber = slot?.asSecondOrNull()
     val promise = Promise<String>()
     if (!serialCode.matches(expectedSerial)) {
       promise.reject(vaultError("template-invalid", "invalid expected YubiKey serial"))
       return promise
     }
+    val resolved = try {
+      VaultPivSlot.resolve(slotNumber)
+    } catch (e: VaultPivSlot.Invalid) {
+      promise.reject(vaultError(e.code, e.message ?: e.code))
+      return promise
+    }
     withPiv(promise) { piv ->
       requireExpectedSerial(piv, expectedSerial)
-      try {
-        piv.getSlotMetadata(Slot.fromValue(VAULT_SLOT))
-        "{\"occupied\":true}"
-      } catch (e: ApduException) {
-        if ((e.sw.toInt() and 0xffff) == 0x6a88) "{\"occupied\":false}" else "{\"occupied\":true}"
-      }
+      "{\"occupied\":${slotOccupied(piv, Slot.fromValue(resolved))}}"
     }
     return promise
   }
 
-  override fun signEcdsa(expectedSerial: String, pin: String, digest: String): Promise<String> {
+  override fun signEcdsa(
+    expectedSerial: String,
+    pin: String,
+    digest: String,
+    slot: Variant_NullType_Double?,
+    expectedPublicKey: Variant_NullType_String?
+  ): Promise<String> {
+    val slotNumber = slot?.asSecondOrNull()
+    val expectedKey = expectedPublicKey?.asSecondOrNull()
     val promise = Promise<String>()
     if (!serialCode.matches(expectedSerial)) {
       promise.reject(vaultError("template-invalid", "invalid expected YubiKey serial"))
+      return promise
+    }
+    val resolved = try {
+      VaultPivSlot.resolve(slotNumber)
+    } catch (e: VaultPivSlot.Invalid) {
+      promise.reject(vaultError(e.code, e.message ?: e.code))
       return promise
     }
     if (!pivCode.matches(pin)) {
@@ -555,12 +595,13 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
       // withPiv opens a FRESH PivSession per call, so the PIN must be verified
       // inside every operation — this is not redundant with an earlier verify.
       piv.verifyPin(pin.toCharArray())
+      requireMatchingPoint(piv, resolved, expectedKey)
       // TOUCH-gated by the slot's touch policy; a required-but-unmet touch
       // surfaces as SW 0x6982/0x6985, which mapError folds into touch-timeout.
       // rawSignOrDecrypt sends the digest verbatim (no local hashing/re-encoding)
       // and the card returns raw DER (SEQUENCE { r, s }), NOT low-S normalised —
       // returned here unmodified.
-      val der = piv.rawSignOrDecrypt(Slot.fromValue(VAULT_SLOT), KeyType.ECCP256, digestBytes)
+      val der = piv.rawSignOrDecrypt(Slot.fromValue(resolved), KeyType.ECCP256, digestBytes)
       if (der.isEmpty()) {
         // Mirrors iOS: an empty result without a thrown error should not
         // resolve as a "signature" — surface it as touch-timeout rather than
@@ -590,6 +631,7 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
       } catch (e: IllegalArgumentException) {
         throw VaultException("template-invalid", e.message ?: "PIV reset refused by this YubiKey")
       }
+      NitroModules.applicationContext?.let { VaultManagementKeyStore.delete(it, expectedSerial) }
       "{\"ok\":true}"
     }
     return promise
@@ -642,12 +684,93 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
    * cards). A rejection means the key has a custom management key we cannot
    * supply → mgmt-key-custom.
    */
-  private fun authenticateManagementKey(piv: PivSession) {
+  /** Stored device secret first, then the factory default. Returns which one worked. */
+  private fun authenticateManagementKey(piv: PivSession, serial: String): String {
+    val stored = NitroModules.applicationContext?.let { VaultManagementKeyStore.load(it, serial) }
+    if (stored != null) {
+      try {
+        piv.authenticate(stored)
+        return "stored"
+      } catch (_: Throwable) {
+        // Stale secret (card was reset). Fall through to the factory default.
+      } finally {
+        stored.fill(0)
+      }
+    }
     try {
       piv.authenticate(DEFAULT_MANAGEMENT_KEY)
-    } catch (e: Throwable) {
+      return "default"
+    } catch (_: Throwable) {
       throw VaultException("mgmt-key-custom", "default management key rejected")
     }
+  }
+
+  /** True unless the card answers REFERENCE DATA NOT FOUND. Ambiguous statuses fail closed. */
+  private fun slotOccupied(piv: PivSession, slot: Slot): Boolean {
+    return try {
+      if (piv.supports(PivSession.FEATURE_METADATA)) piv.getSlotMetadata(slot) else piv.attestKey(slot)
+      true
+    } catch (e: ApduException) {
+      (e.sw.toInt() and 0xffff) != 0x6a88
+    }
+  }
+
+  /**
+   * Null slot auto-selects the first empty retired slot. An explicit slot is
+   * used as-is, and overwritten only when [replaceOccupied] is set. Historical
+   * replace-without-a-slot still targets 0x82.
+   */
+  private fun chooseGenerationSlot(piv: PivSession, slot: Double?, replaceOccupied: Boolean): Int {
+    try {
+      if (slot == null && !replaceOccupied) {
+        for (value in VaultPivSlot.MIN..VaultPivSlot.MAX) {
+          if (!slotOccupied(piv, Slot.fromValue(value))) return value
+        }
+        throw VaultPivSlot.Invalid(
+          "no-free-vault-slot",
+          "Every retired PIV slot 0x82–0x95 already holds a key"
+        )
+      }
+      val requested = VaultPivSlot.resolve(slot)
+      if (slotOccupied(piv, Slot.fromValue(requested)) && !replaceOccupied) {
+        throw VaultPivSlot.Invalid(
+          "slot-occupied",
+          "PIV slot 0x${Integer.toHexString(requested)} is occupied"
+        )
+      }
+      return requested
+    } catch (e: VaultPivSlot.Invalid) {
+      throw VaultException(e.code, e.message ?: e.code)
+    }
+  }
+
+  /** Same-session check that the slot's point is the enrolled key, before signing. */
+  private fun requireMatchingPoint(piv: PivSession, slot: Int, expectedHex: String?) {
+    if (expectedHex.isNullOrEmpty()) return
+    val point = try {
+      val meta = piv.getSlotMetadata(Slot.fromValue(slot))
+      (meta.publicKeyValues as? PublicKeyValues.Ec)?.encodedPoint
+    } catch (e: ApduException) {
+      if ((e.sw.toInt() and 0xffff) == 0x6a88) {
+        throw VaultException("no-key", "No key in slot 0x${Integer.toHexString(slot)}")
+      }
+      throw e
+    } ?: throw VaultException("wrong-key", "slot public key is not a P-256 point")
+    if (!pointsMatch(point, expectedHex)) {
+      throw VaultException(
+        "wrong-key",
+        "slot 0x${Integer.toHexString(slot)} public key does not match the enrolled key"
+      )
+    }
+  }
+
+  private fun pointsMatch(uncompressed: ByteArray, expectedHex: String): Boolean {
+    val expected = expectedHex.removePrefix("0x").removePrefix("0X").lowercase()
+    if (expected == uncompressed.toHex()) return true
+    if (uncompressed.size != 65 || uncompressed[0] != 0x04.toByte()) return false
+    val odd = uncompressed[64].toInt() and 1 == 1
+    val compressed = (if (odd) "03" else "02") + uncompressed.copyOfRange(1, 33).toHex()
+    return expected == compressed
   }
 
   private fun readFactoryCertificate(piv: PivSession): X509Certificate {
@@ -752,7 +875,6 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
   }
 
   companion object {
-    private const val VAULT_SLOT = 0x82
     private const val ATTESTATION_ASSET = "yubico-vault-attestation.pem"
     /** Firmware-default PIV management key (0x0102…08 ×3, 24 bytes). */
     private val DEFAULT_MANAGEMENT_KEY = byteArrayOf(

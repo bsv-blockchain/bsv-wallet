@@ -30,6 +30,7 @@ import {
   verifyVaultMetaAuthorityTag,
   type HmacCapableWallet
 } from './metaAuthority'
+import { assertRetiredVaultSlot, selectEmptyRetiredSlot, VAULT_SLOT } from './pivSlot'
 import { compressPubkey, type VaultInstructionKey, type VaultInstructions } from './r1comb'
 import { randomBytes } from './random'
 import { requireFundsGate, type VaultResetClearance } from './resetClearance'
@@ -96,7 +97,7 @@ async function requireTaggedMeta(
   }
 }
 
-export const VAULT_SLOT = 0x82
+export { VAULT_SLOT }
 
 /** Spec D3: at least two keys, so one lost YubiKey does not lose the money;
  * at most five (R1C_MAX_KEYS — the lock carries one commitment per key). */
@@ -325,10 +326,10 @@ function requireVerifiedPin(result: { ok: boolean; retriesLeft: number }, detail
  * The PIN is no longer needed here — occupancy needs no VERIFY, and enrollKey
  * has already verified the PIN by this point.
  */
-async function requireEmptyVaultSlot(serial: string, allowReplacement: boolean): Promise<void> {
-  // Explicit consent to destroy whatever occupies slot 0x82. Asking anyway only
-  // created a way for an ambiguous answer to block a replacement the user had
-  // already agreed to.
+async function requireEmptyVaultSlot(serial: string, allowReplacement: boolean, slot: number): Promise<void> {
+  // Explicit consent to destroy whatever occupies the selected slot. Asking
+  // anyway only created a way for an ambiguous answer to block a replacement
+  // the user had already agreed to.
   if (allowReplacement) return
   const driver = getVaultDriver()
   if (!driver) throw new VaultError('driver-unavailable')
@@ -336,10 +337,10 @@ async function requireEmptyVaultSlot(serial: string, allowReplacement: boolean):
   // it exposes is what recovery binds to. GET METADATA answers about the KEY, so
   // it would call such a slot empty — this check is not redundant with the one
   // below, and only ever adds occupancy.
-  if (await driver.readVaultPublicKey(serial)) {
+  if (await driver.readVaultPublicKey(serial, slot)) {
     throw withSerial(new VaultError('slot-occupied', 'Vault slot already contains a key'), serial)
   }
-  const { occupied } = await driver.isVaultSlotOccupied(serial)
+  const { occupied } = await driver.isVaultSlotOccupied(serial, slot)
   if (occupied) {
     throw withSerial(new VaultError('slot-occupied', 'Vault slot is not provably empty'), serial)
   }
@@ -384,8 +385,10 @@ export async function enrollKey(args: {
   nfcMessage?: string
   /** Bind a multi-key wizard to the wallet+chain scope it opened under. */
   scopeToken?: VaultScopeToken
-  /** Explicit consent to destroy and replace an existing key in Vault's fixed
-   * slot 0x82. Other occupied PIV slots remain a hard failure. */
+  /** Retired slot 0x82–0x95. Omitted: the first empty retired slot (0x82 on a fresh card). */
+  slot?: number
+  /** Explicit consent to destroy and replace the key in the selected slot
+   * (0x82 when `slot` is omitted). Other authentication slots remain a hard failure. */
   replaceOccupiedVaultSlot?: boolean
   /** Required with `replaceOccupiedVaultSlot`: the result of `checkVaultCardFunds` for the card that will be
    * tapped (a complete chain scan found no vault record that names it). Same meaning as in resetPivApplication. */
@@ -402,6 +405,7 @@ export async function enrollKey(args: {
   await requireMnemonicWallet()
   const driver = getVaultDriver()
   if (!driver) throw new VaultError('driver-unavailable')
+  const requestedSlot = args.slot === undefined ? undefined : assertRetiredVaultSlot(args.slot)
   const scopeToken = args.scopeToken ?? vaultStore.captureScopeToken()
   if (args.acknowledgeDedicatedPivApplication !== true) {
     throw new VaultError(
@@ -424,10 +428,15 @@ export async function enrollKey(args: {
   // and is the exact non-overridable refusal set pivReset.ts already uses
   // before its own destructive card mutation).
   const quarantines = await vaultStore.getEnrollmentQuarantines(scopeToken)
-  const refused = new Set<string>([
-    ...(await vaultStore.enrolledSerialsAcrossChains(scopeToken)),
+  const currentMeta = await vaultStore.getMeta(scopeToken)
+  // One serial maps to one slot inside a single vault. Another chain may already
+  // use this card in a different slot; that is not a duplicate of this vault.
+  const sameVaultSerials = new Set<string>([
+    ...(currentMeta?.keys.map(key => key.serial) ?? []),
+    ...(currentMeta?.pendingRemoval ? [currentMeta.pendingRemoval.key.serial] : []),
     ...args.pendingSerials
   ])
+  const enrolledAnywhere = new Set(await vaultStore.enrolledSerialsAcrossChains(scopeToken))
   const k = args.pendingSerials.length + 1
   const nickname = enrollmentNickname(args.nickname, k)
   const enrolledAt = Date.now()
@@ -474,8 +483,13 @@ export async function enrollKey(args: {
         throw new VaultError('template-invalid', 'YubiKey returned an invalid serial number')
       }
       tappedSerial = info.serial
-      if (refused.has(info.serial)) {
+      if (
+        sameVaultSerials.has(info.serial) ||
+        (args.replaceOccupiedVaultSlot === true && enrolledAnywhere.has(info.serial))
+      ) {
         // The message IS the serial: the wizard resolves it to a nickname.
+        // Replacing a slot destroys that key, so a serial enrolled on any chain
+        // of this wallet is refused. A new empty slot does not destroy it.
         throw new VaultError('key-already-enrolled', info.serial, undefined, { serial: info.serial })
       }
       if (args.replaceOccupiedVaultSlot === true) requireFundsGate(args, scopeToken, info.serial)
@@ -515,7 +529,11 @@ export async function enrollKey(args: {
       // behalf.
       let preflight: Awaited<ReturnType<typeof driver.preflightDedicatedPiv>>
       try {
-        preflight = await driver.preflightDedicatedPiv(info.serial, args.replaceOccupiedVaultSlot === true)
+        preflight = await driver.preflightDedicatedPiv(
+          info.serial,
+          args.replaceOccupiedVaultSlot === true,
+          requestedSlot
+        )
       } catch (e) {
         throw withSerial(e, info.serial)
       }
@@ -529,8 +547,37 @@ export async function enrollKey(args: {
           info.serial
         )
       }
-      // Verify the entered PIN before doing any card mutation. The signing
-      // probe below is the iOS-safe occupancy check for retired slot 0x82.
+      const occupied = new Set(preflight.occupiedRetiredSlots ?? [])
+      const managementKey = preflight.managementKey === 'stored' ? 'stored' : 'default'
+      let chosenSlot: number
+      let replacing = false
+      if (requestedSlot !== undefined) {
+        chosenSlot = requestedSlot
+        if (occupied.has(chosenSlot)) {
+          if (args.replaceOccupiedVaultSlot !== true) {
+            throw withSerial(new VaultError('slot-occupied', 'Vault slot already contains a key'), info.serial)
+          }
+          replacing = true
+        }
+      } else if (args.replaceOccupiedVaultSlot === true) {
+        chosenSlot = VAULT_SLOT
+        replacing = occupied.has(chosenSlot)
+      } else {
+        try {
+          chosenSlot = selectEmptyRetiredSlot(occupied)
+        } catch (e) {
+          throw withSerial(e, info.serial)
+        }
+      }
+      // A fresh card (or a factory card whose only retired key is the one being
+      // replaced) still changes the PIN, rotates the PUK and replaces the
+      // management key. A card that already holds retired keys keeps those
+      // global credentials and only gains a key in an empty slot.
+      const factoryAdmin = managementKey === 'default'
+      const soleReplaced = replacing && occupied.size === 1 && occupied.has(chosenSlot) && factoryAdmin
+      const fresh = (occupied.size === 0 && factoryAdmin && !replacing) || soleReplaced
+      // Verify the entered PIN before doing any card mutation. The probe below
+      // is the occupancy check for the slot this enrollment will write.
       try {
         const verified = await driver.verifyPin(info.serial, pin0)
         requireVerifiedPin(verified)
@@ -538,128 +585,146 @@ export async function enrollKey(args: {
         throw withSerial(e, info.serial)
       }
       args.onPhase('checking-slot')
-      await requireEmptyVaultSlot(info.serial, args.replaceOccupiedVaultSlot === true)
+      await requireEmptyVaultSlot(info.serial, replacing, chosenSlot)
       // Everything above is read-only. This is the last guard before the
       // first irreversible token mutation.
       assertSessionCurrent(session, scopeToken)
-      args.onPhase('personalizing')
-      if (pinChange) {
-        // Write intent before the irreversible APDU. If the process dies while
-        // changePin is executing, the next launch must quarantine this serial
-        // instead of guessing which PIN is current and spending retries.
-        await vaultStore.preserveEnrollmentQuarantine(info.serial, 'pin-change-uncertain', scopeToken)
-        assertSessionCurrent(session, scopeToken)
-        try {
-          await driver.changePin(info.serial, pinChange.oldPin, pinChange.newPin)
-        } catch (e) {
-          if (isDefiniteCredentialRejection(e)) {
-            try {
-              await vaultStore.transitionEnrollmentQuarantine(info.serial, 'pin-change-uncertain', null, scopeToken)
-            } catch (storageError) {
-              throw new VaultEnrollmentPartialError('pin-change-uncertain', storageError, undefined, true)
-            }
-            // Symmetric with the changePuk twin below: a definite credential
-            // rejection leaves the card unchanged, so it reaches the UI as a
-            // plain pin-invalid/pin-locked and must name the key it came from.
-            throw withSerial(e, info.serial)
-          }
-          throw new VaultEnrollmentPartialError('pin-change-uncertain', e, undefined, true)
-        }
-        try {
-          await vaultStore.transitionEnrollmentQuarantine(
-            info.serial,
-            'pin-change-uncertain',
-            'pin-changed',
-            scopeToken
-          )
-        } catch (e) {
-          throw new VaultEnrollmentPartialError('pin-changed', e, undefined, true)
-        }
-        try {
-          const changed = await driver.verifyPin(info.serial, pin)
-          requireVerifiedPin(changed, 'New PIN was not accepted')
-          assertSessionCurrent(session, scopeToken)
-        } catch (e) {
-          throw new VaultEnrollmentPartialError('pin-changed', e, undefined, true)
-        }
-      }
-      try {
+      if (fresh) {
+        args.onPhase('personalizing')
         if (pinChange) {
-          await vaultStore.transitionEnrollmentQuarantine(
-            info.serial,
-            'pin-changed',
-            'puk-change-uncertain',
-            scopeToken
-          )
-        } else {
-          await vaultStore.preserveEnrollmentQuarantine(info.serial, 'puk-change-uncertain', scopeToken)
-        }
-      } catch (e) {
-        if (pinChange) throw new VaultEnrollmentPartialError('pin-changed', e, undefined, true)
-        throw e
-      }
-      assertSessionCurrent(session, scopeToken)
-      try {
-        await driver.changePuk(info.serial, pukChange.oldPuk, pukChange.newPuk)
-      } catch (e) {
-        // A definite wrong-PUK response means the PUK stayed old, but a PIN
-        // change earlier in this same attempt is already confirmed. Preserve
-        // that partial state instead of sending the wizard back to the factory
-        // PIN. A transport error makes the old/new PUK outcome ambiguous; the
-        // UI must quarantine this token rather than guessing and consuming PUK
-        // retries.
-        if (isDefiniteCredentialRejection(e)) {
+          // Write intent before the irreversible APDU. If the process dies while
+          // changePin is executing, the next launch must quarantine this serial
+          // instead of guessing which PIN is current and spending retries.
+          await vaultStore.preserveEnrollmentQuarantine(info.serial, 'pin-change-uncertain', scopeToken)
+          assertSessionCurrent(session, scopeToken)
+          try {
+            await driver.changePin(info.serial, pinChange.oldPin, pinChange.newPin)
+          } catch (e) {
+            if (isDefiniteCredentialRejection(e)) {
+              try {
+                await vaultStore.transitionEnrollmentQuarantine(info.serial, 'pin-change-uncertain', null, scopeToken)
+              } catch (storageError) {
+                throw new VaultEnrollmentPartialError('pin-change-uncertain', storageError, undefined, true)
+              }
+              // Symmetric with the changePuk twin below: a definite credential
+              // rejection leaves the card unchanged, so it reaches the UI as a
+              // plain pin-invalid/pin-locked and must name the key it came from.
+              throw withSerial(e, info.serial)
+            }
+            throw new VaultEnrollmentPartialError('pin-change-uncertain', e, undefined, true)
+          }
           try {
             await vaultStore.transitionEnrollmentQuarantine(
               info.serial,
-              'puk-change-uncertain',
-              pinChange ? 'pin-changed' : null,
+              'pin-change-uncertain',
+              'pin-changed',
               scopeToken
             )
-          } catch (storageError) {
-            throw new VaultEnrollmentPartialError(
-              pinChange ? 'pin-changed' : 'puk-change-uncertain',
-              storageError,
-              undefined,
-              true
-            )
+          } catch (e) {
+            throw new VaultEnrollmentPartialError('pin-changed', e, undefined, true)
           }
-          if (pinChange) throw new VaultEnrollmentPartialError('pin-changed', e, undefined, true)
-          throw withSerial(e, info.serial)
+          try {
+            const changed = await driver.verifyPin(info.serial, pin)
+            requireVerifiedPin(changed, 'New PIN was not accepted')
+            assertSessionCurrent(session, scopeToken)
+          } catch (e) {
+            throw new VaultEnrollmentPartialError('pin-changed', e, undefined, true)
+          }
         }
-        throw new VaultEnrollmentPartialError('puk-change-uncertain', e, undefined, true)
-      }
-      try {
-        await vaultStore.transitionEnrollmentQuarantine(info.serial, 'puk-change-uncertain', 'puk-changed', scopeToken)
-      } catch (e) {
-        throw new VaultEnrollmentPartialError('puk-changed', e, undefined, true)
-      }
-      try {
+        try {
+          if (pinChange) {
+            await vaultStore.transitionEnrollmentQuarantine(
+              info.serial,
+              'pin-changed',
+              'puk-change-uncertain',
+              scopeToken
+            )
+          } else {
+            await vaultStore.preserveEnrollmentQuarantine(info.serial, 'puk-change-uncertain', scopeToken)
+          }
+        } catch (e) {
+          if (pinChange) throw new VaultEnrollmentPartialError('pin-changed', e, undefined, true)
+          throw e
+        }
         assertSessionCurrent(session, scopeToken)
-      } catch (e) {
-        // PIN/PUK personalization is confirmed, but no slot key exists yet.
-        throw new VaultEnrollmentPartialError('puk-changed', e, undefined, true)
+        try {
+          await driver.changePuk(info.serial, pukChange.oldPuk, pukChange.newPuk)
+        } catch (e) {
+          // A definite wrong-PUK response means the PUK stayed old, but a PIN
+          // change earlier in this same attempt is already confirmed. Preserve
+          // that partial state instead of sending the wizard back to the factory
+          // PIN. A transport error makes the old/new PUK outcome ambiguous; the
+          // UI must quarantine this token rather than guessing and consuming PUK
+          // retries.
+          if (isDefiniteCredentialRejection(e)) {
+            try {
+              await vaultStore.transitionEnrollmentQuarantine(
+                info.serial,
+                'puk-change-uncertain',
+                pinChange ? 'pin-changed' : null,
+                scopeToken
+              )
+            } catch (storageError) {
+              throw new VaultEnrollmentPartialError(
+                pinChange ? 'pin-changed' : 'puk-change-uncertain',
+                storageError,
+                undefined,
+                true
+              )
+            }
+            if (pinChange) throw new VaultEnrollmentPartialError('pin-changed', e, undefined, true)
+            throw withSerial(e, info.serial)
+          }
+          throw new VaultEnrollmentPartialError('puk-change-uncertain', e, undefined, true)
+        }
+        try {
+          await vaultStore.transitionEnrollmentQuarantine(
+            info.serial,
+            'puk-change-uncertain',
+            'puk-changed',
+            scopeToken
+          )
+        } catch (e) {
+          throw new VaultEnrollmentPartialError('puk-changed', e, undefined, true)
+        }
+        try {
+          assertSessionCurrent(session, scopeToken)
+        } catch (e) {
+          // PIN/PUK personalization is confirmed, but no slot key exists yet.
+          throw new VaultEnrollmentPartialError('puk-changed', e, undefined, true)
+        }
       }
       args.onPhase('generating')
       // As with PIN/PUK changes, durable intent precedes generation. A killed
       // process cannot otherwise distinguish an empty slot from one whose
       // GENERATE ASYMMETRIC KEYPAIR command landed without returning.
       try {
-        await vaultStore.transitionEnrollmentQuarantine(info.serial, 'puk-changed', 'generation-uncertain', scopeToken)
+        if (fresh) {
+          await vaultStore.transitionEnrollmentQuarantine(
+            info.serial,
+            'puk-changed',
+            'generation-uncertain',
+            scopeToken
+          )
+        } else {
+          await vaultStore.preserveEnrollmentQuarantine(info.serial, 'generation-uncertain', scopeToken)
+        }
       } catch (e) {
-        throw new VaultEnrollmentPartialError('puk-changed', e, undefined, true)
+        throw new VaultEnrollmentPartialError(fresh ? 'puk-changed' : 'generation-uncertain', e, undefined, true)
       }
       assertSessionCurrent(session, scopeToken)
-      // Generation is authorized by the still-default management key. The key
-      // is not returned as enrolled until that credential has been replaced by
-      // native CSPRNG material that never crosses the JS bridge.
+      // On a fresh card the management key is still the factory default and is
+      // replaced after this returns. On a card that already has retired keys,
+      // native authenticates with the key this device stored at first enrollment.
       let publicKey: string
+      let generatedSlot = chosenSlot
       try {
-        const generatedResult = await driver.generateVaultKey(info.serial)
+        const generatedResult = await driver.generateVaultKey(info.serial, chosenSlot, replacing)
         if (generatedResult.manufacturerAttestation !== 'verified') {
           throw new VaultError('attestation-invalid', 'Generated key attestation was not verified')
         }
         publicKey = generatedResult.publicKey
+        generatedSlot = generatedResult.slot
       } catch (e) {
         throw new VaultEnrollmentPartialError('generation-uncertain', e, undefined, true)
       }
@@ -674,7 +739,7 @@ export async function enrollKey(args: {
       }
       const generated: VaultKeyRecord = {
         serial: info.serial,
-        slot: VAULT_SLOT,
+        slot: generatedSlot,
         pubkey,
         nickname,
         enrolledAt
@@ -687,25 +752,27 @@ export async function enrollKey(args: {
           true
         )
       }
-      try {
-        await vaultStore.preserveEnrollmentDraft({ record: generated, assurance: 'management-uncertain' }, scopeToken)
-      } catch (e) {
-        // The public recovery handle could not be made durable after the key
-        // was generated. Surface the record and stop before relying on it.
-        throw new VaultEnrollmentPartialError('key-generated', e, generated)
-      }
-      try {
-        assertSessionCurrent(session, scopeToken)
-      } catch (e) {
-        throw new VaultEnrollmentPartialError('key-generated', e, generated, true)
-      }
-      try {
-        await driver.protectManagementKey(info.serial)
-      } catch (e) {
-        // The slot now holds this exact public key, but the card's management
-        // state is ambiguous. Preserve an explicit recovery handle; never
-        // silently add it and never generate over it on retry.
-        throw new VaultEnrollmentPartialError('key-generated', e, generated, true)
+      if (fresh) {
+        try {
+          await vaultStore.preserveEnrollmentDraft({ record: generated, assurance: 'management-uncertain' }, scopeToken)
+        } catch (e) {
+          // The public recovery handle could not be made durable after the key
+          // was generated. Surface the record and stop before relying on it.
+          throw new VaultEnrollmentPartialError('key-generated', e, generated)
+        }
+        try {
+          assertSessionCurrent(session, scopeToken)
+        } catch (e) {
+          throw new VaultEnrollmentPartialError('key-generated', e, generated, true)
+        }
+        try {
+          await driver.protectManagementKey(info.serial)
+        } catch (e) {
+          // The slot now holds this exact public key, but the card's management
+          // state is ambiguous. Preserve an explicit recovery handle; never
+          // silently add it and never generate over it on retry.
+          throw new VaultEnrollmentPartialError('key-generated', e, generated, true)
+        }
       }
       try {
         await vaultStore.preserveEnrollmentDraft({ record: generated, assurance: 'challenge-required' }, scopeToken)
@@ -720,7 +787,7 @@ export async function enrollKey(args: {
       const challenge = Uint8Array.from(randomBytes(32))
       try {
         assertSessionCurrent(session, scopeToken)
-        const { signature } = await driver.signEcdsa(info.serial, pin, Utils.toHex(challenge))
+        const { signature } = await driver.signEcdsa(info.serial, pin, Utils.toHex(challenge), generatedSlot, pubkey)
         if (!signatureProvesKey(pubkey, challenge, signature)) {
           throw new VaultError('wrong-key', 'Generated YubiKey did not prove possession of its private key')
         }
@@ -840,12 +907,18 @@ export async function resumeEnrollmentDraft(args: {
         if (info.pinRetries === 0) throw new VaultError('pin-locked', 'PIN is blocked')
         requireVerifiedPin(await driver.verifyPin(stored.record.serial, pin))
         args.onPhase('challenging')
-        const readable = await driver.readVaultPublicKey(stored.record.serial)
+        const readable = await driver.readVaultPublicKey(stored.record.serial, stored.record.slot)
         if (readable && compressPubkey(readable.publicKey) !== stored.record.pubkey) {
           throw new VaultError('wrong-key', 'The YubiKey slot does not match the enrollment recovery handle')
         }
         const challenge = Uint8Array.from(randomBytes(32))
-        const { signature } = await driver.signEcdsa(stored.record.serial, pin, Utils.toHex(challenge))
+        const { signature } = await driver.signEcdsa(
+          stored.record.serial,
+          pin,
+          Utils.toHex(challenge),
+          stored.record.slot,
+          stored.record.pubkey
+        )
         if (!signatureProvesKey(stored.record.pubkey, challenge, signature)) {
           throw new VaultError('wrong-key', 'YubiKey failed the enrollment recovery challenge')
         }
@@ -918,11 +991,17 @@ export async function adoptVaultKey(args: {
       requireVerifiedPin(verified)
 
       args.onPhase('challenging')
-      const readable = await driver.readVaultPublicKey(args.record.serial)
+      const readable = await driver.readVaultPublicKey(args.record.serial, args.record.slot)
       if (readable && compressPubkey(readable.publicKey) !== args.record.pubkey) {
         throw new VaultError('wrong-key', 'The YubiKey slot public key does not match the recovered vault key')
       }
-      const { signature } = await driver.signEcdsa(args.record.serial, pin, digest)
+      const { signature } = await driver.signEcdsa(
+        args.record.serial,
+        pin,
+        digest,
+        args.record.slot,
+        args.record.pubkey
+      )
       if (!signatureProvesKey(args.record.pubkey, Uint8Array.from(challenge), signature)) {
         throw new VaultError('wrong-key', 'YubiKey failed the recovered-key possession challenge')
       }
@@ -1003,9 +1082,16 @@ export async function proveHeldVaultKey(args: {
       requireVerifiedPin(verified)
 
       args.onPhase('challenging')
-      const { signature } = await driver.signEcdsa(info.serial, pin, digest)
-      for (const key of named.values()) {
-        if (signatureProvesKey(key.pubkey, Uint8Array.from(challenge), signature)) return key
+      const slots = [...new Set([...named.values()].map(key => key.slot ?? VAULT_SLOT))]
+      for (const slot of slots) {
+        const candidates = [...named.values()].filter(key => (key.slot ?? VAULT_SLOT) === slot)
+        const expected = candidates.length === 1 ? candidates[0].pubkey : null
+        const { signature } = await driver.signEcdsa(info.serial, pin, digest, slot, expected)
+        for (const key of candidates) {
+          if (signatureProvesKey(key.pubkey, Uint8Array.from(challenge), signature)) {
+            return { ...key, slot }
+          }
+        }
       }
       throw new VaultError('key-opens-nothing', 'This YubiKey holds none of the keys its deposits are locked to')
     },

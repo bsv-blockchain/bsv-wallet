@@ -63,12 +63,12 @@ namespace margelo::nitro::yubikeypiv {
     std::shared_ptr<Promise<std::string>> verifyPin(const std::string& expectedSerial, const std::string& pin) override;
     std::shared_ptr<Promise<std::string>> changePin(const std::string& expectedSerial, const std::string& oldPin, const std::string& newPin) override;
     std::shared_ptr<Promise<std::string>> changePuk(const std::string& expectedSerial, const std::string& oldPuk, const std::string& newPuk) override;
-    std::shared_ptr<Promise<std::string>> preflightDedicatedPiv(const std::string& expectedSerial, bool allowOccupiedVaultSlot) override;
-    std::shared_ptr<Promise<std::string>> generateVaultKey(const std::string& expectedSerial) override;
+    std::shared_ptr<Promise<std::string>> preflightDedicatedPiv(const std::string& expectedSerial, bool allowOccupiedVaultSlot, const std::optional<std::variant<nitro::NullType, double>>& slot) override;
+    std::shared_ptr<Promise<std::string>> generateVaultKey(const std::string& expectedSerial, const std::optional<std::variant<nitro::NullType, double>>& slot, bool replaceOccupied) override;
     std::shared_ptr<Promise<std::string>> protectManagementKey(const std::string& expectedSerial) override;
-    std::shared_ptr<Promise<std::string>> readVaultPublicKey(const std::string& expectedSerial) override;
-    std::shared_ptr<Promise<std::string>> isVaultSlotOccupied(const std::string& expectedSerial) override;
-    std::shared_ptr<Promise<std::string>> signEcdsa(const std::string& expectedSerial, const std::string& pin, const std::string& digest) override;
+    std::shared_ptr<Promise<std::string>> readVaultPublicKey(const std::string& expectedSerial, const std::optional<std::variant<nitro::NullType, double>>& slot) override;
+    std::shared_ptr<Promise<std::string>> isVaultSlotOccupied(const std::string& expectedSerial, const std::optional<std::variant<nitro::NullType, double>>& slot) override;
+    std::shared_ptr<Promise<std::string>> signEcdsa(const std::string& expectedSerial, const std::string& pin, const std::string& digest, const std::optional<std::variant<nitro::NullType, double>>& slot, const std::optional<std::variant<nitro::NullType, std::string>>& expectedPublicKey) override;
     std::shared_ptr<Promise<std::string>> resetPivApplication(const std::string& expectedSerial) override;
 
   private:

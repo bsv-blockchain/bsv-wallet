@@ -26,6 +26,7 @@ import {
   Utils
 } from '@bsv/sdk'
 import { p256 } from '@noble/curves/nist.js'
+import { isRetiredVaultSlot, VAULT_SLOT } from './pivSlot'
 import { VaultError } from './types'
 import { isAppChain, type AppChain } from '../../networks'
 
@@ -97,6 +98,10 @@ export type VaultSaltChain = AppChain
  * numbers concatenated in commitment order with a one-byte count and a
  * one-byte length before each ASCII serial. The framing keeps variable-length
  * lists injective (`["1", "23"]` cannot collide with `["12", "3"]`).
+ *
+ * This framing stays serial-only so locks already on chain keep verifying.
+ * Vault member identity for enrollment and signing is the (serial, slot) pair
+ * stored on each key; slots are not mixed into this HMAC.
  */
 export function vaultSaltHmacData(serials: readonly string[]): number[] {
   if (serials.length < 1 || serials.length > R1C_MAX_KEYS) {
@@ -996,9 +1001,15 @@ export function decodeVaultInstructionsV6(ci?: string): VaultInstructionsV6 | nu
   for (const raw of p.keys) {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
     const k = raw as Record<string, unknown>
-    if (!exactFields(k, ['serial', 'slot', 'pubkey', 'nickname', 'enrolledAt'])) return null
+    // `slot` may be absent on records written before it was selectable. Those are 0x82.
+    if (
+      !exactFields(k, ['serial', 'slot', 'pubkey', 'nickname', 'enrolledAt']) &&
+      !exactFields(k, ['serial', 'pubkey', 'nickname', 'enrolledAt'])
+    )
+      return null
     if (typeof k.serial !== 'string' || !/^[A-Za-z0-9._:-]{1,64}$/.test(k.serial)) return null
-    if (k.slot !== 0x82) return null
+    const slot = k.slot === undefined ? VAULT_SLOT : k.slot
+    if (!isRetiredVaultSlot(slot)) return null
     if (typeof k.pubkey !== 'string' || !/^0[23][0-9a-f]{64}$/.test(k.pubkey)) return null
     if (
       typeof k.nickname !== 'string' ||
@@ -1016,7 +1027,7 @@ export function decodeVaultInstructionsV6(ci?: string): VaultInstructionsV6 | nu
     }
     keys.push({
       serial: k.serial,
-      slot: k.slot,
+      slot,
       pubkey: k.pubkey,
       nickname: k.nickname,
       enrolledAt: k.enrolledAt
@@ -1095,9 +1106,15 @@ export function decodeVaultInstructionsV7(ci?: string): VaultInstructionsV7 | nu
   for (const raw of p.keys) {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
     const k = raw as Record<string, unknown>
-    if (!exactFields(k, ['serial', 'slot', 'pubkey', 'nickname', 'enrolledAt'])) return null
+    // `slot` may be absent on records written before it was selectable. Those are 0x82.
+    if (
+      !exactFields(k, ['serial', 'slot', 'pubkey', 'nickname', 'enrolledAt']) &&
+      !exactFields(k, ['serial', 'pubkey', 'nickname', 'enrolledAt'])
+    )
+      return null
     if (typeof k.serial !== 'string' || !/^[A-Za-z0-9._:-]{1,64}$/.test(k.serial)) return null
-    if (k.slot !== 0x82) return null
+    const slot = k.slot === undefined ? VAULT_SLOT : k.slot
+    if (!isRetiredVaultSlot(slot)) return null
     if (typeof k.pubkey !== 'string' || !/^0[23][0-9a-f]{64}$/.test(k.pubkey)) return null
     if (
       typeof k.nickname !== 'string' ||
@@ -1115,7 +1132,7 @@ export function decodeVaultInstructionsV7(ci?: string): VaultInstructionsV7 | nu
     }
     keys.push({
       serial: k.serial,
-      slot: k.slot,
+      slot,
       pubkey: k.pubkey,
       nickname: k.nickname,
       enrolledAt: k.enrolledAt

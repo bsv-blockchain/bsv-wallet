@@ -1,9 +1,10 @@
 /**
  * "Which key will you tap?" — a radio list of the vault's enrolled keys, used
  * before a deposit, a withdrawal (spec §4.2 step 1), or a re-lock (§4.3). Keys are
- * shown everywhere as `nickname · …serialTail4` (§3.3), which is what
- * `vaultKeyLabel` produces; the wizard, the vault screen and the transfer
- * screen all import it from here so the format is written once.
+ * shown everywhere as `nickname ·` plus the full serial grouped in threes from
+ * the right (`formatVaultSerial`), which is what `vaultKeyLabel` produces; the
+ * wizard, the vault screen and the transfer screen all import it from here so
+ * the format is written once.
  *
  * Controlled: `selected` is the caller's state, and the default (the key used
  * last, `meta.lastUsedSerial`) is the caller's decision.
@@ -22,17 +23,15 @@ import { useTheme, spacing, radii, typography, type VaultKeyRecord } from '@bsv/
  * what this package's lazy icon loads exist to avoid.
  */
 
-/** The one display form of a vault key: `nickname · …serialTail4`. */
-export function vaultKeyLabel(k: { nickname: string; serial: string }): string {
-  return `${k.nickname} · …${k.serial.slice(-4)}`
-}
-
-/** A serial grouped in threes from the right, e.g. `24939299` → `24 939 299`
- * — the vault screen's key row shows the FULL serial this way rather than
- * `vaultKeyLabel`'s truncated tail4 (that form stays for copy that names a
- * key in passing — alerts, the ceremony sheet). */
+/** A serial grouped in threes from the right, e.g. `39024384` → `39 024 384`.
+ * Every vault surface that names a YubiKey uses this, via `vaultKeyLabel` or directly. */
 export function formatVaultSerial(serial: string): string {
   return serial.replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
+}
+
+/** The one display form of a vault key: `nickname ·` the full serial grouped in threes. */
+export function vaultKeyLabel(k: { nickname: string; serial: string }): string {
+  return `${k.nickname} · ${formatVaultSerial(k.serial)}`
 }
 
 export const KeyChooser: React.FC<{
