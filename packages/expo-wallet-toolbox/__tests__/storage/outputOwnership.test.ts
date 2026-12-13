@@ -7,12 +7,15 @@ describe('stored output ownership invariants', () => {
   it('relinquishOutput verifies the output actual basket inside one transaction', async () => {
     const updateOutput = jest.fn()
     const trx = { id: 'trx' }
-    const storage = {
+    const storage: any = {
       transaction: jest.fn(async (fn: (token: unknown) => unknown) => await fn(trx)),
       findOutputs: jest.fn(async () => [{ outputId: 7, basketId: 2 }]),
       findOutputBaskets: jest.fn(async () => [{ basketId: 1, name: 'ordinary' }]),
       updateOutput
     }
+    // wallet-toolbox-mobile 2.18 runs the write inside the storage that
+    // activeWriteTransaction() returns; the fake is its own write transaction.
+    storage.activeWriteTransaction = jest.fn(async () => storage)
 
     await expect(
       StorageProvider.prototype.relinquishOutput.call(
@@ -29,12 +32,15 @@ describe('stored output ownership invariants', () => {
   it('relinquishOutput removes an output only when the stored basket matches', async () => {
     const updateOutput = jest.fn(async () => 1)
     const trx = { id: 'trx' }
-    const storage = {
+    const storage: any = {
       transaction: jest.fn(async (fn: (token: unknown) => unknown) => await fn(trx)),
       findOutputs: jest.fn(async () => [{ outputId: 7, basketId: 2 }]),
       findOutputBaskets: jest.fn(async () => [{ basketId: 2, name: 'ordinary' }]),
       updateOutput
     }
+    // wallet-toolbox-mobile 2.18 runs the write inside the storage that
+    // activeWriteTransaction() returns; the fake is its own write transaction.
+    storage.activeWriteTransaction = jest.fn(async () => storage)
 
     await expect(
       StorageProvider.prototype.relinquishOutput.call(
@@ -51,7 +57,7 @@ describe('stored output ownership invariants', () => {
     tx.addOutput({ satoshis: 1, lockingScript: LockingScript.fromHex('51') })
     const beef = new Beef()
     beef.mergeTransaction(tx)
-    const storage = {
+    const storage: any = {
       getServices: () => ({ getChainTracker: jest.fn(async () => ({})) }),
       findOutputBaskets: jest.fn(async ({ partial }: any) => {
         if (partial.name === 'default') return [{ basketId: 1, userId: 1, name: 'default' }]
@@ -83,8 +89,10 @@ describe('stored output ownership invariants', () => {
           spendable: true
         }
       ]),
-      updateOutput: jest.fn()
+      updateOutput: jest.fn(),
+      transaction: jest.fn(async (fn: (token: unknown) => unknown) => await fn({ id: 'trx' }))
     }
+    storage.activeWriteTransaction = jest.fn(async () => storage)
     const verify = jest.spyOn(Beef.prototype, 'verify').mockResolvedValue(true)
     try {
       await expect(

@@ -138,7 +138,7 @@ async function makeWallet() {
   const storageManager = new WalletStorageManager(identityKey, storage as never)
   const signer = new WalletSigner('test' as never, keyDeriver as never, storageManager)
   const wallet = new Wallet(signer as never, services as never)
-  Object.defineProperty(wallet, '__bsvVaultAdminOriginator', { value: ADMIN, enumerable: false })
+  wallet.setAdminOriginator(ADMIN)
   return { wallet, storage, keyDeriver, postBeef }
 }
 

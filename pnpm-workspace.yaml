@@ -12,11 +12,11 @@ linkWorkspacePackages: true
 # One version of each shared @bsv package: the root depends on it through
 # `catalog:`, and the overrides pin every transitive copy to the same version.
 catalog:
-  '@bsv/sdk': '^4.0.1'
-  '@bsv/templates': '^2.2.0'
-  '@bsv/wallet-toolbox-client': 'npm:@bsv/wallet-toolbox-mobile@^2.15.1'
-  '@bsv/wallet-toolbox-mobile': '^2.15.1'
-  '@bsv/color-permission-module': '^0.2.0'
+  '@bsv/sdk': '^4.2.2'
+  '@bsv/templates': '^2.3.0'
+  '@bsv/wallet-toolbox-client': 'npm:@bsv/wallet-toolbox-mobile@^2.18.2'
+  '@bsv/wallet-toolbox-mobile': '^2.18.2'
+  '@bsv/color-permission-module': '^0.2.2'
   '@bsv/mandala': '^0.5.0'
 
 overrides:
@@ -42,8 +42,8 @@ overrides:
   '@bsv/mandala': 'catalog:'
 
 patchedDependencies:
-  '@bsv/sdk@4.0.1': patches/@bsv+sdk+4.0.1.patch
-  '@bsv/wallet-toolbox-mobile@2.15.1': patches/@bsv+wallet-toolbox-mobile+2.15.1.patch
+  '@bsv/sdk@4.2.2': patches/@bsv+sdk+4.2.2.patch
+  '@bsv/wallet-toolbox-mobile@2.18.2': patches/@bsv+wallet-toolbox-mobile+2.18.2.patch
   'decode-uri-component@0.2.2': patches/decode-uri-component+0.2.2.patch
   'expo-splash-screen@57.0.12': patches/expo-splash-screen+57.0.12.patch
   'react-native-quick-crypto@0.7.17': patches/react-native-quick-crypto+0.7.17.patch
@@ -51,9 +51,9 @@ patchedDependencies:
 # pnpm 11 holds back releases younger than its minimum age; these were
 # published days before the switch and are already pinned in the lockfile.
 minimumReleaseAgeExclude:
-  - '@bsv/color-permission-module@0.2.0'
+  - '@bsv/color-permission-module@0.2.2'
   - '@bsv/mandala@0.5.0'
-  - '@bsv/templates@2.2.0'
+  - '@bsv/templates@2.3.0'
 
 # Install scripts that npm ran; pnpm blocks them unless listed.
 allowBuilds:

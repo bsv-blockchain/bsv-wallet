@@ -17,8 +17,10 @@ import {
 } from '../../core/bridge/runtimeFlags'
 import { SigningPolicyPermissionsManager } from '../../core/services/signingPermissionPolicy'
 
-jest.mock('@bsv/sdk', () => {
-  const actual = jest.requireActual('@bsv/sdk')
+// wallet-toolbox-mobile 2.18 reads createPublicHTTPSFetch from the '@bsv/sdk/storage'
+// subpath; '@bsv/sdk' re-exports the same binding, so one mock there serves both.
+jest.mock('@bsv/sdk/storage', () => {
+  const actual = jest.requireActual('@bsv/sdk/storage')
   return { ...actual, createPublicHTTPSFetch: jest.fn() }
 })
 

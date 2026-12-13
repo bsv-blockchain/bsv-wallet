@@ -153,8 +153,8 @@ export class StorageExpoSQLite extends StorageProvider {
    * Vault's `admin vault`), or unbasketed and created by a transaction labelled
    * `vault` or with another originator's admin labels, which still covers a
    * Vault output relinquished by "forget unreachable deposits" — can be named
-   * as an input only by the app's own admin originator, which the patched
-   * Wallet.createAction records as `__bsvVaultAdminAuthorized`. A site may
+   * as an input only by the app's own admin originator, which Wallet.createAction
+   * records as `isAdminOriginator`. A site may
    * name an unbasketed output of its own earlier action (see
    * actionOriginatorLabel). Running inside createAction, this also covers a
    * caller that reaches the wallet without going through guardVaultAccess.
@@ -162,11 +162,11 @@ export class StorageExpoSQLite extends StorageProvider {
    * The locking script does not decide: an app may hold and spend R1C outputs
    * of its own.
    */
-  async validateResolvedActionInput(
-    vargs: { __bsvVaultAdminAuthorized?: boolean; labels?: unknown },
+  validateResolvedActionInput = async (
+    vargs: { isAdminOriginator?: boolean; labels?: unknown },
     input: { output?: { outputId?: number } }
-  ): Promise<void> {
-    if (vargs.__bsvVaultAdminAuthorized === true) return
+  ): Promise<void> => {
+    if (vargs.isAdminOriginator === true) return
     const outputId = input.output?.outputId
     if (outputId == null) return
     if (await isAdminOutput(this.getDB(), outputId, this.actionOriginatorLabel(vargs.labels))) {
