@@ -569,13 +569,23 @@ export async function enrollKey(args: {
           throw withSerial(e, info.serial)
         }
       }
-      // A fresh card (or a factory card whose only retired key is the one being
-      // replaced) still changes the PIN, rotates the PUK and replaces the
-      // management key. A card that already holds retired keys keeps those
-      // global credentials and only gains a key in an empty slot.
-      const factoryAdmin = managementKey === 'default'
-      const soleReplaced = replacing && occupied.size === 1 && occupied.has(chosenSlot) && factoryAdmin
-      const fresh = (occupied.size === 0 && factoryAdmin && !replacing) || soleReplaced
+      // The management key decides the path, not slot occupancy. A card that
+      // still accepts the factory management key gets the whole first-time
+      // setup: PIN change, PUK rotation, management-key replacement. Without
+      // it, a card with a foreign key in a retired slot would keep factory
+      // credentials while `pin` already names the new PIN the card never got.
+      // Only a card that THIS device set up (stored management key) keeps its
+      // PIN, PUK and management key and gains a key in an empty slot.
+      const fresh = managementKey === 'default'
+      if (!fresh && pinChange) {
+        // A card this device set up has a custom PIN, so the factory PIN would
+        // fail VERIFY and spend one of three retries on a card that guards
+        // funds. Refuse before any VERIFY.
+        throw withSerial(
+          new VaultError('mgmt-key-custom', 'This YubiKey is already set up on this device; enter its current PIN'),
+          info.serial
+        )
+      }
       // Verify the entered PIN before doing any card mutation. The probe below
       // is the occupancy check for the slot this enrollment will write.
       try {
@@ -1082,11 +1092,19 @@ export async function proveHeldVaultKey(args: {
       requireVerifiedPin(verified)
 
       args.onPhase('challenging')
-      const slots = [...new Set([...named.values()].map(key => key.slot ?? VAULT_SLOT))]
+      const slots = [...new Set([...named.values()].map(key => key.slot))]
       for (const slot of slots) {
-        const candidates = [...named.values()].filter(key => (key.slot ?? VAULT_SLOT) === slot)
+        const candidates = [...named.values()].filter(key => key.slot === slot)
         const expected = candidates.length === 1 ? candidates[0].pubkey : null
-        const { signature } = await driver.signEcdsa(info.serial, pin, digest, slot, expected)
+        let signature: string
+        try {
+          ;({ signature } = await driver.signEcdsa(info.serial, pin, digest, slot, expected))
+        } catch (e) {
+          // This slot is empty or holds another key: try the next slot. Every
+          // other error (PIN, touch, NFC) still ends the attempt.
+          if (e instanceof VaultError && (e.code === 'no-key' || e.code === 'wrong-key')) continue
+          throw e
+        }
         for (const key of candidates) {
           if (signatureProvesKey(key.pubkey, Uint8Array.from(challenge), signature)) {
             return { ...key, slot }

@@ -195,6 +195,12 @@ export class MockYubiKey implements VaultDriver {
   }
 
   async verifyPin(expectedSerial: string, pin: string): Promise<{ ok: boolean; retriesLeft: number }> {
+    return this.checkPin(expectedSerial, pin)
+  }
+
+  /** The VERIFY itself, shared by verifyPin and signEcdsa so a spy on the
+   * public verifyPin counts only the caller's own VERIFY calls. */
+  private checkPin(expectedSerial: string, pin: string): { ok: boolean; retriesLeft: number } {
     requirePivCode(pin, 'PIN')
     this.requireExpectedSerial(expectedSerial)
     const r = this.record()
@@ -412,14 +418,15 @@ export class MockYubiKey implements VaultDriver {
     this.requireExpectedSerial(expectedSerial)
     const r = this.record()
     const material = r.slots.get(chosen)
-    if (!r.pinVerified) {
-      if (!pin) throw new VaultError('pin-required', 'PIN required before signing')
-      requirePivCode(pin, 'PIN')
-      const res = await this.verifyPin(expectedSerial, pin)
-      if (!res.ok) {
-        if (res.retriesLeft <= 0) throw new VaultError('pin-locked', 'PIN is blocked', 0)
-        throw new VaultError('pin-invalid', 'Wrong PIN', res.retriesLeft)
-      }
+    // Both native modules VERIFY the PIN they are given on every signature, even
+    // when an earlier VERIFY in the same session succeeded. Do the same here, so
+    // a test cannot pass by signing with a PIN the card never received.
+    if (!pin) throw new VaultError('pin-required', 'PIN required before signing')
+    requirePivCode(pin, 'PIN')
+    const res = this.checkPin(expectedSerial, pin)
+    if (!res.ok) {
+      if (res.retriesLeft <= 0) throw new VaultError('pin-locked', 'PIN is blocked', 0)
+      throw new VaultError('pin-invalid', 'Wrong PIN', res.retriesLeft)
     }
     if (!material) throw new VaultError('no-key', `No key in slot 0x${chosen.toString(16)}`)
     if (expectedPublicKey && !pointsMatch(material.pub, expectedPublicKey)) {

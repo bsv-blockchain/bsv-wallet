@@ -818,15 +818,23 @@ describe('enrollKey', () => {
     expect((await mock.getKeyInfo()).pinRetries).toBe(3)
   })
 
-  test('an occupied retired slot is left in place and the next empty slot is enrolled', async () => {
+  test('an occupied retired slot is left in place, the next empty slot is enrolled, and a factory card is still set up', async () => {
     mock.occupySlot() // e.g. an age-plugin-yubikey identity in slot 82
     const existing = (await mock.readVaultPublicKey('MOCK-1'))!.publicKey
     const genSpy = jest.spyOn(mock, 'generateVaultKey')
+    const pinSpy = jest.spyOn(mock, 'changePin')
     const pukSpy = jest.spyOn(mock, 'changePuk')
+    const protectSpy = jest.spyOn(mock, 'protectManagementKey')
     const record = await enrollKey(args())
     expect(record.slot).toBe(0x83)
     expect(genSpy).toHaveBeenCalledWith('MOCK-1', 0x83, false)
-    expect(pukSpy).not.toHaveBeenCalled()
+    // The factory management key decides the path, not slot occupancy: the
+    // PIN the user chose must reach the card, and the factory PUK and
+    // management key must not survive.
+    expect(pinSpy).toHaveBeenCalledWith('MOCK-1', '123456', '654321')
+    expect(pukSpy).toHaveBeenCalledTimes(1)
+    expect(protectSpy).toHaveBeenCalledTimes(1)
+    expect((await mock.verifyPin('MOCK-1', '654321')).ok).toBe(true)
     expect(compressPubkey((await mock.readVaultPublicKey('MOCK-1', 0x82))!.publicKey)).toBe(compressPubkey(existing))
     expect(compressPubkey((await mock.readVaultPublicKey('MOCK-1', 0x83))!.publicKey)).toBe(record.pubkey)
   })
@@ -1728,6 +1736,18 @@ describe('retired PIV slot selection', () => {
     await expect(
       mock.signEcdsa('MOCK-1', '654321', 'cd'.repeat(32), 0x82, '02' + '11'.repeat(32))
     ).rejects.toMatchObject({ code: 'wrong-key' })
+  })
+
+  test('a card this device set up refuses the factory PIN before any VERIFY', async () => {
+    const first = await enrollKey(args())
+    await vaultStore.discardEnrollmentDraft(first.serial)
+    const verify = jest.spyOn(mock, 'verifyPin')
+    const generate = jest.spyOn(mock, 'generateVaultKey')
+    // The wizard always supplies the factory PIN and asks for a new one.
+    await expect(enrollKey(args())).rejects.toMatchObject({ code: 'mgmt-key-custom' })
+    expect(verify).not.toHaveBeenCalled()
+    expect(generate).not.toHaveBeenCalled()
+    expect((await mock.getKeyInfo()).pinRetries).toBe(3)
   })
 
   test('a card with every retired slot occupied cannot take another vault key', async () => {

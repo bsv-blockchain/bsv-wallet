@@ -499,7 +499,10 @@ describe('vault signer', () => {
     }
     expect(signSpy).toHaveBeenCalledTimes(3)
     expect(signSpy).toHaveBeenNthCalledWith(1, SERIAL_A, PIN, digestAt(0), VAULT_SLOT, h.pubA)
-    expect(signSpy).toHaveBeenNthCalledWith(3, SERIAL_A, PIN, digestAt(2), VAULT_SLOT, h.pubA)
+    // The point is checked on the first signature of the session only: on iOS
+    // each check is an ATTEST, and one tap signs a whole batch.
+    expect(signSpy).toHaveBeenNthCalledWith(2, SERIAL_A, PIN, digestAt(1), VAULT_SLOT, null)
+    expect(signSpy).toHaveBeenNthCalledWith(3, SERIAL_A, PIN, digestAt(2), VAULT_SLOT, null)
     expect(verifyPinSpy).toHaveBeenCalledTimes(1) // 'once' PIN policy: verified at arm only
     expect(startSpy).not.toHaveBeenCalled() // persistent reader with the key present: no session to open
     signer.release()
@@ -706,6 +709,7 @@ describe('vault signer', () => {
     const stopSpy = jest.spyOn(h.mock, 'stop')
     const verifyPinSpy = jest.spyOn(h.mock, 'verifyPin')
     const getKeyInfoSpy = jest.spyOn(h.mock, 'getKeyInfo')
+    const signSpy = jest.spyOn(h.mock, 'signEcdsa')
     const signer = await armA(h)
     expect(startSpy).toHaveBeenCalledTimes(1)
     // Subscribe AFTER arming: the initial waiting-for-key (no progress yet) is
@@ -719,6 +723,9 @@ describe('vault signer', () => {
       expect(verifies(der, digestAt(i), h.pubA)).toBe(true)
     }
     unsubscribe()
+    // Each of the three sessions checks the slot's point on its first signature only.
+    const expectedKeys = signSpy.mock.calls.map(call => call[4])
+    expect(expectedKeys.map((k, i) => (k ? i : -1)).filter(i => i >= 0)).toEqual([0, 8, 16])
 
     expect(startSpy).toHaveBeenCalledTimes(3) // arm + reopen before #9 + reopen before #17
     expect(stopSpy).toHaveBeenCalledTimes(2) // each reopen closes the exhausted session first

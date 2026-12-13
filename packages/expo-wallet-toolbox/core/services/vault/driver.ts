@@ -12,7 +12,7 @@
  * the vault UI hides, exactly like localpay's getLocalPayTransport() null path.
  */
 import { resolveVaultSlot } from './pivSlot'
-import { vaultErrorFromNative } from './types'
+import { VaultError, vaultErrorFromNative } from './types'
 
 export interface KeyEvent {
   type: 'attached' | 'detached' | 'session-failed'
@@ -263,8 +263,12 @@ function adaptNative(native: NativeYubiKeyPiv): VaultDriver {
     // report every slot empty, which is the answer that authorizes an erase.
     isVaultSlotOccupied: (serial, slot) =>
       parse<{ occupied: boolean }>(native.isVaultSlotOccupied(serial, slot ?? null)),
-    signEcdsa: (serial, pin, digest, slot, expectedPublicKey) =>
-      parse(native.signEcdsa(serial, pin, digest, slot ?? null, expectedPublicKey ?? null))
+    signEcdsa: async (serial, pin, digest, slot, expectedPublicKey) => {
+      // Both native modules read an empty string as "no check". Only null or
+      // undefined may skip the point check; '' is a caller bug.
+      if (expectedPublicKey === '') throw new VaultError('template-invalid', 'Empty expected public key')
+      return parse(native.signEcdsa(serial, pin, digest, slot ?? null, expectedPublicKey ?? null))
+    }
   }
 }
 

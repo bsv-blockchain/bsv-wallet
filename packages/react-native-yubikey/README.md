@@ -24,8 +24,8 @@ Key type, PIN policy (once) and touch policy (cached) do not change. The
 attestation certificate subject must be `YubiKey PIV Attestation <hex>` for
 the slot that was just written (`82` … `95`).
 
-The TypeScript vault service stores that slot on the key record. A record
-with no slot is `0x82`. Signing passes the stored slot and the recorded
+The TypeScript vault service stores that slot on the key record. Every
+record names its slot; one without a slot is malformed. Signing passes the stored slot and the recorded
 public key; native checks the card's point in that slot before it signs.
 
 A vault's members are `(serial, slot)` pairs. Two keys in one vault may use

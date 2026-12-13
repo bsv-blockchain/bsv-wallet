@@ -60,15 +60,17 @@ describe('retired vault slots', () => {
     expect(vaultAttestationSubjectCn(0x95)).toBe('YubiKey PIV Attestation 95')
   })
 
-  test('a stored key without a slot is read as 0x82 and other retired slots persist', () => {
-    const legacy = { serial: '39024384', pubkey: compressed(3), nickname: 'Desk', enrolledAt: 1 }
-    expect(isVaultKeyRecord(legacy)).toBe(true)
-    expect((legacy as { slot?: number }).slot).toBe(0x82)
+  test('a stored key must name a retired slot, and the check does not change the record', () => {
+    // Every record ever written carries `slot` (master required 0x82), so a
+    // missing slot is malformed, not a legacy record to fill in.
+    const noSlot = { serial: '39024384', pubkey: compressed(3), nickname: 'Desk', enrolledAt: 1 }
+    expect(isVaultKeyRecord(noSlot)).toBe(false)
+    expect('slot' in noSlot).toBe(false)
     expect(isVaultKeyRecord(key({ slot: 0x95 }))).toBe(true)
     expect(isVaultKeyRecord(key({ slot: 0x9a }))).toBe(false)
   })
 
-  test('output recovery metadata keeps the member slot and defaults a missing one to 0x82', () => {
+  test('output recovery metadata keeps the member slot and refuses a missing one', () => {
     const instructions = {
       v: 7 as const,
       type: 'R1C' as const,
@@ -84,10 +86,9 @@ describe('retired vault slots', () => {
 
     const parsed = JSON.parse(encoded) as { keys: Array<Record<string, unknown>> }
     delete parsed.keys[0].slot
-    const migrated = decodeVaultInstructions(JSON.stringify(parsed))
-    expect(migrated?.keys[0].slot).toBe(0x82)
-    expect(migrated?.keys[1].slot).toBe(0x90)
+    expect(decodeVaultInstructions(JSON.stringify(parsed))).toBeNull()
 
+    parsed.keys[0].slot = 0x83
     parsed.keys[1].slot = 0x9a
     expect(decodeVaultInstructions(JSON.stringify(parsed))).toBeNull()
   })

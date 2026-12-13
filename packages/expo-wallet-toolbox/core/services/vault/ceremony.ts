@@ -61,7 +61,6 @@
 import { Utils } from '@bsv/sdk'
 import { VaultDriver } from './driver'
 import { acquireVaultHardwareLease } from './hardwareLease'
-import { VAULT_SLOT } from './pivSlot'
 import { VaultError, VaultErrorCode } from './types'
 
 export type CeremonyPhase =
@@ -843,12 +842,16 @@ export class CeremonyController {
             if (released) throw deadSigner()
             this.set({ phase: 'awaiting-touch', error: undefined })
             try {
+              // The point check costs an ATTEST on iOS, and a tap signs up to
+              // inputsPerTap digests. A card cannot change a slot's key inside
+              // one session without the management key, so the first signature
+              // of each session checks the point and the rest skip it.
               const { signature } = await driver.signEcdsa(
                 key.serial,
                 pin,
                 digestHex,
-                key.slot ?? VAULT_SLOT,
-                key.pubkey
+                key.slot,
+                signedThisSession === 0 ? key.pubkey : null
               )
               // signEcdsa is a native call cancel() cannot interrupt: if the
               // signer was released while we were parked, the answer is not ours

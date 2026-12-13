@@ -9,7 +9,7 @@
  */
 import * as SecureStore from 'expo-secure-store'
 import { p256 } from '@noble/curves/nist.js'
-import { isRetiredVaultSlot, VAULT_SLOT } from './pivSlot'
+import { isRetiredVaultSlot } from './pivSlot'
 import { VaultError } from './types'
 import { APP_CHAINS, isAppChain, type AppChain } from '../../networks'
 
@@ -441,8 +441,6 @@ export function isVaultKeyRecord(value: unknown): value is VaultKeyRecord {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
   const k = value as Record<string, unknown>
   if (Object.keys(k).some(name => !['serial', 'slot', 'pubkey', 'nickname', 'enrolledAt'].includes(name))) return false
-  // Records written before slot selection omit the field. They are slot 0x82.
-  if (k.slot === undefined) k.slot = VAULT_SLOT
   return (
     isVaultSerial(k.serial) &&
     isRetiredVaultSlot(k.slot) &&

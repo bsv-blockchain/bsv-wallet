@@ -26,7 +26,7 @@ import {
   Utils
 } from '@bsv/sdk'
 import { p256 } from '@noble/curves/nist.js'
-import { isRetiredVaultSlot, VAULT_SLOT } from './pivSlot'
+import { isRetiredVaultSlot } from './pivSlot'
 import { VaultError } from './types'
 import { isAppChain, type AppChain } from '../../networks'
 
@@ -1001,14 +1001,9 @@ export function decodeVaultInstructionsV6(ci?: string): VaultInstructionsV6 | nu
   for (const raw of p.keys) {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
     const k = raw as Record<string, unknown>
-    // `slot` may be absent on records written before it was selectable. Those are 0x82.
-    if (
-      !exactFields(k, ['serial', 'slot', 'pubkey', 'nickname', 'enrolledAt']) &&
-      !exactFields(k, ['serial', 'pubkey', 'nickname', 'enrolledAt'])
-    )
-      return null
+    if (!exactFields(k, ['serial', 'slot', 'pubkey', 'nickname', 'enrolledAt'])) return null
     if (typeof k.serial !== 'string' || !/^[A-Za-z0-9._:-]{1,64}$/.test(k.serial)) return null
-    const slot = k.slot === undefined ? VAULT_SLOT : k.slot
+    const slot = k.slot
     if (!isRetiredVaultSlot(slot)) return null
     if (typeof k.pubkey !== 'string' || !/^0[23][0-9a-f]{64}$/.test(k.pubkey)) return null
     if (
@@ -1106,14 +1101,9 @@ export function decodeVaultInstructionsV7(ci?: string): VaultInstructionsV7 | nu
   for (const raw of p.keys) {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
     const k = raw as Record<string, unknown>
-    // `slot` may be absent on records written before it was selectable. Those are 0x82.
-    if (
-      !exactFields(k, ['serial', 'slot', 'pubkey', 'nickname', 'enrolledAt']) &&
-      !exactFields(k, ['serial', 'pubkey', 'nickname', 'enrolledAt'])
-    )
-      return null
+    if (!exactFields(k, ['serial', 'slot', 'pubkey', 'nickname', 'enrolledAt'])) return null
     if (typeof k.serial !== 'string' || !/^[A-Za-z0-9._:-]{1,64}$/.test(k.serial)) return null
-    const slot = k.slot === undefined ? VAULT_SLOT : k.slot
+    const slot = k.slot
     if (!isRetiredVaultSlot(slot)) return null
     if (typeof k.pubkey !== 'string' || !/^0[23][0-9a-f]{64}$/.test(k.pubkey)) return null
     if (
