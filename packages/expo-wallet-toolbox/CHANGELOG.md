@@ -1,13 +1,19 @@
 # Changelog
 
-## 1.1.0
+## Unreleased
 
-Moves the 1Color stack to `@bsv/color-permission-module` 0.2.2 and `@bsv/templates` 2.3.0, and the SDK and wallet toolbox to `@bsv/sdk` 4.2.2 and `@bsv/wallet-toolbox-mobile` 2.18.2. No native change: hosts do not rebuild. Raise the host's versions of these packages to the new floors.
+Native change: `react-native-yubikey` adds slot arguments to five Nitro methods and stores the PIV management key on the device. Hosts rebuild the iOS and Android apps.
 
 ### Added
 
 - **Vault keys can use any retired PIV slot.** `enrollKey({ slot })` accepts `0x82`–`0x95`. Omit `slot` and enrollment uses the first empty retired slot, which is `0x82` on a fresh card. A card that already holds Vault keys keeps its PIN, PUK and management key; the new key is generated in the next empty slot and that slot is stored on the key record. Existing records with no slot are `0x82`. Signing uses the stored slot and checks the card's public key there first. A full card throws `no-free-vault-slot`. Any other slot, including `0x9A`, `0x9C`, `0x9D`, `0x9E`, `0x9B`, `0xF9`, `0x80` and `0x81`, throws `slot-invalid`. Vault member identity is the pair (YubiKey serial, slot). Members of one vault may use different slots. One serial still maps to one slot inside a single vault. The on-chain salt HMAC stays serial-only, so locks already on chain still verify.
 - **YubiKey serials are shown in full.** `vaultKeyLabel` is `nickname ·` plus `formatVaultSerial` (grouped in threes from the right, so `39024384` is `39 024 384`). The last-four tail is gone from the key list, ceremony sheet, transfer screen, enroll wizard and error copy.
+
+## 1.1.0
+
+Moves the 1Color stack to `@bsv/color-permission-module` 0.2.2 and `@bsv/templates` 2.3.0, and the SDK and wallet toolbox to `@bsv/sdk` 4.2.2 and `@bsv/wallet-toolbox-mobile` 2.18.2. No native change: hosts do not rebuild. Raise the host's versions of these packages to the new floors.
+
+### Added
 
 - **A fixed receive address.** `getFixedPaymentAddress` gives one address per wallet, the same every time. It derives under BRC-29 with key ID `base64('legacy') + ' ' + base64('address')` (`FIXED_ADDRESS_KEY_ID`) and counterparty `'self'`. A dated address derives with counterparty `'anyone'`, so anyone who knows the identity key and a date can compute it. Nobody can compute the fixed address from the identity key. `sweepFixedAddress` sweeps it: the remittance names the wallet's own identity key as the sender (`fixedAddressSenderKey`), which derives the same key as `'self'`. `watchFixedAddress` puts it on the watchlist. The watchlist never drops it, and it does not count against `MAX_WATCHED`. The wallet check sweeps it on every run, with no recorded history. `AddressReceive` shows it at day offset 0, and the earlier-day stepper still reaches the dated addresses.
 - **`sweepAddress` takes `derivationSuffix` and `senderIdentityKey`.** Both are optional. Without them, the sweep is the same as before for a dated address.
