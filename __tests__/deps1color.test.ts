@@ -1,5 +1,5 @@
-// Plan 07 Task 2: the 1Color packages come from the registry: @bsv/sdk 4.0.x,
-// @bsv/wallet-toolbox-mobile 2.15.x, @bsv/templates 2.2.x,
+// Plan 07 Task 2: the 1Color packages come from the registry: @bsv/sdk 4.2.x,
+// @bsv/wallet-toolbox-mobile 2.18.x, @bsv/templates 2.3.x,
 // @bsv/color-permission-module 0.2.x and @bsv/mandala 0.5.x (published
 // 2026-10-30, byte-identical to the vendored 0.5.0-152fa60 tarball it
 // replaces). Every package.json is read through fs, because the color
@@ -28,13 +28,13 @@ const overrides = workspaceMap('overrides')
 
 /** Published: registry ranges in the pnpm catalog, overridden to one root copy. */
 const PUBLISHED: Record<string, { spec: string; version: RegExp }> = {
-  '@bsv/sdk': { spec: '^4.0.1', version: /^4\./ },
+  '@bsv/sdk': { spec: '^4.2.2', version: /^4\./ },
   '@bsv/mandala': { spec: '^0.5.0', version: /^0\.5\./ },
-  '@bsv/templates': { spec: '^2.2.0', version: /^2\.2\./ },
-  '@bsv/color-permission-module': { spec: '^0.2.0', version: /^0\.2\./ },
-  '@bsv/wallet-toolbox-mobile': { spec: '^2.15.1', version: /^2\.(1[5-9]|[2-9]\d)\./ },
+  '@bsv/templates': { spec: '^2.3.0', version: /^2\.3\./ },
+  '@bsv/color-permission-module': { spec: '^0.2.2', version: /^0\.2\./ },
+  '@bsv/wallet-toolbox-mobile': { spec: '^2.18.2', version: /^2\.(1[5-9]|[2-9]\d)\./ },
   // The color module's peer, satisfied by -mobile itself (IC D21): no second toolbox.
-  '@bsv/wallet-toolbox-client': { spec: 'npm:@bsv/wallet-toolbox-mobile@^2.15.1', version: /^2\.(1[5-9]|[2-9]\d)\./ }
+  '@bsv/wallet-toolbox-client': { spec: 'npm:@bsv/wallet-toolbox-mobile@^2.18.2', version: /^2\.(1[5-9]|[2-9]\d)\./ }
 }
 
 const installedVersionAt = (pkgJsonPath: string): string | undefined =>
@@ -97,11 +97,11 @@ describe('1Color packages', () => {
 
   it('declares 1Color peer ranges on the toolbox package', () => {
     expect(toolboxPkg.peerDependencies).toMatchObject({
-      '@bsv/sdk': '^4.0.1',
-      '@bsv/templates': '^2.2.0',
-      '@bsv/wallet-toolbox-mobile': '^2.15.1',
+      '@bsv/sdk': '^4.2.2',
+      '@bsv/templates': '^2.3.0',
+      '@bsv/wallet-toolbox-mobile': '^2.18.2',
       '@bsv/mandala': '^0.5.0',
-      '@bsv/color-permission-module': '^0.2.0'
+      '@bsv/color-permission-module': '^0.2.2'
     })
   })
 })

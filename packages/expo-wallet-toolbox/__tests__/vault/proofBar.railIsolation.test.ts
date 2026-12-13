@@ -10,7 +10,7 @@
  *
  * SEEDING. Every Vault output here is inserted via `Wallet.internalizeAction`
  * with `protocol: 'basket insertion'` targeting the `admin vault` basket and
- * originator === the wallet's own `__bsvVaultAdminOriginator` — i.e. the same
+ * originator === the wallet's own `setAdminOriginator` value — i.e. the same
  * "an already-mined output becomes ours" path a real Vault deposit or a
  * backup restore leaves in storage (see StorageExpoSQLite's
  * `outputOwnership.test.ts` for the storage-level equivalent, and
@@ -193,16 +193,10 @@ async function makeWallet(
   const storageManager = new WalletStorageManager(identityKey, storage as never)
   const signer = new WalletSigner('test' as never, keyDeriver as never, storageManager)
   const wallet = new Wallet(signer as never, services as never)
-  // Mirrors WalletContext.tsx exactly: a non-enumerable property compared by
-  // the toolbox's own patched createAction/internalizeAction against the
-  // calling originator — this is what the storage backstop's
-  // `__bsvVaultAdminAuthorized` flag is derived from.
-  Object.defineProperty(wallet, '__bsvVaultAdminOriginator', {
-    value: ADMIN,
-    enumerable: false,
-    configurable: false,
-    writable: false
-  })
+  // Mirrors WalletContext.tsx exactly: the host names its own originator once,
+  // and the toolbox compares it with the calling originator to set the storage
+  // backstop's `isAdminOriginator` flag.
+  wallet.setAdminOriginator(ADMIN)
   return { wallet, storage, keyDeriver }
 }
 
@@ -812,7 +806,7 @@ describe('I3: guardVaultAccess and the storage backstop deny external discovery 
 
     // The RAW wallet, called directly — no `guardVaultAccess` in the middle
     // at all — simulating the external guard being bypassed entirely. The
-    // originator is still non-admin, so `vargs.__bsvVaultAdminAuthorized`
+    // originator is still non-admin, so `vargs.isAdminOriginator`
     // (set inside the toolbox's patched createAction) is false, and
     // StorageExpoSQLite.validateResolvedActionInput must refuse on its own.
     await expect(

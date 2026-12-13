@@ -21,7 +21,7 @@ function modDist(name: string, file?: string): string {
   return path.join(dir, typeof imp === 'string' ? imp : imp.default)
 }
 
-it('loads the module with the 0.2.0 (B7) surface', () => {
+it('loads the module with the 0.2.2 (B7) surface', () => {
   expect(typeof color.createColorModule).toBe('function')
   expect(typeof color.ColorPermissionModule.prototype.markSettled).toBe('function')
   // B7: no attested profile, no history transport in the module.
