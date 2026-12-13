@@ -991,7 +991,9 @@ describe('enrollKey', () => {
     jest.spyOn(key, 'preflightDedicatedPiv').mockResolvedValue({
       ok: true,
       inspection: 'metadata',
-      manufacturerAttestation: 'verified'
+      manufacturerAttestation: 'verified',
+      occupiedRetiredSlots: [],
+      managementKey: 'default'
     })
 
   test('the slot probe refuses a readable slot key that preflight waved through', async () => {
@@ -1098,9 +1100,9 @@ describe('enrollKey', () => {
 
   test('malformed key material after generation is an explicit partial state and the occupied slot is not retried', async () => {
     const realGenerate = mock.generateVaultKey.bind(mock)
-    const generate = jest.spyOn(mock, 'generateVaultKey').mockImplementationOnce(async slot => {
-      await realGenerate(slot)
-      return { publicKey: '04aabb', manufacturerAttestation: 'verified' }
+    const generate = jest.spyOn(mock, 'generateVaultKey').mockImplementationOnce(async (serial, slot, replace) => {
+      const generated = await realGenerate(serial, slot, replace)
+      return { publicKey: '04aabb', manufacturerAttestation: 'verified' as const, slot: generated.slot }
     })
     const err = await enrollKey(args()).catch(e => e)
     expect(err).toMatchObject({ code: 'enrollment-partial', stage: 'generation-uncertain' })
