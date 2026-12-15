@@ -209,3 +209,164 @@ describe('useRecipientInput — scanning', () => {
     expect(result.current.scannerVisible).toBe(true)
   })
 })
+
+describe('useRecipientInput — paymail', () => {
+  const LEGACY_CAPS = {
+    '2a40af698840': 'https://cloud.handcash.io/api/bsvalias/p2p-payment-destination/{alias}@{domain.tld}',
+    '5c55a7fdb7bb': 'https://cloud.handcash.io/api/bsvalias/beef/{alias}@{domain.tld}'
+  }
+  const PEERPAY_CAPS = { '0ace65da5987': 'https://registry.example/api/handle/{query}' }
+
+  type Discovery = Awaited<ReturnType<import('../../core').RegistryResolver['discoverCapabilities']>>
+  const makeTools = (answer: (domain: string) => Promise<Discovery>) => ({
+    resolver: { discoverCapabilities: jest.fn(answer), clearCache: jest.fn() },
+    client: {} as never,
+    own: ['bitcoinsv.com']
+  })
+  const ok = (capabilities: Record<string, string>): Promise<Discovery> =>
+    Promise.resolve({ kind: 'ok', domain: 'x.example', origin: 'https://x.example', capabilities } as Discovery)
+
+  /** Past the 400 ms debounce, then let the resolver's promise settle. */
+  const pastDebounce = async () => {
+    await act(async () => {
+      jest.advanceTimersByTime(450)
+    })
+  }
+
+  beforeEach(() => jest.useFakeTimers())
+  afterEach(() => jest.useRealTimers())
+
+  it('checks a foreign paymail after the debounce and makes a legacy domain a paymail target', async () => {
+    const tools = makeTools(() => ok(LEGACY_CAPS))
+    const { result } = draw({ paymailTools: tools })
+    act(() => result.current.onChangeText('Deggen@HandCash.io'))
+    expect(result.current.paymailCheck).toEqual({ state: 'checking', paymail: 'deggen@handcash.io' })
+    expect(result.current.target).toBeNull()
+    // No overlay search for an address: the check decides it.
+    expect(result.current.isSearching).toBe(false)
+    act(() => {
+      jest.advanceTimersByTime(300)
+    })
+    expect(tools.resolver.discoverCapabilities).not.toHaveBeenCalled()
+    await pastDebounce()
+    expect(tools.resolver.discoverCapabilities).toHaveBeenCalledWith('handcash.io')
+    expect(result.current.paymailCheck).toEqual({ state: 'legacy', paymail: 'deggen@handcash.io' })
+    expect(result.current.target).toEqual({ kind: 'paymail', paymail: 'deggen@handcash.io' })
+  })
+
+  it('asks the domain once while the address is typed, not once per keystroke', async () => {
+    const tools = makeTools(() => ok(LEGACY_CAPS))
+    const { result } = draw({ paymailTools: tools })
+    act(() => result.current.onChangeText('deggen@handcash.co'))
+    act(() => {
+      jest.advanceTimersByTime(100)
+    })
+    act(() => result.current.onChangeText('deggen@handcash.io'))
+    await pastDebounce()
+    expect(tools.resolver.discoverCapabilities).toHaveBeenCalledTimes(1)
+    expect(tools.resolver.discoverCapabilities).toHaveBeenCalledWith('handcash.io')
+  })
+
+  it('reports a PeerPay domain and arms no target: the registry resolves it to a key', async () => {
+    const { result } = draw({ paymailTools: makeTools(() => ok(PEERPAY_CAPS)) })
+    act(() => result.current.onChangeText('alice@other-wallet.example'))
+    await pastDebounce()
+    expect(result.current.paymailCheck).toEqual({ state: 'peerpay', paymail: 'alice@other-wallet.example' })
+    expect(result.current.target).toBeNull()
+  })
+
+  it.each([
+    ['unsecured', { kind: 'unsecured' }, { state: 'unsupported', paymail: 'a@b.example', reason: 'unsecured' }],
+    ['none', { kind: 'none' }, { state: 'unsupported', paymail: 'a@b.example', reason: 'no_capabilities' }],
+    [
+      'no capability',
+      { kind: 'ok', domain: 'b.example', origin: 'https://b.example', capabilities: {} },
+      {
+        state: 'unsupported',
+        paymail: 'a@b.example',
+        reason: 'no_capabilities'
+      }
+    ],
+    ['failed', { kind: 'failed' }, { state: 'failed', paymail: 'a@b.example' }]
+  ])('reports %s as a check that arms no target', async (_name, discovery, check) => {
+    const { result } = draw({ paymailTools: makeTools(() => Promise.resolve(discovery as Discovery)) })
+    act(() => result.current.onChangeText('a@b.example'))
+    await pastDebounce()
+    expect(result.current.paymailCheck).toEqual(check)
+    expect(result.current.target).toBeNull()
+  })
+
+  it('reports a resolver that throws as failed, and retries at once without the cache', async () => {
+    let calls = 0
+    const tools = makeTools(() => (++calls === 1 ? Promise.reject(new Error('dns')) : ok(LEGACY_CAPS)))
+    const { result } = draw({ paymailTools: tools })
+    act(() => result.current.onChangeText('deggen@handcash.io'))
+    await pastDebounce()
+    expect(result.current.paymailCheck.state).toBe('failed')
+    await act(async () => {
+      result.current.retryPaymailCheck()
+    })
+    expect(tools.resolver.clearCache).toHaveBeenCalledWith('handcash.io')
+    expect(result.current.paymailCheck.state).toBe('legacy')
+    expect(result.current.target).toEqual({ kind: 'paymail', paymail: 'deggen@handcash.io' })
+  })
+
+  it('never shows an answer for an earlier domain', async () => {
+    let release: (d: Discovery) => void = () => {}
+    const tools = makeTools(domain =>
+      domain === 'slow.example' ? new Promise<Discovery>(r => (release = r)) : ok(PEERPAY_CAPS)
+    )
+    const { result } = draw({ paymailTools: tools })
+    act(() => result.current.onChangeText('a@slow.example'))
+    await pastDebounce()
+    act(() => result.current.onChangeText('a@fast.example'))
+    await act(async () => {
+      release({
+        kind: 'ok',
+        domain: 'slow.example',
+        origin: 'https://slow.example',
+        capabilities: LEGACY_CAPS
+      } as Discovery)
+    })
+    expect(result.current.paymailCheck).toEqual({ state: 'checking', paymail: 'a@fast.example' })
+    expect(result.current.target).toBeNull()
+    await pastDebounce()
+    expect(result.current.paymailCheck).toEqual({ state: 'peerpay', paymail: 'a@fast.example' })
+  })
+
+  it('drops the paymail target as soon as the text changes', async () => {
+    const { result } = draw({ paymailTools: makeTools(() => ok(LEGACY_CAPS)) })
+    act(() => result.current.onChangeText('deggen@handcash.io'))
+    await pastDebounce()
+    expect(result.current.target).toEqual({ kind: 'paymail', paymail: 'deggen@handcash.io' })
+    act(() => result.current.onChangeText('deggen@handcash.i'))
+    expect(result.current.target).toBeNull()
+    expect(result.current.paymailCheck).toEqual({ state: 'idle' })
+    act(() => result.current.clearRecipient())
+    expect(result.current.paymailCheck).toEqual({ state: 'idle' })
+  })
+
+  it.each([
+    ['an address on the own domain', 'deggen@bitcoinsv.com'],
+    ['@name', '@deggen'],
+    ['a bare name', 'deggen']
+  ])('does not check %s: it is a name for the registry and the overlay', async (_name, text) => {
+    const tools = makeTools(() => ok(LEGACY_CAPS))
+    const { result } = draw({ paymailTools: tools })
+    act(() => result.current.onChangeText(text))
+    expect(result.current.isSearching).toBe(true)
+    await pastDebounce()
+    expect(tools.resolver.discoverCapabilities).not.toHaveBeenCalled()
+    expect(result.current.paymailCheck).toEqual({ state: 'idle' })
+    expect(result.current.target).toBeNull()
+  })
+
+  it('checks a paymail named by an initial target before it arms it', async () => {
+    const tools = makeTools(() => ok(LEGACY_CAPS))
+    const { result } = draw({ paymailTools: tools, initialTarget: { kind: 'paymail', paymail: 'deggen@handcash.io' } })
+    expect(result.current.inputText).toBe('deggen@handcash.io')
+    expect(result.current.target).toBeNull()
+    await pastDebounce()
+    expect(result.current.target).toEqual({ kind: 'paymail', paymail: 'deggen@handcash.io' })
+  })
+})

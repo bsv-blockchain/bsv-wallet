@@ -13,7 +13,7 @@
  * same; what is new is that an address is a first-class outcome and a nearby
  * session is handed up to whoever mounted the form.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Keyboard } from 'react-native'
 import { IdentityClient } from '@bsv/sdk'
 import type { DisplayableIdentity } from '@bsv/sdk'
@@ -21,11 +21,15 @@ import { identityClientOptions, searchIdentities } from '../../resolveIdentity'
 import {
   classifyRecipientInput,
   classifyScan,
+  foreignPaymail,
   peerPayValidationMessage,
+  useWallet,
   validatePeerPayURI,
+  type AppChain,
   type PayTarget,
   type Session
 } from '@bsv/expo-wallet-toolbox'
+import { usePaymailCheck, usePaymailTools, type PaymailCheck, type PaymailTools } from './usePaymailCheck'
 
 export { peerPayValidationMessage }
 
@@ -34,7 +38,13 @@ export function classifyIdentitySearchError(_e: unknown): boolean {
   return true
 }
 
-export type RecipientTarget = Extract<PayTarget, { kind: 'handle' | 'address' }>
+/**
+ * A `paymail` target is a legacy paymail (HandCash and similar): its domain
+ * serves the paymail P2P pair and no PeerPay registry. It pays through
+ * `sendViaPaymail`. A paymail on a PeerPay domain is never this kind: the
+ * registry resolves it to an identity key, and it is a `handle`.
+ */
+export type RecipientTarget = Extract<PayTarget, { kind: 'handle' | 'address' }> | { kind: 'paymail'; paymail: string }
 export type RecipientInlineError = 'invalid_bsv_address'
 
 export interface UseRecipientInputOptions {
@@ -55,6 +65,13 @@ export interface UseRecipientInputOptions {
   onPeerPayError?: (message: string) => void
   /** A nearby-session code was scanned: this form is the wrong surface for it. */
   onNearbySession?: (session: Session) => void
+  /**
+   * The chain whose handle registry config names the wallet's own domain and
+   * pins the resolver. Default: the wallet's selected network.
+   */
+  network?: AppChain
+  /** The paymail check's resolver, client and own domains, to share them or to replace them in a test. */
+  paymailTools?: PaymailTools
 }
 
 /**
@@ -83,7 +100,7 @@ function requestOf(input: {
 const SEARCH_DEBOUNCE_MS = 400
 
 function textFor(target: RecipientTarget): string {
-  return target.kind === 'handle' ? target.identityKey : target.address
+  return target.kind === 'handle' ? target.identityKey : target.kind === 'paymail' ? target.paymail : target.address
 }
 
 export function useRecipientInput({
@@ -92,8 +109,14 @@ export function useRecipientInput({
   initialTarget,
   onPeerPayRequest,
   onPeerPayError,
-  onNearbySession
+  onNearbySession,
+  network,
+  paymailTools
 }: UseRecipientInputOptions) {
+  const { selectedNetwork } = useWallet()
+  const ownTools = usePaymailTools(network ?? selectedNetwork)
+  const tools = paymailTools ?? ownTools
+
   const identityClientRef = useRef<IdentityClient | null>(null)
   useEffect(() => {
     if (!wallet) return
@@ -105,7 +128,12 @@ export function useRecipientInput({
   }, [wallet, adminOriginator])
 
   const [inputText, setInputText] = useState(initialTarget ? textFor(initialTarget) : '')
-  const [target, setTarget] = useState<RecipientTarget | null>(initialTarget ?? null)
+  // A paymail is never held here: it becomes a target only once the domain
+  // check says `legacy` (see `paymailTarget` below), so a link that names a
+  // paymail on a domain that cannot be paid that way arms nothing.
+  const [target, setTarget] = useState<RecipientTarget | null>(
+    initialTarget && initialTarget.kind !== 'paymail' ? initialTarget : null
+  )
   const [inlineError, setInlineError] = useState<RecipientInlineError | null>(null)
   const [selectedIdentity, setSelectedIdentity] = useState<DisplayableIdentity | null>(null)
   const [searchResults, setSearchResults] = useState<DisplayableIdentity[]>([])
@@ -125,7 +153,7 @@ export function useRecipientInput({
     (next: RecipientTarget) => {
       stopSearch()
       setInputText(textFor(next))
-      setTarget(next)
+      setTarget(next.kind === 'paymail' ? null : next)
       setSelectedIdentity(null)
       setSearchError(false)
       setInlineError(null)
@@ -143,6 +171,12 @@ export function useRecipientInput({
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
 
       const input = classifyRecipientInput(text)
+      // A complete address on another domain is no name to search for: the
+      // domain check decides it (usePaymailCheck), and the overlay is not asked.
+      if (input.kind === 'search' && foreignPaymail(text, tools.own)) {
+        stopSearch()
+        return
+      }
       switch (input.kind) {
         case 'empty':
           stopSearch()
@@ -192,7 +226,7 @@ export function useRecipientInput({
           return
       }
     },
-    [onPeerPayRequest, onPeerPayError, stopSearch]
+    [onPeerPayRequest, onPeerPayError, stopSearch, tools.own]
   )
 
   const selectIdentity = useCallback(
@@ -279,9 +313,24 @@ export function useRecipientInput({
     [onNearbySession, onPeerPayRequest, onPeerPayError, setDirectTarget]
   )
 
+  const { check: paymailCheck, retry: retryPaymailCheck } = usePaymailCheck(inputText, tools)
+  // Derived, never set from the check's callback: the check is keyed by the
+  // text on screen, so an answer for an earlier address can never arm a payee.
+  const legacyPaymail = paymailCheck.state === 'legacy' ? paymailCheck.paymail : null
+  const paymailTarget = useMemo<RecipientTarget | null>(
+    () => (legacyPaymail ? { kind: 'paymail', paymail: legacyPaymail } : null),
+    [legacyPaymail]
+  )
+
   return {
     inputText,
-    target,
+    target: target ?? paymailTarget,
+    /** The domain check for a typed `name@domain` on another domain. `idle` for anything else. */
+    paymailCheck: paymailCheck as PaymailCheck,
+    /** Ask the domain check again, without the debounce and the resolver's cached answer. */
+    retryPaymailCheck,
+    /** The resolver and legacy paymail client the check used. Pass `client` to `sendViaPaymail`. */
+    paymailTools: tools,
     inlineError,
     selectedIdentity,
     searchResults,

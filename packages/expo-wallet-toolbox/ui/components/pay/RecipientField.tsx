@@ -10,7 +10,7 @@ import React from 'react'
 import { ActivityIndicator, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import type { DisplayableIdentity } from '@bsv/sdk'
 import Animated, { FadeInDown, useReducedMotion } from 'react-native-reanimated'
-import { spacing, typography, radii, springs } from '@bsv/expo-wallet-toolbox'
+import { spacing, typography, radii, springs, paymailCheckCopyKey, type PaymailCheck } from '@bsv/expo-wallet-toolbox'
 import ContactSigil from '../wallet/ContactSigil'
 import type { RecipientInlineError, RecipientTarget } from './useRecipientInput'
 
@@ -81,6 +81,14 @@ interface RecipientFieldProps {
    * itself — this component only draws the label they ask for.
    */
   readonly recentLabel?: string
+  /**
+   * The domain check for a typed `name@domain` on another domain
+   * (`useRecipientInput().paymailCheck`). The field says it is checking, or
+   * why the address cannot be paid. A `legacy` answer is the `paymail` target.
+   */
+  readonly paymailCheck?: PaymailCheck
+  /** Shown as "Try again" when the check could not reach the domain. */
+  readonly onRetryPaymailCheck?: () => void
 }
 
 export default function RecipientField({
@@ -98,12 +106,18 @@ export default function RecipientField({
   onOpenScanner,
   assetTicker,
   statusOverride,
-  recentLabel
+  recentLabel,
+  paymailCheck,
+  onRetryPaymailCheck
 }: RecipientFieldProps) {
   const Ionicons = loadIonicons()
   const reducedMotion = useReducedMotion()
   /** An address typed while a token is selected: refused, but not erased. */
-  const addressRefused = !!assetTicker && (target?.kind === 'address' || inlineError === 'invalid_bsv_address')
+  const addressRefused =
+    !!assetTicker && (target?.kind === 'address' || target?.kind === 'paymail' || inlineError === 'invalid_bsv_address')
+  // A complete address on a domain that cannot be paid: a warning, with the reason.
+  const paymailCopyKey = !target && paymailCheck ? paymailCheckCopyKey(paymailCheck) : null
+  const paymailChecking = !target && paymailCheck?.state === 'checking'
   if (selectedIdentity) {
     const identityEntering = reducedMotion
       ? undefined
@@ -141,12 +155,15 @@ export default function RecipientField({
     ? colors.warning
     : statusOverride
       ? overrideColor
-      : inlineError
-        ? colors.error
-        : target
-          ? colors.success
-          : colors.separator
-  const borderWidth = addressRefused || statusOverride || inlineError || target ? 1 : StyleSheet.hairlineWidth
+      : paymailCopyKey
+        ? colors.warning
+        : inlineError
+          ? colors.error
+          : target
+            ? colors.success
+            : colors.separator
+  const borderWidth =
+    addressRefused || statusOverride || paymailCopyKey || inlineError || target ? 1 : StyleSheet.hairlineWidth
   return (
     <>
       <View style={[styles.inputRow, { backgroundColor: colors.backgroundSecondary, borderColor, borderWidth }]}>
@@ -192,6 +209,26 @@ export default function RecipientField({
         <View style={styles.statusRow}>
           <Ionicons name="wallet-outline" size={14} color={colors.success} />
           <Text style={[styles.statusText, { color: colors.success }]}>{t('valid_bsv_address')}</Text>
+        </View>
+      ) : target?.kind === 'paymail' ? (
+        <View style={styles.statusRow} testID="pay-recipient-paymail">
+          <Ionicons name="at-outline" size={14} color={colors.success} />
+          <Text style={[styles.statusText, { color: colors.success }]}>{t('paymail_pay_this_address')}</Text>
+        </View>
+      ) : paymailChecking ? (
+        <View style={styles.statusRow} testID="pay-recipient-paymail-checking">
+          <ActivityIndicator size="small" color={colors.textSecondary} />
+          <Text style={[styles.statusText, { color: colors.textSecondary }]}>{t('paymail_checking')}</Text>
+        </View>
+      ) : paymailCopyKey ? (
+        <View style={styles.statusRow} testID="pay-recipient-paymail-refused">
+          <Ionicons name="alert-circle-outline" size={14} color={colors.warning} />
+          <Text style={[styles.statusText, styles.flexText, { color: colors.warning }]}>{t(paymailCopyKey)}</Text>
+          {paymailCheck?.state === 'failed' && onRetryPaymailCheck && (
+            <TouchableOpacity onPress={onRetryPaymailCheck} accessibilityRole="button" hitSlop={8}>
+              <Text style={[styles.statusText, { color: colors.accent }]}>{t('paymail_try_again')}</Text>
+            </TouchableOpacity>
+          )}
         </View>
       ) : null}
       {showDropdown && (
@@ -285,6 +322,9 @@ const styles = StyleSheet.create({
   statusText: {
     ...typography.caption1,
     fontWeight: '500'
+  },
+  flexText: {
+    flex: 1
   },
 
   // Search results
