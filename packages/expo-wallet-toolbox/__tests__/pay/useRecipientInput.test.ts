@@ -361,6 +361,27 @@ describe('useRecipientInput — paymail', () => {
     expect(result.current.target).toBeNull()
   })
 
+  it('does not check the name of a picked person, even one shaped like an address', async () => {
+    const tools = makeTools(() => ok(LEGACY_CAPS))
+    const { result } = draw({ paymailTools: tools })
+    act(() =>
+      result.current.selectIdentity({
+        identityKey: KEY,
+        name: 'alice@gmail.com',
+        avatarURL: '',
+        abbreviatedKey: 'x',
+        badgeIconURL: '',
+        badgeLabel: '',
+        badgeClickURL: ''
+      })
+    )
+    expect(result.current.inputText).toBe('alice@gmail.com')
+    await pastDebounce()
+    expect(tools.resolver.discoverCapabilities).not.toHaveBeenCalled()
+    expect(result.current.paymailCheck).toEqual({ state: 'idle' })
+    expect(result.current.target).toEqual({ kind: 'handle', identityKey: KEY })
+  })
+
   it('checks a paymail named by an initial target before it arms it', async () => {
     const tools = makeTools(() => ok(LEGACY_CAPS))
     const { result } = draw({ paymailTools: tools, initialTarget: { kind: 'paymail', paymail: 'deggen@handcash.io' } })

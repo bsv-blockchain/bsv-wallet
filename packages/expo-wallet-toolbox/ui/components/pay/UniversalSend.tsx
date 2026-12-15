@@ -1032,6 +1032,31 @@ function UniversalSendInner(
    * one (Retry or Cancel). Ported from BSV Wallet's `heldKey`.
    */
   const [heldPaymails, setHeldPaymails] = useState<Record<string, string>>({})
+  /**
+   * After a Retry or Cancel from the Outgoing list: a paymail with no open row
+   * left (the payment went, or it was cancelled) is free to pay again. The
+   * rows are the truth; a read that fails keeps the hold.
+   */
+  const releaseHeldPaymail = useCallback(
+    async (paymail: string) => {
+      if (!storage) return
+      const want = paymail.toLowerCase()
+      try {
+        const open = (await getOutboxEntries(storage)).some(
+          e => isPaymailEntry(e) && e.status !== 'sent' && e.paymail.toLowerCase() === want
+        )
+        if (open) return
+      } catch {
+        return
+      }
+      setHeldPaymails(held => {
+        if (!(want in held)) return held
+        const { [want]: _released, ...rest } = held
+        return rest
+      })
+    },
+    [storage]
+  )
 
   /**
    * The legacy paymail rail (HandCash and similar). True when the payment is
@@ -1303,6 +1328,7 @@ function UniversalSendInner(
         } finally {
           setRetryingId(null)
           await loadOutbox()
+          await releaseHeldPaymail(entry.paymail)
         }
         return
       }
@@ -1336,7 +1362,18 @@ function UniversalSendInner(
         await loadOutbox()
       }
     },
-    [peerPayClient, paymailClient, storage, loadOutbox, wallet, adminOriginator, t, handleRetryError, selectedNetwork]
+    [
+      peerPayClient,
+      paymailClient,
+      storage,
+      loadOutbox,
+      wallet,
+      adminOriginator,
+      t,
+      handleRetryError,
+      selectedNetwork,
+      releaseHeldPaymail
+    ]
   )
 
   const handleCancel = useCallback(
@@ -1367,6 +1404,7 @@ function UniversalSendInner(
         } finally {
           setRetryingId(null)
           await loadOutbox()
+          await releaseHeldPaymail(entry.paymail)
         }
         return
       }
@@ -1420,7 +1458,7 @@ function UniversalSendInner(
         await loadOutbox()
       }
     },
-    [storage, wallet, adminOriginator, peerPayClient, paymailClient, handleRetry, loadOutbox, t]
+    [storage, wallet, adminOriginator, peerPayClient, paymailClient, handleRetry, loadOutbox, t, releaseHeldPaymail]
   )
 
   // Token mode: an exact bigint figure (a number would round past 2^53).
@@ -1645,14 +1683,17 @@ function UniversalSendInner(
   // must accept (sendHandle). Full closure (a recipient-signed delivery
   // receipt) is a wire-protocol change out of scope here.
   const linkHost = target?.kind === 'handle' ? target.messageBoxUrl : undefined
-  const reviewRoute =
-    target?.kind !== 'handle'
-      ? undefined
-      : directPay.canSendDirect && !asset
-        ? { icon: 'flash-outline', text: t('pay_review_route_live') }
-        : linkHost
-          ? { icon: 'mail-outline', text: t('pay_review_delivery_host'), host: linkHost }
-          : undefined
+  // A legacy paymail: the payment is theirs once their wallet accepts it (BSV Wallet's review wording).
+  const reviewRoute: { icon: string; text: string; host?: string } | undefined =
+    target?.kind === 'paymail' && !asset
+      ? { icon: 'time-outline', text: `${t('paymail_arrives')}: ${t('paymail_arrives_accepted')}` }
+      : target?.kind !== 'handle'
+        ? undefined
+        : directPay.canSendDirect && !asset
+          ? { icon: 'flash-outline', text: t('pay_review_route_live') }
+          : linkHost
+            ? { icon: 'mail-outline', text: t('pay_review_delivery_host'), host: linkHost }
+            : undefined
   const showRouteRow = !!reviewRoute
 
   return (

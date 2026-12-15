@@ -60,9 +60,16 @@ jest.mock('../../ui/resolveIdentity', () => ({
 const mockDiscover = jest.fn()
 const mockPaymailClient = { name: 'legacy-paymail-client' }
 const mockSendViaPaymail = jest.fn()
+const mockCancelPaymail = jest.fn()
 jest.mock('../../core/pay/rails/paymail', () => ({
   ...jest.requireActual('../../core/pay/rails/paymail'),
-  sendViaPaymail: (...args: unknown[]) => mockSendViaPaymail(...args)
+  sendViaPaymail: (...args: unknown[]) => mockSendViaPaymail(...args),
+  cancelPaymailPayment: (...args: unknown[]) => mockCancelPaymail(...args)
+}))
+const mockShowAlert = jest.fn()
+jest.mock('../../ui/components/ui/AlertCard', () => ({
+  ...jest.requireActual('../../ui/components/ui/AlertCard'),
+  showAlert: (...args: unknown[]) => mockShowAlert(...args)
 }))
 jest.mock('@bsv/expo-wallet-toolbox', () => ({
   ...jest.requireActual('@bsv/expo-wallet-toolbox'),
@@ -83,7 +90,7 @@ import React from 'react'
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { configureToolbox, resetToolboxConfig, ThemeProvider } from '@bsv/expo-wallet-toolbox'
-import UniversalSend from '../../ui/components/pay/UniversalSend'
+import UniversalSend, { type UniversalSendHandle } from '../../ui/components/pay/UniversalSend'
 import { PaymailSendError } from '../../core/pay/rails/paymail'
 
 const PAYMAIL = 'deggen@handcash.io'
@@ -114,12 +121,20 @@ const paymailRow = (over: Record<string, unknown> = {}) => ({
   ...over
 })
 
-const draw = () =>
-  render(
+let sendRef: React.RefObject<UniversalSendHandle | null>
+const draw = () => {
+  sendRef = React.createRef<UniversalSendHandle>()
+  return render(
     <ThemeProvider>
-      <UniversalSend onNearbySession={jest.fn()} />
+      <UniversalSend ref={sendRef} onNearbySession={jest.fn()} />
     </ThemeProvider>
   )
+}
+const pressBack = () => {
+  act(() => {
+    sendRef.current?.back()
+  })
+}
 const type = (s: ReturnType<typeof draw>, text: string) =>
   fireEvent.changeText(s.getByPlaceholderText('recipient_placeholder'), text)
 /** Past the 400 ms debounces of the check and the registry. */
@@ -152,6 +167,8 @@ describe('UniversalSend — paymail', () => {
         : { kind: 'ok', origin: `https://${domain}`, capabilities: PEERPAY_CAPS }
     )
     mockSendViaPaymail.mockReset()
+    mockCancelPaymail.mockReset()
+    mockShowAlert.mockReset()
     mockSendViaPaymail.mockResolvedValue({
       outboxId: 'pm_1',
       txid: 'ab'.repeat(32),
@@ -205,6 +222,7 @@ describe('UniversalSend — paymail', () => {
     type(s, 'Deggen@HandCash.io')
     await toReview(s)
     expect(s.getByText(PAYMAIL)).toBeTruthy()
+    expect(s.getByText('paymail_arrives: paymail_arrives_accepted')).toBeTruthy()
     fireEvent.changeText(s.getByPlaceholderText('pay_review_note_edit'), 'lunch')
     fireEvent.press(s.getByLabelText('send'))
     await waitFor(() => expect(mockSendViaPaymail).toHaveBeenCalledTimes(1))
@@ -220,7 +238,7 @@ describe('UniversalSend — paymail', () => {
     await waitFor(() => expect(s.getByText('paymail_sent_note')).toBeTruthy())
   })
 
-  it('routes a paymail on a PeerPay domain to the registry, and pays the picked key by handle', async () => {
+  it('routes a paymail on a PeerPay domain to the registry, and the picked row is a handle, not a paymail', async () => {
     mockRegistrySearch.mockResolvedValue([
       {
         identityKey: OTHER_KEY,
@@ -266,6 +284,54 @@ describe('UniversalSend — paymail', () => {
     fireEvent.press(s.getByLabelText('send'))
     await waitPastDebounce()
     expect(mockSendViaPaymail).toHaveBeenCalledTimes(1)
+  })
+
+  it('frees the paymail again once its row is cancelled from the Outgoing list', async () => {
+    mockSendViaPaymail.mockImplementationOnce(async () => {
+      rows = [paymailRow()]
+      throw new PaymailSendError('maybe_sent', 'no answer', 'no_answer')
+    })
+    mockShowAlert.mockResolvedValue('cancel_payment')
+    mockCancelPaymail.mockImplementation(async () => {
+      rows = []
+      return { aborted: true, sent: false }
+    })
+    const s = draw()
+    type(s, PAYMAIL)
+    await toReview(s)
+    fireEvent.press(s.getByLabelText('send'))
+    await waitFor(() => expect(s.getByTestId('pay-paymail-held')).toBeTruthy())
+    pressBack()
+    pressBack()
+    await waitFor(() => expect(s.getByText('cancel')).toBeTruthy())
+    fireEvent.press(s.getByText('cancel'))
+    await waitFor(() => expect(mockCancelPaymail).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(s.queryByText('cancel')).toBeNull())
+    await toReview(s)
+    expect(s.queryByTestId('pay-paymail-held')).toBeNull()
+    fireEvent.press(s.getByLabelText('send'))
+    await waitFor(() => expect(mockSendViaPaymail).toHaveBeenCalledTimes(2))
+  })
+
+  it('keeps the hold when a cancel leaves the row open', async () => {
+    mockSendViaPaymail.mockImplementationOnce(async () => {
+      rows = [paymailRow()]
+      throw new PaymailSendError('maybe_sent', 'no answer', 'no_answer')
+    })
+    mockShowAlert.mockResolvedValue('cancel_payment')
+    mockCancelPaymail.mockRejectedValue(new PaymailSendError('maybe_sent', 'kept', 'status_unavailable'))
+    const s = draw()
+    type(s, PAYMAIL)
+    await toReview(s)
+    fireEvent.press(s.getByLabelText('send'))
+    await waitFor(() => expect(s.getByTestId('pay-paymail-held')).toBeTruthy())
+    pressBack()
+    pressBack()
+    await waitFor(() => expect(s.getByText('cancel')).toBeTruthy())
+    fireEvent.press(s.getByText('cancel'))
+    await waitFor(() => expect(mockCancelPaymail).toHaveBeenCalledTimes(1))
+    await toReview(s)
+    expect(s.getByTestId('pay-paymail-held')).toBeTruthy()
   })
 
   it('reads the outbox fresh before it pays: a row written after the form opened blocks the payment', async () => {

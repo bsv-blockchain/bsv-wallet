@@ -313,7 +313,12 @@ export function useRecipientInput({
     [onNearbySession, onPeerPayRequest, onPeerPayError, setDirectTarget]
   )
 
-  const { check: paymailCheck, retry: retryPaymailCheck } = usePaymailCheck(inputText, tools)
+  // Only typed text is checked. A picked person's name (`selectIdentity`), or
+  // a key or address that already resolved, is no address to look up.
+  const { check: paymailCheck, retry: retryPaymailCheck } = usePaymailCheck(
+    target || selectedIdentity ? '' : inputText,
+    tools
+  )
   // Derived, never set from the check's callback: the check is keyed by the
   // text on screen, so an answer for an earlier address can never arm a payee.
   const legacyPaymail = paymailCheck.state === 'legacy' ? paymailCheck.paymail : null
