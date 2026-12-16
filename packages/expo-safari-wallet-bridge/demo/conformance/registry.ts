@@ -195,7 +195,7 @@ const DECLARED: Card[] = [
     id: 'conformanceGetVersion',
     title: 'getVersion',
     group: 'conformance',
-    explanation: 'Checks that the version looks like vendor-major.minor.patch and is 7 to 30 bytes.',
+    explanation: 'Checks that the version looks like vendor-major.minor.patch, with optional BRC-263 capability flags after a ~, and is 7 to 30 bytes.',
     run: conformanceGetVersion
   },
   {
