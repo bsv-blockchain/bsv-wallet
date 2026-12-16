@@ -589,7 +589,7 @@ const resources = {
       vault_err_no_key: 'No YubiKey detected.',
       vault_err_driver_unavailable: 'YubiKey support is unavailable on this device.',
       vault_err_mgmt_key_unavailable:
-        'An earlier version of this app set up this YubiKey, so it can hold only one Vault key. Use a different YubiKey for this Vault.',
+        'This YubiKey has no management key stored behind its PIN. An earlier version of this app, or another tool, set it up. It cannot take another Vault key. Use a different YubiKey.',
       vault_err_card_in_use: 'This YubiKey is already in use. Choose "Already holds a Vault key" and enter its PIN.',
       vault_err_card_is_new: 'This YubiKey still has the factory PIN. Choose "New YubiKey".',
       vault_err_card_setup_incomplete:
@@ -1871,7 +1871,7 @@ const resources = {
       vault_err_no_key: '未检测到 YubiKey。',
       vault_err_driver_unavailable: '此设备不支持 YubiKey。',
       vault_err_mgmt_key_unavailable:
-        '此 YubiKey 由本应用的早期版本设置，因此只能存放一把保险库密钥。请为此保险库改用另一把 YubiKey。',
+        '这把 YubiKey 的 PIN 码下没有存储管理密钥。它由本应用的早期版本或其他工具设置，无法再添加 Vault 密钥。请使用另一把 YubiKey。',
       vault_err_card_in_use: '这把 YubiKey 已被使用。请选择“已有保险库密钥”并输入其 PIN 码。',
       vault_err_card_is_new: '这把 YubiKey 仍是出厂 PIN 码。请选择“新 YubiKey”。',
       vault_err_card_setup_incomplete:
@@ -3133,7 +3133,7 @@ const resources = {
       vault_err_no_key: 'कोई YubiKey नहीं मिली।',
       vault_err_driver_unavailable: 'इस उपकरण पर YubiKey समर्थन उपलब्ध नहीं है।',
       vault_err_mgmt_key_unavailable:
-        'इस ऐप के पुराने संस्करण ने यह YubiKey सेट किया था, इसलिए इसमें केवल एक वॉल्ट कुंजी रह सकती है। इस वॉल्ट के लिए कोई दूसरा YubiKey इस्तेमाल करें।',
+        'इस YubiKey में इसके PIN के पीछे कोई प्रबंधन कुंजी संग्रहीत नहीं है। इसे इस ऐप के किसी पुराने संस्करण या किसी अन्य टूल ने सेट किया था। इसमें और Vault कुंजी नहीं जोड़ी जा सकती। कोई दूसरा YubiKey इस्तेमाल करें।',
       vault_err_card_in_use: 'यह YubiKey पहले से उपयोग में है। “पहले से वॉल्ट कुंजी है” चुनें और उसका PIN दर्ज करें।',
       vault_err_card_is_new: 'इस YubiKey में अब भी फ़ैक्टरी PIN है। “नया YubiKey” चुनें।',
       vault_err_card_setup_incomplete:
@@ -4451,7 +4451,7 @@ const resources = {
       vault_err_no_key: 'No se detectó ninguna YubiKey.',
       vault_err_driver_unavailable: 'La compatibilidad con YubiKey no está disponible en este dispositivo.',
       vault_err_mgmt_key_unavailable:
-        'Una versión anterior de esta app configuró esta YubiKey, por lo que solo puede contener una llave de la caja fuerte. Usa otra YubiKey para esta caja fuerte.',
+        'Esta YubiKey no tiene una clave de administración guardada tras su PIN. La configuró una versión anterior de esta app u otra herramienta. No admite otra clave de Vault. Usa otra YubiKey.',
       vault_err_card_in_use:
         'Esta YubiKey ya está en uso. Elige «Ya contiene una llave de la caja fuerte» e introduce su PIN.',
       vault_err_card_is_new: 'Esta YubiKey sigue con el PIN de fábrica. Elige «YubiKey nueva».',
@@ -5792,7 +5792,7 @@ const resources = {
       vault_err_no_key: 'Aucune YubiKey détectée.',
       vault_err_driver_unavailable: "La prise en charge de YubiKey n'est pas disponible sur cet appareil.",
       vault_err_mgmt_key_unavailable:
-        'Une version précédente de cette application a configuré cette YubiKey. Elle ne peut donc contenir qu’une seule clé du coffre. Utilisez une autre YubiKey pour ce coffre.',
+        'Cette YubiKey n’a pas de clé de gestion stockée derrière son code PIN. Une version antérieure de cette app, ou un autre outil, l’a configurée. Elle ne peut pas recevoir une autre clé Vault. Utilisez une autre YubiKey.',
       vault_err_card_in_use:
         'Cette YubiKey est déjà utilisée. Choisissez « Contient déjà une clé du coffre » et saisissez son code PIN.',
       vault_err_card_is_new: 'Cette YubiKey a encore le code PIN d’usine. Choisissez « YubiKey neuve ».',
@@ -7099,7 +7099,7 @@ const resources = {
       vault_err_no_key: 'لم يتم اكتشاف أي YubiKey.',
       vault_err_driver_unavailable: 'دعم YubiKey غير متوفر على هذا الجهاز.',
       vault_err_mgmt_key_unavailable:
-        'أعدّ إصدار سابق من هذا التطبيق مفتاح YubiKey هذا، لذلك لا يمكنه حمل أكثر من مفتاح خزنة واحد. استخدم مفتاح YubiKey مختلفًا لهذه الخزنة.',
+        'لا يحتوي هذا YubiKey على مفتاح إدارة مخزَّن خلف رمز PIN. أعدَّه إصدار سابق من هذا التطبيق أو أداة أخرى، ولا يمكنه استقبال مفتاح خزنة آخر. استخدم YubiKey آخر.',
       vault_err_card_in_use:
         'مفتاح YubiKey هذا مستخدم بالفعل. اختر «يحتوي بالفعل على مفتاح خزنة» وأدخل رمز PIN الخاص به.',
       vault_err_card_is_new: 'ما زال مفتاح YubiKey هذا يحمل رمز PIN الافتراضي من المصنع. اختر «YubiKey جديد».',
@@ -8390,7 +8390,7 @@ const resources = {
       vault_err_no_key: 'Nenhuma YubiKey detectada.',
       vault_err_driver_unavailable: 'O suporte a YubiKey não está disponível neste dispositivo.',
       vault_err_mgmt_key_unavailable:
-        'Uma versão anterior desta app configurou esta YubiKey, por isso ela só pode conter uma chave do cofre. Use outra YubiKey para este cofre.',
+        'Esta YubiKey não tem uma chave de gestão guardada atrás do PIN. Uma versão anterior desta app, ou outra ferramenta, configurou-a. Não aceita outra chave do Vault. Use outra YubiKey.',
       vault_err_card_in_use:
         'Esta YubiKey já está em uso. Escolha «Já contém uma chave do cofre» e introduza o respetivo PIN.',
       vault_err_card_is_new: 'Esta YubiKey ainda tem o PIN de fábrica. Escolha «YubiKey nova».',
@@ -9708,7 +9708,7 @@ const resources = {
       vault_err_no_key: 'কোনো YubiKey শনাক্ত হয়নি।',
       vault_err_driver_unavailable: 'এই ডিভাইসে YubiKey সমর্থন উপলব্ধ নেই।',
       vault_err_mgmt_key_unavailable:
-        'এই অ্যাপের একটি আগের সংস্করণ এই YubiKey সেট করেছিল, তাই এতে কেবল একটি ভল্ট কী থাকতে পারে। এই ভল্টের জন্য অন্য একটি YubiKey ব্যবহার করুন।',
+        'এই YubiKey-এর PIN-এর পিছনে কোনো ম্যানেজমেন্ট কী সংরক্ষিত নেই। এই অ্যাপের একটি পুরোনো সংস্করণ বা অন্য কোনো টুল এটি সেট আপ করেছে। এতে আর কোনো Vault কী যোগ করা যাবে না। অন্য একটি YubiKey ব্যবহার করুন।',
       vault_err_card_in_use: 'এই YubiKey আগে থেকেই ব্যবহার হচ্ছে। “আগে থেকেই ভল্ট কী আছে” বাছুন এবং এর PIN দিন।',
       vault_err_card_is_new: 'এই YubiKey-এ এখনও ফ্যাক্টরি PIN আছে। “নতুন YubiKey” বাছুন।',
       vault_err_card_setup_incomplete:
@@ -11020,7 +11020,7 @@ const resources = {
       vault_err_no_key: 'YubiKey не обнаружен.',
       vault_err_driver_unavailable: 'Поддержка YubiKey недоступна на этом устройстве.',
       vault_err_mgmt_key_unavailable:
-        'Этот YubiKey настроила более ранняя версия приложения, поэтому на нём может храниться только один ключ хранилища. Для этого хранилища используйте другой YubiKey.',
+        'На этом YubiKey нет ключа управления, сохранённого под PIN-кодом. Его настроила ранняя версия этого приложения или другой инструмент. Добавить ещё один ключ Vault нельзя. Используйте другой YubiKey.',
       vault_err_card_in_use:
         'Этот YubiKey уже используется. Выберите «Уже содержит ключ хранилища» и введите его PIN-код.',
       vault_err_card_is_new: 'У этого YubiKey всё ещё заводской PIN-код. Выберите «Новый YubiKey».',
@@ -12346,7 +12346,7 @@ const resources = {
       vault_err_no_key: 'YubiKey tidak terdeteksi.',
       vault_err_driver_unavailable: 'Dukungan YubiKey tidak tersedia di perangkat ini.',
       vault_err_mgmt_key_unavailable:
-        'YubiKey ini disiapkan oleh aplikasi versi lama, sehingga hanya bisa berisi satu kunci brankas. Gunakan YubiKey lain untuk brankas ini.',
+        'YubiKey ini tidak menyimpan kunci manajemen di balik PIN-nya. Versi lama aplikasi ini, atau alat lain, yang menyiapkannya. Kunci ini tidak bisa menampung kunci Vault lain. Gunakan YubiKey lain.',
       vault_err_card_in_use: 'YubiKey ini sudah dipakai. Pilih “Sudah berisi kunci brankas” dan masukkan PIN-nya.',
       vault_err_card_is_new: 'YubiKey ini masih memakai PIN pabrik. Pilih “YubiKey baru”.',
       vault_err_card_setup_incomplete:
@@ -13671,7 +13671,7 @@ const resources = {
       vault_err_no_key: 'YubiKey が検出されませんでした。',
       vault_err_driver_unavailable: 'このデバイスでは YubiKey がサポートされていません。',
       vault_err_mgmt_key_unavailable:
-        'このアプリの以前のバージョンでこの YubiKey を設定したため、保管庫の鍵は 1 本しか入れられません。この保管庫には別の YubiKey を使ってください。',
+        'この YubiKey には、PIN で保護された管理キーが保存されていません。このアプリの以前のバージョンか別のツールで設定されたため、Vault キーをこれ以上追加できません。別の YubiKey を使ってください。',
       vault_err_card_in_use:
         'この YubiKey はすでに使用中です。「保管庫の鍵が入っています」を選び、その PIN を入力してください。',
       vault_err_card_is_new: 'この YubiKey は工場出荷時の PIN のままです。「新しい YubiKey」を選んでください。',
@@ -15002,7 +15002,7 @@ const resources = {
       vault_err_no_key: 'Nie wykryto YubiKey.',
       vault_err_driver_unavailable: 'Obsługa YubiKey jest niedostępna na tym urządzeniu.',
       vault_err_mgmt_key_unavailable:
-        'Ten YubiKey skonfigurowała wcześniejsza wersja aplikacji, więc może on zawierać tylko jeden klucz sejfu. Użyj innego YubiKey dla tego sejfu.',
+        'Ten YubiKey nie ma klucza zarządzania zapisanego za PIN-em. Skonfigurowała go wcześniejsza wersja tej aplikacji lub inne narzędzie. Nie przyjmie kolejnego klucza Vault. Użyj innego YubiKey.',
       vault_err_card_in_use: 'Ten YubiKey jest już używany. Wybierz „Zawiera już klucz sejfu” i wpisz jego PIN.',
       vault_err_card_is_new: 'Ten YubiKey ma nadal fabryczny PIN. Wybierz „Nowy YubiKey”.',
       vault_err_card_setup_incomplete:
@@ -16361,7 +16361,7 @@ const resources = {
       vault_err_no_key: 'Kein YubiKey erkannt.',
       vault_err_driver_unavailable: 'YubiKey-Unterstützung ist auf diesem Gerät nicht verfügbar.',
       vault_err_mgmt_key_unavailable:
-        'Eine frühere Version dieser App hat diesen YubiKey eingerichtet, deshalb kann er nur einen Tresor-Schlüssel aufnehmen. Nimm für diesen Tresor einen anderen YubiKey.',
+        'Auf diesem YubiKey ist kein Verwaltungsschlüssel hinter der PIN gespeichert. Eine frühere Version dieser App oder ein anderes Werkzeug hat ihn eingerichtet. Er kann keinen weiteren Tresor-Schlüssel aufnehmen. Nutze einen anderen YubiKey.',
       vault_err_card_in_use:
         'Dieser YubiKey ist schon in Benutzung. Wähle „Enthält schon einen Tresor-Schlüssel“ und gib seine PIN ein.',
       vault_err_card_is_new: 'Dieser YubiKey hat noch die Werks-PIN. Wähle „Neuer YubiKey“.',
@@ -17677,7 +17677,7 @@ const resources = {
       vault_err_no_key: 'Enginn YubiKey fannst.',
       vault_err_driver_unavailable: 'YubiKey er ekki studdur á þessu tæki.',
       vault_err_mgmt_key_unavailable:
-        'Eldri útgáfa þessa forrits setti upp þennan YubiKey, því getur hann aðeins geymt einn lykil öryggishólfsins. Notaðu annan YubiKey fyrir þetta öryggishólf.',
+        'Á þessum YubiKey er enginn stjórnlykill geymdur á bak við PIN-ið. Eldri útgáfa þessa forrits, eða annað tól, setti hann upp. Hann getur ekki tekið við öðrum lykli öryggishólfsins. Notaðu annan YubiKey.',
       vault_err_card_in_use:
         'Þessi YubiKey er þegar í notkun. Veldu „Geymir þegar lykil öryggishólfsins“ og sláðu inn PIN hans.',
       vault_err_card_is_new: 'Þessi YubiKey er enn með PIN frá verksmiðju. Veldu „Nýr YubiKey“.',

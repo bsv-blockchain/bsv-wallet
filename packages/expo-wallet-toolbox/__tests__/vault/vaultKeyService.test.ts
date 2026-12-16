@@ -431,8 +431,8 @@ describe('enrollKey', () => {
     const pin2 = jest.spyOn(mock, 'changePin')
     const puk2 = jest.spyOn(mock, 'changePuk')
     const generate2 = jest.spyOn(mock, 'generateVaultKey')
-    // Factory PIN, but a changed management key: not a new YubiKey.
-    await expect(enrollKey(args())).rejects.toMatchObject({ code: 'card-in-use' })
+    // Factory PIN, but a changed management key: personalised by another tool.
+    await expect(enrollKey(args())).rejects.toMatchObject({ code: 'mgmt-key-custom' })
     expect(pin2).not.toHaveBeenCalled()
     expect(puk2).not.toHaveBeenCalled()
     expect(generate2).not.toHaveBeenCalled()
@@ -886,8 +886,9 @@ describe('enrollKey', () => {
     const pinSpy = jest.spyOn(mock, 'changePin')
     const pukSpy = jest.spyOn(mock, 'changePuk')
     // First-time setup would change the PIN, PUK and management key under
-    // someone else's keys, so it is refused, as master did.
-    await expect(enrollKey(args())).rejects.toMatchObject({ code: 'card-in-use' })
+    // someone else's keys, so it is refused as master did, with the code that
+    // opens the wizard's Replace/Reset page.
+    await expect(enrollKey(args())).rejects.toMatchObject({ code: 'slot-occupied' })
     expect(verify).not.toHaveBeenCalled()
     expect(genSpy).not.toHaveBeenCalled()
     expect(pinSpy).not.toHaveBeenCalled()

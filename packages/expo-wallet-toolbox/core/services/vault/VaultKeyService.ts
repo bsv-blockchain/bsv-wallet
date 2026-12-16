@@ -574,18 +574,25 @@ export async function enrollKey(args: {
       // would spend a retry on a card that guards funds.
       const fresh = pinChange !== null
       if (fresh) {
-        if (!pinDefault || managementKey !== 'default') {
+        if (!pinDefault) {
+          // The card has its own PIN: it is in use. Ask for that PIN instead.
           throw withSerial(
             new VaultError('card-in-use', 'This YubiKey already has its own PIN; enter that PIN'),
             info.serial
           )
         }
+        if (managementKey !== 'default') {
+          // Factory PIN but a changed management key: personalised by another
+          // tool. Neither path can use it; a reset or another YubiKey can.
+          throw withSerial(new VaultError('mgmt-key-custom', 'Default management key rejected'), info.serial)
+        }
         // Factory credentials but keys in retired slots: someone else's keys
         // on an unsecured card. First-time setup would change the PIN, the PUK
-        // and the management key under them, so refuse as master did.
+        // and the management key under them, so refuse as master did, with the
+        // code that leads to the Replace/Reset page and its chain check.
         if (occupied.size > 0 && args.replaceOccupiedVaultSlot !== true) {
           throw withSerial(
-            new VaultError('card-in-use', 'This YubiKey already holds keys in its retired PIV slots'),
+            new VaultError('slot-occupied', 'This YubiKey already holds keys in its retired PIV slots'),
             info.serial
           )
         }

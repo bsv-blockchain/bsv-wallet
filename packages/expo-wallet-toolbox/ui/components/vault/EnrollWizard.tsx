@@ -465,6 +465,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
   /** Everything the key step gathered: the chosen PIN, its confirmation, the
    * generated recovery code and its acknowledgement, and the fresh record. */
   const clearKeyInputs = () => {
+    setCardInUse(false)
     setNewPin('')
     setConfirmPin('')
     setNewPuk('')

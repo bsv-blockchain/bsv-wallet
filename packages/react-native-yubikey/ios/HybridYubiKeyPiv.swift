@@ -779,10 +779,13 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
     return out
   }
 
-  /// 0x5FFF00 contents with flag 0x02 ORed into tag 0x81, other tags kept. An
-  /// absent or unparsable object becomes `80 03 81 01 02`.
+  /// 0x5FFF00 contents with flag 0x02 ORed into tag 0x81. Tag 0x82 (a
+  /// PIN-derived key's salt) is dropped: ykman treats a stored key and a
+  /// derived key as exclusive, and Android drops it too. Other tags are kept.
+  /// An absent or unparsable object becomes `80 03 81 01 02`.
   private static func pivmanDataWithProtectedFlag(_ existing: Data?) -> Data {
     var children = existing.flatMap { tlvChildren($0, outer: 0x80) } ?? []
+    children.removeAll { $0.tag == 0x82 }
     if let idx = children.firstIndex(where: { $0.tag == 0x81 }), !children[idx].value.isEmpty {
       var value = children[idx].value
       value[value.startIndex] |= 0x02
