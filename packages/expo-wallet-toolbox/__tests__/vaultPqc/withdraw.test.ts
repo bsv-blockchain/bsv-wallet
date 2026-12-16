@@ -837,7 +837,7 @@ describe('R1Comb isolation', () => {
 
 describe('resolveHeldVaultPqcWithdrawal', () => {
   /** A held withdrawal row as listActions reports it, spending the deposit at `txid`. */
-  const heldRow = (txid: string, extra: Record<string, unknown>) => ({
+  const heldRow = (txid: string, extra: { status: string } & Record<string, unknown>) => ({
     reference: 'held-ref',
     labels: ['vault', 'vault-withdraw', 'vault-pqc'],
     inputs: [

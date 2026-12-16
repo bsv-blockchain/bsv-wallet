@@ -31,6 +31,8 @@ const ALL_CODES: VaultErrorCode[] = [
   'mgmt-key-custom',
   'attestation-invalid',
   'slot-occupied',
+  'slot-invalid',
+  'no-free-vault-slot',
   'enrollment-partial',
   'template-invalid',
   'serial-mismatch',
@@ -80,11 +82,11 @@ describe('vaultErrorCopy', () => {
   test('every code resolves to a vault_err_* key, never the generic fallback', () => {
     for (const code of ALL_CODES) {
       const params = {
-        nickname: 'Desk · …0001',
-        names: 'Desk · …0001, Safe · …0002',
-        otherNames: 'Safe · …0002',
-        tappedName: 'Safe · …0002',
-        chosenName: 'Desk · …0001',
+        nickname: 'Desk · 12 340 001',
+        names: 'Desk · 12 340 001, Safe · 12 340 002',
+        otherNames: 'Safe · 12 340 002',
+        tappedName: 'Safe · 12 340 002',
+        chosenName: 'Desk · 12 340 001',
         reachable: '40,000 satoshis',
         total: '100,000 satoshis',
         count: 2
@@ -146,14 +148,14 @@ describe('vaultErrorCopy', () => {
   })
 
   test('serial-mismatch names the tapped and chosen keys when both are known', () => {
-    expect(vaultErrorCopy('serial-mismatch', { tappedName: 'Safe · …0002', chosenName: 'Desk · …0001' })).toBe(
-      'vault_err_serial_mismatch_chosen:{"tappedName":"Safe · …0002","chosenName":"Desk · …0001"}'
+    expect(vaultErrorCopy('serial-mismatch', { tappedName: 'Safe · 12 340 002', chosenName: 'Desk · 12 340 001' })).toBe(
+      'vault_err_serial_mismatch_chosen:{"tappedName":"Safe · 12 340 002","chosenName":"Desk · 12 340 001"}'
     )
   })
 
   test('serial-mismatch lists the vault keys when only their names are known', () => {
-    expect(vaultErrorCopy('serial-mismatch', { names: 'Desk · …0001, Safe · …0002' })).toBe(
-      'vault_err_serial_mismatch:{"names":"Desk · …0001, Safe · …0002"}'
+    expect(vaultErrorCopy('serial-mismatch', { names: 'Desk · 12 340 001, Safe · 12 340 002' })).toBe(
+      'vault_err_serial_mismatch:{"names":"Desk · 12 340 001, Safe · 12 340 002"}'
     )
   })
 
@@ -171,20 +173,20 @@ describe('vaultErrorCopy', () => {
   test('key-cannot-cover needs all four params, else falls back to amount-exceeds-balance', () => {
     expect(
       vaultErrorCopy('key-cannot-cover', {
-        nickname: 'Desk · …0001',
+        nickname: 'Desk · 12 340 001',
         reachable: '40,000 satoshis',
         total: '100,000 satoshis',
-        otherNames: 'Safe · …0002'
+        otherNames: 'Safe · 12 340 002'
       })
     ).toBe(
-      'vault_err_key_cannot_cover:{"nickname":"Desk · …0001","reachable":"40,000 satoshis","total":"100,000 satoshis","otherNames":"Safe · …0002"}'
+      'vault_err_key_cannot_cover:{"nickname":"Desk · 12 340 001","reachable":"40,000 satoshis","total":"100,000 satoshis","otherNames":"Safe · 12 340 002"}'
     )
-    expect(vaultErrorCopy('key-cannot-cover', { nickname: 'Desk · …0001' })).toBe('vault_err_amount_exceeds_balance')
+    expect(vaultErrorCopy('key-cannot-cover', { nickname: 'Desk · 12 340 001' })).toBe('vault_err_amount_exceeds_balance')
   })
 
   test('key-not-committed needs the nickname', () => {
-    expect(vaultErrorCopy('key-not-committed', { nickname: 'Desk · …0001' })).toBe(
-      'vault_err_key_not_committed:{"nickname":"Desk · …0001"}'
+    expect(vaultErrorCopy('key-not-committed', { nickname: 'Desk · 12 340 001' })).toBe(
+      'vault_err_key_not_committed:{"nickname":"Desk · 12 340 001"}'
     )
     expect(vaultErrorCopy('key-not-committed')).toBe('vault_err_generic')
   })

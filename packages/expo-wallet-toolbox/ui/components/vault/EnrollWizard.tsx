@@ -61,7 +61,7 @@ import PressableScale from '../ui/PressableScale'
 import { showAlert } from '../ui/AlertCard'
 import { showToast } from '../ui/Toast'
 import { vaultErrorCopy } from './vaultErrorCopy'
-import { vaultKeyLabel } from './KeyChooser'
+import { formatVaultSerial, vaultKeyLabel } from './KeyChooser'
 import {
   useTheme,
   useWallet,
@@ -185,6 +185,7 @@ function duplicateSerial(err: VaultError | undefined): string | undefined {
  */
 const RESETTABLE: ReadonlySet<VaultErrorCode> = new Set<VaultErrorCode>([
   'mgmt-key-custom',
+  'card-setup-incomplete',
   'slot-occupied',
   'pin-invalid',
   'puk-invalid',
@@ -207,7 +208,10 @@ const RESETTABLE: ReadonlySet<VaultErrorCode> = new Set<VaultErrorCode>([
  */
 const NEVER_RESETTABLE: ReadonlySet<VaultErrorCode> = new Set<VaultErrorCode>([
   'key-already-enrolled',
-  'attestation-invalid'
+  'attestation-invalid',
+  // An earlier app version set this card up: it holds a live Vault key that a
+  // reset would destroy. The remedy is a different YubiKey, never a reset.
+  'mgmt-key-unavailable'
 ])
 
 /**
@@ -239,7 +243,9 @@ const NEVER_RESETTABLE: ReadonlySet<VaultErrorCode> = new Set<VaultErrorCode>([
  */
 const MUST_USE_DIFFERENT: ReadonlySet<VaultErrorCode> = new Set<VaultErrorCode>([
   'pin-invalid',
+  'card-setup-incomplete',
   'mgmt-key-custom',
+  'mgmt-key-unavailable',
   'attestation-invalid',
   'pin-locked'
 ])
@@ -384,8 +390,12 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
   const [pending, setPending] = useState<VaultKeyRecord[]>([])
   const [recoverableDrafts, setRecoverableDrafts] = useState<VaultEnrollmentDraftEntry[]>([])
   const [blockedDrafts, setBlockedDrafts] = useState<(VaultEnrollmentDraftEntry | VaultEnrollmentQuarantine)[]>([])
-  /** The PIN the user chose for this key. The factory PIN is supplied to the
-   * service below the UI, never typed. */
+  /** False: a new YubiKey, whose factory PIN the service gets below the UI.
+   * True: a YubiKey that already holds a Vault key. It keeps its one shared
+   * PIN and PUK, and `newPin` is then the PIN it already has. */
+  const [cardInUse, setCardInUse] = useState(false)
+  /** The PIN the user chose for a new key, or the existing PIN of a YubiKey
+   * already in use. The factory PIN is never typed. */
   const [newPin, setNewPin] = useState('')
   const [confirmPin, setConfirmPin] = useState('')
   /** The generated recovery code for this key. Created when the PUK page is
@@ -455,6 +465,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
   /** Everything the key step gathered: the chosen PIN, its confirmation, the
    * generated recovery code and its acknowledgement, and the fresh record. */
   const clearKeyInputs = () => {
+    setCardInUse(false)
     setNewPin('')
     setConfirmPin('')
     setNewPuk('')
@@ -617,7 +628,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
             title: t('vault_resume_draft_confirm_title'),
             message: t('vault_resume_draft_confirm_body', {
               nickname: entry.record.nickname,
-              tail: entry.record.serial.slice(-4)
+              serial: formatVaultSerial(entry.record.serial)
             }),
             buttons: [
               { text: t('vault_resume_draft_confirm_use'), key: 'use' },
@@ -803,8 +814,10 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
           // authenticates the factory management key before any mutation. So
           // the factory PIN and PUK are ours to supply; making the user type
           // '123456' was ceremony, not security.
-          getPin: async () => DEFAULT_PIV_PIN,
-          requestPinChange: async () => ({ oldPin: DEFAULT_PIV_PIN, newPin }),
+          // A YubiKey in use: its existing PIN, unchanged. The service checks
+          // the card agrees (no factory PIN) before it sends the PIN.
+          getPin: async () => (cardInUse ? newPin : DEFAULT_PIV_PIN),
+          ...(cardInUse ? {} : { requestPinChange: async () => ({ oldPin: DEFAULT_PIV_PIN, newPin }) }),
           requestPukChange: async () => ({ oldPuk: DEFAULT_PIV_PUK, newPuk }),
           // Localised iOS NFC sheet text for this tap (enrollKey forwards it to
           // withKeySession → driver.start). Omitting it would fall back to the
@@ -831,7 +844,24 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
         // Everything gathered stays, and the page that starts the tap is the
         // recovery-code one, so Continue can simply be pressed again.
         if (err?.code === 'user-cancelled') {
-          setSub('puk')
+          setSub(cardInUse ? 'pin' : 'puk')
+          return
+        }
+        // The card disagrees with the user's "new or in use" answer. Nothing
+        // was sent to it, so go back to the PIN page with the answer to change.
+        if (err?.code === 'card-in-use' || err?.code === 'card-is-new') {
+          setNewPin('')
+          setConfirmPin('')
+          setPinError(vaultErrorCopy(err.code))
+          setSub('pin')
+          return
+        }
+        // A YubiKey in use: the user typed this PIN, so a wrong one is a typo.
+        // Back to the PIN page with the attempts left, not the reset page.
+        if (cardInUse && err?.code === 'pin-invalid') {
+          setNewPin('')
+          setPinError(vaultErrorCopy('pin-invalid', { count: err.retriesLeft }))
+          setSub('pin')
           return
         }
         if (replaceOccupiedVaultSlot && err?.code === 'chain-check-required') {
@@ -861,7 +891,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
           // identifies the card. Without even a serial the copy degrades to the
           // generic line inside vaultErrorCopy.
           copy = vaultErrorCopy(err.code, {
-            nickname: dupPending?.nickname ?? dupEnrolled?.nickname ?? (tapped ? `…${tapped.slice(-4)}` : undefined)
+            nickname: dupPending?.nickname ?? dupEnrolled?.nickname ?? (tapped ? formatVaultSerial(tapped) : undefined)
           })
         } else if (err?.code === 'pin-locked') {
           // Enrolment-specific: there is no "use another of your vault keys"
@@ -915,6 +945,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
       k,
       metaKeys,
       pending,
+      cardInUse,
       newPin,
       newPuk,
       onCancel,
@@ -1334,12 +1365,23 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
       const advance = () => {
         if (!pivAck || busy || !pinChosen) return
         setPinError(null)
+        // A YubiKey in use keeps its PIN and PUK: nothing to confirm or record.
+        if (cardInUse) return void runTap()
         setSub('confirm')
+      }
+      const chooseKind = (inUse: boolean) => {
+        if (inUse === cardInUse) return
+        setCardInUse(inUse)
+        setNewPin('')
+        setConfirmPin('')
+        setPinError(null)
       }
       // The one refusal a disabled Continue cannot account for by itself: six
       // well-formed digits, refused anyway. Said while it is typed, because
       // there is no longer a press for it to be said on.
-      const problem = pinError ?? (newPin === DEFAULT_PIV_PIN ? t('vault_pin_not_default') : null)
+      const problem =
+        pinError ??
+        (newPin === DEFAULT_PIV_PIN ? t(cardInUse ? 'vault_pin_existing_not_default' : 'vault_pin_not_default') : null)
       return (
         <KeyboardPage>
           <Text style={[styles.h1, { color: colors.textPrimary }]}>{t('vault_key_step_title', { k })}</Text>
@@ -1347,11 +1389,29 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
           <BalancedText style={[styles.p, { color: colors.textSecondary }]}>{t('vault_key_step_replace')}</BalancedText>
           {mode === 'add-key' && pivAcknowledgement}
 
-          <Text style={[styles.label, { color: colors.textPrimary }]}>{t('vault_pin_choose_title')}</Text>
-          <Text style={[styles.hint, { color: colors.textSecondary }]}>{t('vault_pin_choose_sub')}</Text>
+          <Text style={[styles.label, { color: colors.textPrimary }]}>{t('vault_card_kind_label')}</Text>
+          <ActionButton
+            label={t('vault_card_new')}
+            variant={cardInUse ? 'outline' : undefined}
+            enabled={!busy}
+            onPress={() => chooseKind(false)}
+          />
+          <ActionButton
+            label={t('vault_card_in_use')}
+            variant={cardInUse ? undefined : 'outline'}
+            enabled={!busy}
+            onPress={() => chooseKind(true)}
+          />
+
+          <Text style={[styles.label, { color: colors.textPrimary }]}>
+            {t(cardInUse ? 'vault_pin_existing_title' : 'vault_pin_choose_title')}
+          </Text>
+          <Text style={[styles.hint, { color: colors.textSecondary }]}>
+            {t(cardInUse ? 'vault_pin_existing_sub' : 'vault_pin_choose_sub')}
+          </Text>
           <TextInput
             ref={pinInputRef}
-            accessibilityLabel={t('vault_pin_choose_title')}
+            accessibilityLabel={t(cardInUse ? 'vault_pin_existing_title' : 'vault_pin_choose_title')}
             style={[styles.pin, { color: colors.textPrimary, backgroundColor: colors.backgroundSecondary }]}
             value={newPin}
             onChangeText={text => {
@@ -1437,7 +1497,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
           {recoverableDrafts.map(entry => (
             <ActionButton
               key={entry.record.serial}
-              label={`${t('vault_enrollment_resume')} · …${entry.record.serial.slice(-4)}`}
+              label={`${t('vault_enrollment_resume')} · ${formatVaultSerial(entry.record.serial)}`}
               variant="outline"
               enabled={pivAck && pinOk && !busy}
               onPress={() => void resumeDraft(entry)}
@@ -1574,7 +1634,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
           <TriangleAlert size={48} color={colors.warning} style={styles.hero} />
           <Text style={[styles.h1, { color: colors.textPrimary }]}>{t('vault_reset_title')}</Text>
           <BalancedText style={[styles.p, { color: colors.textSecondary }]}>
-            {resetSerial ? `…${resetSerial.slice(-4)}` : ''}
+            {resetSerial ? formatVaultSerial(resetSerial) : ''}
           </BalancedText>
           <BalancedText style={[styles.p, { color: colors.textSecondary }]}>{t('vault_reset_body')}</BalancedText>
           <PressableScale
@@ -1629,7 +1689,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
                 {t('vault_enrollment_resume_pin_hint')}
               </Text>
               <ActionButton
-                label={`${t('vault_enrollment_resume')} · …${resumableDraft.record.serial.slice(-4)}`}
+                label={`${t('vault_enrollment_resume')} · ${formatVaultSerial(resumableDraft.record.serial)}`}
                 variant="outline"
                 enabled={pinOk && !resetting}
                 onPress={() => void resumeDraft(resumableDraft)}

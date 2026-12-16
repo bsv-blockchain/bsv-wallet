@@ -241,7 +241,7 @@ describe('scanVaultPqc', () => {
     ])
     expect(w.localVaultPqcOutpoints()).toEqual([`${a.txid}.0`, `${b.txid}.0`].sort())
     expect(internalize).toHaveBeenCalledTimes(2)
-    const [args, originator] = internalize.mock.calls[0] as [any, string]
+    const [args, originator] = internalize.mock.calls[0] as unknown as [any, string]
     expect(originator).toBe(ADMIN)
     expect(args.seekPermission).toBe(false)
     expect(args.labels).toEqual(['vault', 'vault-pqc'])

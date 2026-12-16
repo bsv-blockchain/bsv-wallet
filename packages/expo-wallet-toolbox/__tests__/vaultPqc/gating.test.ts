@@ -56,8 +56,8 @@ const IDENTITY = '02' + 'ab'.repeat(32)
 const SCOPE = { identityKey: IDENTITY, chain: 'main' as const, profileIndex: 0 }
 const w: any = {}
 const KEYS = [
-  { serial: 'A', nickname: 'a' },
-  { serial: 'B', nickname: 'b' }
+  { serial: 'A', nickname: 'a', overwriteSlot2: false },
+  { serial: 'B', nickname: 'b', overwriteSlot2: false }
 ]
 const META = {
   v: 1 as const,

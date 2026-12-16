@@ -262,9 +262,28 @@ open class HybridYubiKeyPivSpec_cxx {
   }
   
   @inline(__always)
-  public final func preflightDedicatedPiv(expectedSerial: std.string, allowOccupiedVaultSlot: Bool) -> bridge.Result_std__shared_ptr_Promise_std__string___ {
+  public final func preflightDedicatedPiv(expectedSerial: std.string, allowOccupiedVaultSlot: Bool, slot: bridge.std__optional_std__variant_nitro__NullType__double__) -> bridge.Result_std__shared_ptr_Promise_std__string___ {
     do {
-      let __result = try self.__implementation.preflightDedicatedPiv(expectedSerial: String(expectedSerial), allowOccupiedVaultSlot: allowOccupiedVaultSlot)
+      let __result = try self.__implementation.preflightDedicatedPiv(expectedSerial: String(expectedSerial), allowOccupiedVaultSlot: allowOccupiedVaultSlot, slot: { () -> Variant_NullType_Double? in
+        if bridge.has_value_std__optional_std__variant_nitro__NullType__double__(slot) {
+          let __unwrapped = bridge.get_std__optional_std__variant_nitro__NullType__double__(slot)
+          return { () -> Variant_NullType_Double in
+            let __variant = bridge.std__variant_nitro__NullType__double_(__unwrapped)
+            switch __variant.index() {
+              case 0:
+                let __actual = __variant.get_0()
+                return .first(NullType.null)
+              case 1:
+                let __actual = __variant.get_1()
+                return .second(__actual)
+              default:
+                fatalError("Variant can never have index \(__variant.index())!")
+            }
+          }()
+        } else {
+          return nil
+        }
+      }())
       let __resultCpp = { () -> bridge.std__shared_ptr_Promise_std__string__ in
         let __promise = bridge.create_std__shared_ptr_Promise_std__string__()
         let __promiseHolder = bridge.wrap_std__shared_ptr_Promise_std__string__(__promise)
@@ -281,9 +300,47 @@ open class HybridYubiKeyPivSpec_cxx {
   }
   
   @inline(__always)
-  public final func generateVaultKey(expectedSerial: std.string) -> bridge.Result_std__shared_ptr_Promise_std__string___ {
+  public final func generateVaultKey(expectedSerial: std.string, slot: bridge.std__optional_std__variant_nitro__NullType__double__, replaceOccupied: Bool, pin: bridge.std__optional_std__variant_nitro__NullType__std__string__) -> bridge.Result_std__shared_ptr_Promise_std__string___ {
     do {
-      let __result = try self.__implementation.generateVaultKey(expectedSerial: String(expectedSerial))
+      let __result = try self.__implementation.generateVaultKey(expectedSerial: String(expectedSerial), slot: { () -> Variant_NullType_Double? in
+        if bridge.has_value_std__optional_std__variant_nitro__NullType__double__(slot) {
+          let __unwrapped = bridge.get_std__optional_std__variant_nitro__NullType__double__(slot)
+          return { () -> Variant_NullType_Double in
+            let __variant = bridge.std__variant_nitro__NullType__double_(__unwrapped)
+            switch __variant.index() {
+              case 0:
+                let __actual = __variant.get_0()
+                return .first(NullType.null)
+              case 1:
+                let __actual = __variant.get_1()
+                return .second(__actual)
+              default:
+                fatalError("Variant can never have index \(__variant.index())!")
+            }
+          }()
+        } else {
+          return nil
+        }
+      }(), replaceOccupied: replaceOccupied, pin: { () -> Variant_NullType_String? in
+        if bridge.has_value_std__optional_std__variant_nitro__NullType__std__string__(pin) {
+          let __unwrapped = bridge.get_std__optional_std__variant_nitro__NullType__std__string__(pin)
+          return { () -> Variant_NullType_String in
+            let __variant = bridge.std__variant_nitro__NullType__std__string_(__unwrapped)
+            switch __variant.index() {
+              case 0:
+                let __actual = __variant.get_0()
+                return .first(NullType.null)
+              case 1:
+                let __actual = __variant.get_1()
+                return .second(String(__actual))
+              default:
+                fatalError("Variant can never have index \(__variant.index())!")
+            }
+          }()
+        } else {
+          return nil
+        }
+      }())
       let __resultCpp = { () -> bridge.std__shared_ptr_Promise_std__string__ in
         let __promise = bridge.create_std__shared_ptr_Promise_std__string__()
         let __promiseHolder = bridge.wrap_std__shared_ptr_Promise_std__string__(__promise)
@@ -300,9 +357,9 @@ open class HybridYubiKeyPivSpec_cxx {
   }
   
   @inline(__always)
-  public final func protectManagementKey(expectedSerial: std.string) -> bridge.Result_std__shared_ptr_Promise_std__string___ {
+  public final func protectManagementKey(expectedSerial: std.string, pin: std.string) -> bridge.Result_std__shared_ptr_Promise_std__string___ {
     do {
-      let __result = try self.__implementation.protectManagementKey(expectedSerial: String(expectedSerial))
+      let __result = try self.__implementation.protectManagementKey(expectedSerial: String(expectedSerial), pin: String(pin))
       let __resultCpp = { () -> bridge.std__shared_ptr_Promise_std__string__ in
         let __promise = bridge.create_std__shared_ptr_Promise_std__string__()
         let __promiseHolder = bridge.wrap_std__shared_ptr_Promise_std__string__(__promise)
@@ -319,9 +376,28 @@ open class HybridYubiKeyPivSpec_cxx {
   }
   
   @inline(__always)
-  public final func readVaultPublicKey(expectedSerial: std.string) -> bridge.Result_std__shared_ptr_Promise_std__string___ {
+  public final func readVaultPublicKey(expectedSerial: std.string, slot: bridge.std__optional_std__variant_nitro__NullType__double__) -> bridge.Result_std__shared_ptr_Promise_std__string___ {
     do {
-      let __result = try self.__implementation.readVaultPublicKey(expectedSerial: String(expectedSerial))
+      let __result = try self.__implementation.readVaultPublicKey(expectedSerial: String(expectedSerial), slot: { () -> Variant_NullType_Double? in
+        if bridge.has_value_std__optional_std__variant_nitro__NullType__double__(slot) {
+          let __unwrapped = bridge.get_std__optional_std__variant_nitro__NullType__double__(slot)
+          return { () -> Variant_NullType_Double in
+            let __variant = bridge.std__variant_nitro__NullType__double_(__unwrapped)
+            switch __variant.index() {
+              case 0:
+                let __actual = __variant.get_0()
+                return .first(NullType.null)
+              case 1:
+                let __actual = __variant.get_1()
+                return .second(__actual)
+              default:
+                fatalError("Variant can never have index \(__variant.index())!")
+            }
+          }()
+        } else {
+          return nil
+        }
+      }())
       let __resultCpp = { () -> bridge.std__shared_ptr_Promise_std__string__ in
         let __promise = bridge.create_std__shared_ptr_Promise_std__string__()
         let __promiseHolder = bridge.wrap_std__shared_ptr_Promise_std__string__(__promise)
@@ -338,9 +414,28 @@ open class HybridYubiKeyPivSpec_cxx {
   }
   
   @inline(__always)
-  public final func isVaultSlotOccupied(expectedSerial: std.string) -> bridge.Result_std__shared_ptr_Promise_std__string___ {
+  public final func isVaultSlotOccupied(expectedSerial: std.string, slot: bridge.std__optional_std__variant_nitro__NullType__double__) -> bridge.Result_std__shared_ptr_Promise_std__string___ {
     do {
-      let __result = try self.__implementation.isVaultSlotOccupied(expectedSerial: String(expectedSerial))
+      let __result = try self.__implementation.isVaultSlotOccupied(expectedSerial: String(expectedSerial), slot: { () -> Variant_NullType_Double? in
+        if bridge.has_value_std__optional_std__variant_nitro__NullType__double__(slot) {
+          let __unwrapped = bridge.get_std__optional_std__variant_nitro__NullType__double__(slot)
+          return { () -> Variant_NullType_Double in
+            let __variant = bridge.std__variant_nitro__NullType__double_(__unwrapped)
+            switch __variant.index() {
+              case 0:
+                let __actual = __variant.get_0()
+                return .first(NullType.null)
+              case 1:
+                let __actual = __variant.get_1()
+                return .second(__actual)
+              default:
+                fatalError("Variant can never have index \(__variant.index())!")
+            }
+          }()
+        } else {
+          return nil
+        }
+      }())
       let __resultCpp = { () -> bridge.std__shared_ptr_Promise_std__string__ in
         let __promise = bridge.create_std__shared_ptr_Promise_std__string__()
         let __promiseHolder = bridge.wrap_std__shared_ptr_Promise_std__string__(__promise)
@@ -357,9 +452,47 @@ open class HybridYubiKeyPivSpec_cxx {
   }
   
   @inline(__always)
-  public final func signEcdsa(expectedSerial: std.string, pin: std.string, digest: std.string) -> bridge.Result_std__shared_ptr_Promise_std__string___ {
+  public final func signEcdsa(expectedSerial: std.string, pin: std.string, digest: std.string, slot: bridge.std__optional_std__variant_nitro__NullType__double__, expectedPublicKey: bridge.std__optional_std__variant_nitro__NullType__std__string__) -> bridge.Result_std__shared_ptr_Promise_std__string___ {
     do {
-      let __result = try self.__implementation.signEcdsa(expectedSerial: String(expectedSerial), pin: String(pin), digest: String(digest))
+      let __result = try self.__implementation.signEcdsa(expectedSerial: String(expectedSerial), pin: String(pin), digest: String(digest), slot: { () -> Variant_NullType_Double? in
+        if bridge.has_value_std__optional_std__variant_nitro__NullType__double__(slot) {
+          let __unwrapped = bridge.get_std__optional_std__variant_nitro__NullType__double__(slot)
+          return { () -> Variant_NullType_Double in
+            let __variant = bridge.std__variant_nitro__NullType__double_(__unwrapped)
+            switch __variant.index() {
+              case 0:
+                let __actual = __variant.get_0()
+                return .first(NullType.null)
+              case 1:
+                let __actual = __variant.get_1()
+                return .second(__actual)
+              default:
+                fatalError("Variant can never have index \(__variant.index())!")
+            }
+          }()
+        } else {
+          return nil
+        }
+      }(), expectedPublicKey: { () -> Variant_NullType_String? in
+        if bridge.has_value_std__optional_std__variant_nitro__NullType__std__string__(expectedPublicKey) {
+          let __unwrapped = bridge.get_std__optional_std__variant_nitro__NullType__std__string__(expectedPublicKey)
+          return { () -> Variant_NullType_String in
+            let __variant = bridge.std__variant_nitro__NullType__std__string_(__unwrapped)
+            switch __variant.index() {
+              case 0:
+                let __actual = __variant.get_0()
+                return .first(NullType.null)
+              case 1:
+                let __actual = __variant.get_1()
+                return .second(String(__actual))
+              default:
+                fatalError("Variant can never have index \(__variant.index())!")
+            }
+          }()
+        } else {
+          return nil
+        }
+      }())
       let __resultCpp = { () -> bridge.std__shared_ptr_Promise_std__string__ in
         let __promise = bridge.create_std__shared_ptr_Promise_std__string__()
         let __promiseHolder = bridge.wrap_std__shared_ptr_Promise_std__string__(__promise)

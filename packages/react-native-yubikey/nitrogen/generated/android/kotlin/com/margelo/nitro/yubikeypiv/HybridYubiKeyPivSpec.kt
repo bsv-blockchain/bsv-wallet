@@ -12,6 +12,7 @@ import com.facebook.jni.HybridData
 import com.facebook.proguard.annotations.DoNotStrip
 import dalvik.annotation.optimization.FastNative
 import com.margelo.nitro.core.Promise
+import com.margelo.nitro.core.NullType
 import com.margelo.nitro.core.HybridObject
 
 /**
@@ -73,27 +74,27 @@ abstract class HybridYubiKeyPivSpec: HybridObject() {
   
   @DoNotStrip
   @Keep
-  abstract fun preflightDedicatedPiv(expectedSerial: String, allowOccupiedVaultSlot: Boolean): Promise<String>
+  abstract fun preflightDedicatedPiv(expectedSerial: String, allowOccupiedVaultSlot: Boolean, slot: Variant_NullType_Double?): Promise<String>
   
   @DoNotStrip
   @Keep
-  abstract fun generateVaultKey(expectedSerial: String): Promise<String>
+  abstract fun generateVaultKey(expectedSerial: String, slot: Variant_NullType_Double?, replaceOccupied: Boolean, pin: Variant_NullType_String?): Promise<String>
   
   @DoNotStrip
   @Keep
-  abstract fun protectManagementKey(expectedSerial: String): Promise<String>
+  abstract fun protectManagementKey(expectedSerial: String, pin: String): Promise<String>
   
   @DoNotStrip
   @Keep
-  abstract fun readVaultPublicKey(expectedSerial: String): Promise<String>
+  abstract fun readVaultPublicKey(expectedSerial: String, slot: Variant_NullType_Double?): Promise<String>
   
   @DoNotStrip
   @Keep
-  abstract fun isVaultSlotOccupied(expectedSerial: String): Promise<String>
+  abstract fun isVaultSlotOccupied(expectedSerial: String, slot: Variant_NullType_Double?): Promise<String>
   
   @DoNotStrip
   @Keep
-  abstract fun signEcdsa(expectedSerial: String, pin: String, digest: String): Promise<String>
+  abstract fun signEcdsa(expectedSerial: String, pin: String, digest: String, slot: Variant_NullType_Double?, expectedPublicKey: Variant_NullType_String?): Promise<String>
   
   @DoNotStrip
   @Keep

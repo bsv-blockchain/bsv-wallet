@@ -208,7 +208,7 @@ describe('deposit', () => {
   test('the deposit proves the key selected by the user', async () => {
     mockBalance = 500_000
     const screen = await renderTransfer('deposit')
-    fireEvent.press(screen.getByText('Desk · …0001'))
+    fireEvent.press(screen.getByText('Desk · 12 340 001'))
     await typeAndRun(screen, '150000', 'vault_deposit_cta')
     expect(mockDeposit.mock.calls[0][3]).toMatchObject({ outputKeySerial: META.keys[0].serial })
   })
@@ -227,7 +227,7 @@ describe('deposit', () => {
     expect(mockShowAlert).toHaveBeenCalledWith(
       expect.objectContaining({
         title: 'vault_first_deposit_title',
-        message: 'vault_first_deposit_body:{"amount":"150,000 sats","count":2,"names":"Desk · …0001, Safe · …0002"}'
+        message: 'vault_first_deposit_body:{"amount":"150,000 sats","count":2,"names":"Desk · 12 340 001, Safe · 12 340 002"}'
       })
     )
     expect(mockDeposit).toHaveBeenCalledTimes(1)
@@ -488,7 +488,7 @@ describe('withdraw', () => {
     expect(mockShowToast).toHaveBeenCalledWith('vault_withdraw_done', { type: 'success' })
 
     mockRouter.back.mockClear()
-    fireEvent.press(screen.getByText('Desk · …0001'))
+    fireEvent.press(screen.getByText('Desk · 12 340 001'))
     await typeAndRun(screen, '50000', 'vault_withdraw_cta')
     expect(mockWithdraw.mock.calls[1][4]).toBe('12340001')
   })
@@ -586,7 +586,7 @@ describe('withdraw', () => {
     expect(mockShowAlert).not.toHaveBeenCalled()
     expect(
       screen.getByText(
-        'vault_err_key_cannot_cover:{"nickname":"Safe · …0002","reachable":"200,000 sats","total":"500,000 sats","otherNames":"Desk · …0001"}'
+        'vault_err_key_cannot_cover:{"nickname":"Safe · 12 340 002","reachable":"200,000 sats","total":"500,000 sats","otherNames":"Desk · 12 340 001"}'
       )
     ).toBeTruthy()
     // The screen is usable again afterwards.
@@ -635,7 +635,7 @@ describe('withdraw', () => {
       expect.objectContaining({
         title: 'vault_unreachable_title',
         message:
-          'vault_unreachable_body:{"moved":"50,000 sats","count":2,"amount":"120,000 sats","names":"Desk · …0001"}'
+          'vault_unreachable_body:{"moved":"50,000 sats","count":2,"amount":"120,000 sats","names":"Desk · 12 340 001"}'
       })
     )
     expect(mockShowToast).not.toHaveBeenCalledWith('vault_withdraw_done', expect.anything())
@@ -696,7 +696,7 @@ describe('withdraw', () => {
     const screen = await renderTransfer('withdraw')
     await typeAndRun(screen, '50000', 'vault_withdraw_cta')
     expect(
-      screen.getByText('vault_err_serial_mismatch_chosen:{"tappedName":"Desk · …0001","chosenName":"Safe · …0002"}')
+      screen.getByText('vault_err_serial_mismatch_chosen:{"tappedName":"Desk · 12 340 001","chosenName":"Safe · 12 340 002"}')
     ).toBeTruthy()
   })
 
@@ -707,7 +707,7 @@ describe('withdraw', () => {
     mockWithdraw.mockRejectedValueOnce(err)
     const screen = await renderTransfer('withdraw')
     await typeAndRun(screen, '50000', 'vault_withdraw_cta')
-    expect(screen.getByText('vault_err_serial_mismatch:{"names":"Desk · …0001, Safe · …0002"}')).toBeTruthy()
+    expect(screen.getByText('vault_err_serial_mismatch:{"names":"Desk · 12 340 001, Safe · 12 340 002"}')).toBeTruthy()
   })
 
   test('key-cannot-cover uses reachable/total from the error details when present', async () => {
@@ -719,7 +719,7 @@ describe('withdraw', () => {
     await typeAndRun(screen, '300000', 'vault_withdraw_cta')
     expect(
       screen.getByText(
-        'vault_err_key_cannot_cover:{"nickname":"Safe · …0002","reachable":"200,000 sats","total":"500,000 sats","otherNames":"Desk · …0001"}'
+        'vault_err_key_cannot_cover:{"nickname":"Safe · 12 340 002","reachable":"200,000 sats","total":"500,000 sats","otherNames":"Desk · 12 340 001"}'
       )
     ).toBeTruthy()
   })

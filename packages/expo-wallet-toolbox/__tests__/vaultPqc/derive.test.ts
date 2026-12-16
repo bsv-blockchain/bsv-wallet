@@ -1,4 +1,4 @@
-import { CompletedProtoWallet, Hash, PrivateKey, Utils } from '@bsv/sdk'
+import { CompletedProtoWallet, Hash, PrivateKey, Utils, WalletInterface } from '@bsv/sdk'
 import {
   VAULT_PQC_ID_PROTOCOL,
   VAULT_PQC_KEY_PROTOCOL,
@@ -16,7 +16,7 @@ import {
 import { PostQuantumWallet, VAULT_PQC_LOCK_LEN, wotsPlusPublicKey } from '../../core/services/vaultPqc/template'
 
 const ADMIN = 'admin.test'
-const w = new CompletedProtoWallet(PrivateKey.fromString('11'.repeat(32)))
+const w: WalletInterface = new CompletedProtoWallet(PrivateKey.fromString('11'.repeat(32)))
 const utf8 = (s: string): number[] => Utils.toArray(s, 'utf8') as number[]
 const M_HEX = Array.from({ length: 40 }, (_, k) => (k * 7 + 3) & 0xff)
   .map(b => b.toString(16).padStart(2, '0'))
