@@ -3,7 +3,8 @@
 Test tool only (the demo is not in the package's published files, the extension bundle or the host app).
 
 - Source repo: `fast-wallet-client-docs` (https://fast.brc.dev), a local clone at `/Users/personal/git/demos/fast-wallet-client-docs`
-- Commit: `63bd8c4`
+- Commit: `63bd8c4`. Exception: `snippets/conformance/get-version.ts` is from `9098254`
+  (bsv-blockchain/fast-wallet-client-docs#17), which accepts BRC-263 capability flags (`vendor-major.minor.patch~flags`).
 - Licence: the repository has no LICENSE file and its `package.json` has no `license` field (`"private": true`). It is a
   bsv-blockchain organisation project (`github.com/bsv-blockchain/fast-wallet-client-docs`), the same organisation that
   owns this repository, and is vendored here as org-owned code. Re-check upstream for a licence before this directory
