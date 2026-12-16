@@ -6,4 +6,13 @@
   <uses-feature android:name="android.hardware.usb.host" android:required="false" />
   <uses-permission android:name="android.permission.NFC" />
   <uses-feature android:name="android.hardware.nfc" android:required="false" />
+
+  <application>
+    <!-- Starts NfcLinkGuard at app start: while the app is on screen, a
+         YubiKey tap is never handed to the browser (see NfcLinkGuard.kt). -->
+    <provider
+      android:name="com.margelo.nitro.yubikeypiv.NfcLinkGuardInstaller"
+      android:authorities="${applicationId}.yubikey-nfc-link-guard"
+      android:exported="false" />
+  </application>
 </manifest>
