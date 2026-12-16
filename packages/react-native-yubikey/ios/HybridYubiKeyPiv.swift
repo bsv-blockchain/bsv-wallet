@@ -1,7 +1,9 @@
+import CommonCrypto
 import CoreNFC
 import Foundation
 import NitroModules
 import Security
+import UIKit
 import YubiKit
 
 /**
@@ -496,6 +498,114 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
     return promise
   }
 
+  // MARK: - YubiKey OTP (post-quantum Vault)
+  //
+  // Both OTP slots are programmed as HMAC-SHA1 challenge-response through the
+  // OTP applet, reached by raw APDUs after a SELECT of the 7-byte AID
+  // A0000005272001 (the one listed in Info.plist). YubiKit's
+  // `challengeResponseSession` is NOT used: it SELECTs the 8-byte
+  // A000000527200101, which Info.plist does not list, and it sends the
+  // challenge unpadded (see `OtpHmacSlotConfig.challengeApdu`).
+
+  func otpSlotState(expectedSerial: String) throws -> Promise<String> {
+    try Self.requireExpectedSerial(expectedSerial)
+    let promise = Promise<String>()
+    withOtp(promise, expectedSerial) { _, status, placeholder, finish in
+      // Status: version(3) | programming sequence(1) | touch level(2, LE).
+      // The low touch-level byte holds the slot flags. Placeholder firmware
+      // reports the fixed state yubikit-android reports for it.
+      let flags = placeholder ? OtpSlotRules.placeholderFlags : status[status.startIndex + 4]
+      finish(.success(OtpSlotRules.slotStateJson(flags: flags)))
+    }
+    return promise
+  }
+
+  func beginOtpEnrollment() throws -> Promise<String> {
+    let promise = Promise<String>()
+    // UIApplication is main-thread only.
+    DispatchQueue.main.async {
+      // No secrets without the hook that wipes them when the app enters the
+      // background. In the background already, that notification has fired
+      // and would not fire again before the next foreground, so refuse.
+      Self.installOtpEnrollmentWipe()
+      guard UIApplication.shared.applicationState != .background else {
+        OtpEnrollment.shared.end()
+        return promise.reject(withError: Self.vaultError("otp-no-enrollment", "application is in the background"))
+      }
+      do {
+        try OtpEnrollment.shared.begin()
+      } catch {
+        return promise.reject(withError: Self.vaultError("driver-unavailable", "native CSPRNG failed"))
+      }
+      promise.resolve(withResult: "{\"ok\":true}")
+    }
+    return promise
+  }
+
+  func writeOtpEnrollment(expectedSerial: String) throws -> Promise<String> {
+    try Self.requireExpectedSerial(expectedSerial)
+    let promise = Promise<String>()
+    // Private copies, taken under the enrollment lock: entering the background
+    // during the exchange zeroes the live pair, and must not turn this write
+    // into one of an all-zero secret. withOtp zeroes the copies when the
+    // operation ends, on every path.
+    let keys: OtpKeyCopies
+    do {
+      keys = OtpKeyCopies(try OtpEnrollment.shared.secrets())
+    } catch {
+      promise.reject(withError: Self.vaultError("otp-no-enrollment", "no OTP enrollment in progress"))
+      return promise
+    }
+    // Slot 1 is written and verified before slot 2 is touched, as on
+    // Android, so a slot 1 that does not take the key stops the enrollment
+    // with slot 2 unchanged.
+    withOtp(promise, expectedSerial, cleanup: keys.zero) { otp, status, placeholder, finish in
+      self.writeAndVerifyOtpSlot(otp, slot: 1, key: keys.s1, previousStatus: status, placeholder: placeholder) { written in
+        let status1: Data
+        switch written {
+        case .success(let value): status1 = value
+        case .failure(let error): return finish(.failure(error))
+        }
+        self.writeAndVerifyOtpSlot(otp, slot: 2, key: keys.s2, previousStatus: status1, placeholder: placeholder) { written in
+          if case .failure(let error) = written { return finish(.failure(error)) }
+          finish(.success("{\"ok\":true}"))
+        }
+      }
+    }
+    return promise
+  }
+
+  func endOtpEnrollment() throws {
+    OtpEnrollment.shared.end()
+  }
+
+  func otpChallenge(expectedSerial: String, challenge: String) throws -> Promise<String> {
+    try Self.requireExpectedSerial(expectedSerial)
+    let promise = Promise<String>()
+    // Checked before any NFC exchange.
+    guard challenge.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
+          let challengeBytes = Data(hexString: challenge), challengeBytes.count == 32,
+          let apdu1 = Self.otpChallengeApdu(slot: 1, challenge: challengeBytes),
+          let apdu2 = Self.otpChallengeApdu(slot: 2, challenge: challengeBytes)
+    else {
+      promise.reject(withError: Self.vaultError("otp-bad-challenge", "OTP challenge must be 64 lowercase hex characters"))
+      return promise
+    }
+    withOtp(promise, expectedSerial) { otp, _, _, finish in
+      otp.executeCommand(apdu1) { r1, error in
+        if let error { return finish(.failure(error)) }
+        otp.executeCommand(apdu2) { r2, error in
+          if let error { return finish(.failure(error)) }
+          guard let r1, let r2, r1.count == 20, r2.count == 20 else {
+            return finish(.failure(Self.vaultError("wrong-key", "OTP response was not 20 bytes per slot")))
+          }
+          finish(.success("{\"response\":\"\(r1.hexString)\(r2.hexString)\"}"))
+        }
+      }
+    }
+    return promise
+  }
+
   // MARK: - Helpers
 
   private static func requirePivCode(_ value: String, label: String) throws {
@@ -865,6 +975,298 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
   /// empty": every caller treats it as occupied.
   private enum SlotOccupancy { case occupied, empty, indeterminate }
 
+  // MARK: - OTP helpers
+
+  /// The OTP counterpart of `withSession` + `withExpectedSerial`, on ONE
+  /// connection captured here: read the serial through PIV exactly as the PIV
+  /// methods do, check it, and only then SELECT the OTP applet and hand its
+  /// interface, its 6-byte status and the placeholder-firmware decision to
+  /// `work`.
+  ///
+  /// `placeholder` is decided from the firmware version the PIV applet
+  /// reports (`session.version`), never from the OTP status, which on that
+  /// firmware is itself the placeholder; and for NFC only, as yubikit-android
+  /// decides it. On that firmware the OTP status is not to be read.
+  ///
+  /// Every path settles a private inner promise, and settling it runs
+  /// `cleanup` once before `promise` settles. That covers the synchronous
+  /// no-key path, every YubiKit error, and a YubiKit completion that never
+  /// fires (Nitro rejects a Promise released while pending). OTP errors go
+  /// through `mapOtpError`, never the PIV `mapError`; the serial read in
+  /// `withExpectedSerial` keeps the PIV mapping, as the PIV methods have it.
+  private func withOtp(
+    _ promise: Promise<String>,
+    _ expectedSerial: String,
+    cleanup: @escaping () -> Void = {},
+    _ work: @escaping (
+      _ otp: YKFSmartCardInterface,
+      _ status: Data,
+      _ placeholder: Bool,
+      _ finish: @escaping (Result<String, Error>) -> Void
+    ) -> Void
+  ) {
+    let inner = Promise<String>()
+    inner
+      .then { value in
+        cleanup()
+        promise.resolve(withResult: value)
+      }
+      .catch { error in
+        cleanup()
+        // Everything this file rejects `inner` with is already a VAULT_ERR.
+        // Anything else is Nitro rejecting `inner` because it was released
+        // while pending: YubiKit dropped a completion, most likely because the
+        // key left the field mid-exchange.
+        let ns = error as NSError
+        promise.reject(withError: ns.domain == "YubiKeyPiv"
+          ? ns : Self.vaultError("key-removed-mid-op", "the OTP exchange ended without an answer"))
+      }
+    let settled = SettleGuard()
+    let finish: (Result<String, Error>) -> Void = { result in
+      switch result {
+      case .success(let value): settled.resolve(inner, value)
+      case .failure(let error): settled.reject(inner, Self.mapOtpError(error))
+      }
+    }
+    guard let connection = activeConnection else {
+      return finish(.failure(Self.vaultError("no-key", "no YubiKey present")))
+    }
+    connection.pivSession { session, error in
+      if let error { return finish(.failure(error)) }
+      guard let session else {
+        return finish(.failure(Self.vaultError("no-key", "could not open PIV session")))
+      }
+      let version = session.version
+      let placeholder = OtpSlotRules.isPlaceholderFirmware(
+        major: Int(version.major), minor: Int(version.minor), micro: Int(version.micro),
+        nfc: connection is YKFNFCConnection)
+      // Rejects `inner` itself on a mismatch; `work` then never runs.
+      self.withExpectedSerial(session, expectedSerial, inner) {
+        guard let otp = connection.smartCardInterface else {
+          return finish(.failure(Self.vaultError("no-key", "no smart card interface for the OTP applet")))
+        }
+        // executeCommand, not selectApplication: selectApplication folds every
+        // unexpected status word into YubiKit error 7 (see mapOtpError).
+        otp.executeCommand(YKFSelectApplicationAPDU(data: Self.otpAid)) { status, error in
+          if let error { return finish(.failure(error)) }
+          guard let status, status.count >= 6 else {
+            return finish(.failure(Self.vaultError("wrong-key", "OTP applet returned no status")))
+          }
+          work(otp, status, placeholder, finish)
+        }
+      }
+    }
+  }
+
+  /// Writes the HMAC-SHA1 configuration for `slot`, then checks with a fresh
+  /// challenge that the slot holds the new key, before the caller touches the
+  /// next slot. The error code follows `OtpSlotRules.writeOutcomeCode`, the
+  /// same rule Android applies: a refusing status word is otp-slot-protected;
+  /// a write the card answered without error but the slot did not take is
+  /// otp-slot-protected when the slot was configured before, else
+  /// otp-verify-failed. Succeeds with the status the write returned.
+  ///
+  /// On firmware with a real status (not `placeholder`) the programming
+  /// sequence shows at once whether the write took; it decides only how
+  /// early the slot is found not to hold the key, never the code.
+  private func writeAndVerifyOtpSlot(
+    _ otp: YKFSmartCardInterface,
+    slot: Int,
+    key: Data,
+    previousStatus: Data,
+    placeholder: Bool,
+    _ completion: @escaping (Result<Data, Error>) -> Void
+  ) {
+    // Read before the write, as Android reads `configurationState` before
+    // `putConfiguration`. Placeholder firmware reports both slots configured.
+    let flags = placeholder ? OtpSlotRules.placeholderFlags : previousStatus[previousStatus.startIndex + 4]
+    let configuredBefore = OtpSlotRules.isConfigured(flags: flags, slot: slot)
+    func notTaken(_ detail: String) -> Error {
+      let code = OtpSlotRules.writeOutcomeCode(
+        configuredBefore: configuredBefore, refusedWithStatus: false, holdsNewKey: false) ?? "otp-verify-failed"
+      return Self.vaultError(code, "OTP slot \(slot) does not hold the new key: \(detail)")
+    }
+    guard var config = try? OtpHmacSlotConfig.apdu(slot: slot, key: key) else {
+      return completion(.failure(Self.vaultError("template-invalid", "could not build the OTP slot \(slot) configuration")))
+    }
+    // The configuration holds the key. YubiKit gets it as an NSData over our
+    // own buffer and copies it into its APDU; our buffer is zeroed as soon as
+    // the APDU exists. YubiKit's copy is out of reach (as yubikit's is on Android).
+    let apdu: YKFAPDU? = config.data.withUnsafeMutableBytes { raw in
+      defer { _ = raw.initializeMemory(as: UInt8.self, repeating: 0) }
+      let borrowed = NSData(bytesNoCopy: raw.baseAddress!, length: raw.count, freeWhenDone: false)
+      return YKFAPDU(cla: 0x00, ins: 0x01, p1: config.p1, p2: 0x00, data: borrowed as Data, type: .short)
+    }
+    guard let apdu else {
+      return completion(.failure(Self.vaultError("template-invalid", "could not build the OTP slot \(slot) APDU")))
+    }
+    otp.executeCommand(apdu) { response, error in
+      if let error {
+        if let sw = Self.statusWord(error), OtpSlotRules.protectedStatusWords.contains(sw) {
+          let code = OtpSlotRules.writeOutcomeCode(
+            configuredBefore: configuredBefore, refusedWithStatus: true, holdsNewKey: false) ?? "otp-slot-protected"
+          return completion(.failure(Self.vaultError(
+            code, "OTP slot \(slot) refused the write: apdu 0x\(String(sw, radix: 16))")))
+        }
+        return completion(.failure(error))
+      }
+      let status = response ?? Data()
+      // Placeholder firmware's write status is the placeholder too, and is
+      // not read (yubikit-android does not parse it either).
+      if !placeholder {
+        guard status.count >= 6 else {
+          return completion(.failure(Self.vaultError("otp-verify-failed", "OTP slot \(slot) write returned no status")))
+        }
+        let before = previousStatus[previousStatus.startIndex + 3]
+        let after = status[status.startIndex + 3]
+        guard after == before &+ 1 else {
+          return completion(.failure(notTaken("programming sequence \(before) to \(after)")))
+        }
+      }
+      self.verifyOtpSlot(otp, slot: slot, key: key) { verified in
+        switch verified {
+        case .holdsKey: completion(.success(status))
+        case .notHeld(let detail): completion(.failure(notTaken(detail)))
+        case .failed(let error): completion(.failure(error))
+        }
+      }
+    }
+  }
+
+  private enum OtpVerifyResult {
+    case holdsKey
+    /// A different HMAC, a wrong-length answer or a card status word.
+    case notHeld(String)
+    /// The exchange itself failed (connection lost, CSPRNG): not about the slot.
+    case failed(Error)
+  }
+
+  /// Sends a fresh random 32-byte challenge to `slot` and compares the answer
+  /// with HMAC-SHA1 of `key` in constant time.
+  private func verifyOtpSlot(
+    _ otp: YKFSmartCardInterface,
+    slot: Int,
+    key: Data,
+    _ completion: @escaping (OtpVerifyResult) -> Void
+  ) {
+    var challenge = Data(count: 32)
+    let status = challenge.withUnsafeMutableBytes { bytes in
+      SecRandomCopyBytes(kSecRandomDefault, bytes.count, bytes.baseAddress!)
+    }
+    guard status == errSecSuccess else {
+      return completion(.failed(Self.vaultError("driver-unavailable", "native CSPRNG failed")))
+    }
+    guard let apdu = Self.otpChallengeApdu(slot: slot, challenge: challenge) else {
+      return completion(.failed(Self.vaultError("otp-verify-failed", "could not build the OTP slot \(slot) challenge")))
+    }
+    var expected = Self.hmacSha1(key: key, message: challenge)
+    otp.executeCommand(apdu) { response, error in
+      var actual = response ?? Data()
+      defer {
+        Self.zero(&expected)
+        Self.zero(&actual)
+      }
+      if let error {
+        if let sw = Self.statusWord(error) {
+          return completion(.notHeld("challenge drew apdu 0x\(String(sw, radix: 16))"))
+        }
+        return completion(.failed(error))
+      }
+      guard Self.constantTimeEqual(expected, actual) else {
+        return completion(.notHeld(actual.count == 20 ? "a different HMAC" : "a \(actual.count)-byte answer"))
+      }
+      completion(.holdsKey)
+    }
+  }
+
+  /// INS 0x01 to the OTP applet. P1 and the 64-byte padded data come from
+  /// `OtpHmacSlotConfig.challengeApdu`, pinned against yubikit-android's padding.
+  private static func otpChallengeApdu(slot: Int, challenge: Data) -> YKFAPDU? {
+    guard let built = try? OtpHmacSlotConfig.challengeApdu(slot: slot, challenge: challenge) else { return nil }
+    return YKFAPDU(cla: 0x00, ins: 0x01, p1: built.p1, p2: 0x00, data: built.data, type: .short)
+  }
+
+  private static func hmacSha1(key: Data, message: Data) -> Data {
+    var out = Data(count: Int(CC_SHA1_DIGEST_LENGTH))
+    out.withUnsafeMutableBytes { o in
+      key.withUnsafeBytes { k in
+        message.withUnsafeBytes { m in
+          CCHmac(CCHmacAlgorithm(kCCHmacAlgSHA1), k.baseAddress, k.count, m.baseAddress, m.count, o.baseAddress)
+        }
+      }
+    }
+    return out
+  }
+
+  private static func constantTimeEqual(_ a: Data, _ b: Data) -> Bool {
+    guard a.count == b.count, !a.isEmpty else { return false }
+    var diff: UInt8 = 0
+    for (x, y) in zip(a, b) { diff |= x ^ y }
+    return diff == 0
+  }
+
+  fileprivate static func zero(_ data: inout Data) {
+    data.withUnsafeMutableBytes { raw in
+      _ = raw.initializeMemory(as: UInt8.self, repeating: 0)
+    }
+  }
+
+  /// The raw card status word of a YubiKit smart-card error, if it is one.
+  private static func statusWord(_ error: Error) -> Int? {
+    let ns = error as NSError
+    guard ns.domain == YKFSessionErrorDomain, ns.code >= 0x6000, ns.code <= 0xFFFF else { return nil }
+    return ns.code
+  }
+
+  /// OTP errors to VAULT_ERR codes. Kept apart from `mapError`, whose PIV rules
+  /// read 0x6982/0x6985 as a missed touch: OTP slots here never need a touch.
+  /// Unknown status words keep their hex in the detail.
+  private static func mapOtpError(_ error: Error) -> NSError {
+    let ns = error as NSError
+    if ns.domain == "YubiKeyPiv" { return ns }
+    if let sw = statusWord(error) {
+      return vaultError("wrong-key", "OTP apdu 0x\(String(sw, radix: 16))")
+    }
+    if ns.domain == YKFSessionErrorDomain {
+      switch ns.code {
+      case 6:  // YKFSessionErrorConnectionLost
+        return vaultError("key-removed-mid-op", ns.localizedDescription)
+      case 7:
+        // YubiKit 4.4.1 gives NoConnection AND UnexpectedStatusCode the value
+        // 7, and both the description "Connection is not found.". The OTP
+        // SELECT goes through executeCommand so its status word arrives as
+        // itself; a 7 left over (the PIV SELECT in pivSession) is ambiguous,
+        // so it is not reported as a removal.
+        return vaultError("wrong-key", "YubiKit error 7: no connection, or an unexpected status on SELECT")
+      default:
+        break
+      }
+    }
+    let desc = ns.localizedDescription.lowercased()
+    if desc.contains("disconnect") || desc.contains("removed") || desc.contains("connection lost") {
+      return vaultError("key-removed-mid-op", ns.localizedDescription)
+    }
+    return vaultError("wrong-key", ns.localizedDescription)
+  }
+
+  private static var otpEnrollmentWipe: NSObjectProtocol?
+
+  /// Zero the OTP enrollment when the app enters the background. Not on
+  /// willResignActive: the CoreNFC scan sheet makes the app resign active, and
+  /// must not end an enrollment before its write. Main thread only; installed
+  /// once per process, before the first secrets exist.
+  private static func installOtpEnrollmentWipe() {
+    dispatchPrecondition(condition: .onQueue(.main))
+    if otpEnrollmentWipe != nil { return }
+    otpEnrollmentWipe = NotificationCenter.default.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil
+    ) { _ in
+      OtpEnrollment.shared.end()
+    }
+  }
+
+  private static let otpAid = Data([0xA0, 0x00, 0x00, 0x05, 0x27, 0x20, 0x01])
+
   private static let vaultSlot: UInt = 0x82
   /** Every user-key slot; 0xf9 is the factory attestation key and is expected
    * to be occupied on a dedicated/factory-reset PIV application. */
@@ -877,6 +1279,26 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
     0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
     0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08
   ])
+}
+
+// MARK: - OTP secret copies
+
+/// One write's private copies of S1 and S2, held by reference so every
+/// closure of the exchange reads the same buffers and `zero()` clears them in
+/// place.
+private final class OtpKeyCopies {
+  private(set) var s1: Data
+  private(set) var s2: Data
+
+  init(_ pair: (Data, Data)) {
+    s1 = pair.0
+    s2 = pair.1
+  }
+
+  func zero() {
+    HybridYubiKeyPiv.zero(&s1)
+    HybridYubiKeyPiv.zero(&s2)
+  }
 }
 
 // MARK: - Settle guard
