@@ -93,6 +93,12 @@ export {
   type PeerPayRequest,
   type UseRecipientInputOptions
 } from './components/pay/useRecipientInput'
+export {
+  usePaymailCheck,
+  usePaymailTools,
+  PAYMAIL_CHECK_DEBOUNCE_MS,
+  type PaymailTools
+} from './components/pay/usePaymailCheck'
 
 // Pay screen (Task 21 — extracted from app/pay.tsx) and the online-status hook
 // it, and several pay cells above, depend on.

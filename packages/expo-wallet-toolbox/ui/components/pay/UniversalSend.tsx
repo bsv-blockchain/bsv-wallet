@@ -50,9 +50,8 @@ import { formatTokenAmount, formatTokenAmountWithUnit, shortAssetId, tokenUnitsF
 import { abbreviateKey } from '../../../core/pay/counterparty'
 import type { ContactRow } from '../../../core/contacts/contactsStore'
 import { createHandleRegistryClient } from '../../../core/identity/handleRegistry/client'
-import { createRegistryResolver } from '../../../core/identity/handleRegistry/resolver'
-import { cancelPaymailPayment, retryPaymailDelivery } from '../../../core/pay/rails/paymail'
-import { createLegacyPaymailClient } from '../../../core/pay/paymail/client'
+import { cancelPaymailPayment, retryPaymailDelivery, sendViaPaymail } from '../../../core/pay/rails/paymail'
+import { paymailFailureOutcome, recipientSearchRoute } from '../../../core/pay/paymail/recipient'
 import { statusFnFromStorage } from '../../../core/pay/paymail/networkCheck'
 import type { RegistryProfile } from '../../../core/identity/handleRegistry/profileCert'
 import {
@@ -240,9 +239,7 @@ function OutgoingSection({
                           <Text style={[styles.outgoingRetryText, { color: colors.accent }]}>{t('resending')}</Text>
                         </View>
                       ) : (
-                        <Text style={[styles.outgoingRetryText, { color: colors.accent }]}>
-                          {t('retry')}
-                        </Text>
+                        <Text style={[styles.outgoingRetryText, { color: colors.accent }]}>{t('retry')}</Text>
                       )}
                     </PressableScale>
                   </View>
@@ -373,17 +370,6 @@ function UniversalSendInner(
       registryDomain && registryUrl
         ? createHandleRegistryClient({ pinned: { domain: registryDomain, url: registryUrl } })
         : null,
-    [registryDomain, registryUrl]
-  )
-
-  // The paymail rail's resolver and client, one per screen.
-  const paymailClient = useMemo(
-    () =>
-      createLegacyPaymailClient({
-        resolver: createRegistryResolver({
-          pinned: registryDomain && registryUrl ? { domain: registryDomain, url: registryUrl } : undefined
-        })
-      }),
     [registryDomain, registryUrl]
   )
 
@@ -550,9 +536,15 @@ function UniversalSendInner(
     initialTarget,
     onPeerPayRequest,
     onPeerPayError,
-    onNearbySession
+    onNearbySession,
+    network: selectedNetwork
   })
   const target = recipient.target
+  // The paymail rail's client: the one the recipient check classified the
+  // domain with, so a domain is looked up once per screen.
+  const paymailClient = recipient.paymailTools.client
+  const ownDomains = recipient.paymailTools.own
+  const paymailCheckState = recipient.paymailCheck.state
 
   // Local contacts, searched ahead of the 400ms overlay debounce (instant —
   // this is a local SQLite read) and merged into the same dropdown. Contacts
@@ -583,6 +575,11 @@ function UniversalSendInner(
    * (`classifyRecipientInput`), for fewer than two characters (shorter than
    * the registry's own minimum), with no registry configured, or before the
    * wallet user is known.
+   *
+   * A complete `name@domain` on another domain waits for the paymail check
+   * (`recipientSearchRoute`). Only a PeerPay domain has a registry to search;
+   * a legacy domain such as HandCash has none, and a search there throws
+   * "no registry", which is not an outage.
    */
   useEffect(() => {
     const query = recipient.inputText.trim()
@@ -592,7 +589,8 @@ function UniversalSendInner(
       !recipient.selectedIdentity &&
       !target &&
       classifyRecipientInput(query).kind === 'search' &&
-      query.length >= 2
+      query.length >= 2 &&
+      (recipientSearchRoute(query, ownDomains) === 'registry' || paymailCheckState === 'peerpay')
     if (!routable) {
       // Only here, and only when there is something to clear: an unconditional
       // `setRegistryMatches([])` hands React a new array reference on every
@@ -625,7 +623,15 @@ function UniversalSendInner(
       cancelled = true
       clearTimeout(timer)
     }
-  }, [registryClient, walletUserId, recipient.inputText, recipient.selectedIdentity, target])
+  }, [
+    registryClient,
+    walletUserId,
+    recipient.inputText,
+    recipient.selectedIdentity,
+    target,
+    ownDomains,
+    paymailCheckState
+  ])
 
   const mergedSearchResults = useMemo((): RecipientRow[] => {
     const contactIdentities: RecipientRow[] = contactMatches.map(c => ({
@@ -1019,6 +1025,98 @@ function UniversalSendInner(
   )
 
   /**
+   * Paymails whose payment may already be with the payee, with the sentence
+   * that says so. Such a paymail stays blocked while this form is mounted,
+   * after Back and a new pick too: a second payment would spend other coins
+   * while the first still holds its own. The Outgoing list settles the first
+   * one (Retry or Cancel). Ported from BSV Wallet's `heldKey`.
+   */
+  const [heldPaymails, setHeldPaymails] = useState<Record<string, string>>({})
+  /**
+   * After a Retry or Cancel from the Outgoing list: a paymail with no open row
+   * left (the payment went, or it was cancelled) is free to pay again. The
+   * rows are the truth; a read that fails keeps the hold.
+   */
+  const releaseHeldPaymail = useCallback(
+    async (paymail: string) => {
+      if (!storage) return
+      const want = paymail.toLowerCase()
+      try {
+        const open = (await getOutboxEntries(storage)).some(
+          e => isPaymailEntry(e) && e.status !== 'sent' && e.paymail.toLowerCase() === want
+        )
+        if (open) return
+      } catch {
+        return
+      }
+      setHeldPaymails(held => {
+        if (!(want in held)) return held
+        const { [want]: _released, ...rest } = held
+        return rest
+      })
+    },
+    [storage]
+  )
+
+  /**
+   * The legacy paymail rail (HandCash and similar). True when the payment is
+   * made. A failure says what happened in the banner and returns false: a
+   * `maybeSent` failure also holds the paymail. A wallet error that the
+   * wallet check can explain (no coins, for example) goes there instead.
+   */
+  const sendPaymail = useCallback(
+    async (to: Extract<RecipientTarget, { kind: 'paymail' }>, sats: number): Promise<boolean> => {
+      if (!wallet || !storage) throw new Error(t('wallet_not_ready'))
+      const want = to.paymail.toLowerCase()
+      // Read fresh, not from `outbox`: a row that is not yet sent may already
+      // be with the receiver, and a read that fails proves nothing.
+      let pending: boolean
+      try {
+        pending = (await getOutboxEntries(storage)).some(
+          e => isPaymailEntry(e) && e.status !== 'sent' && e.paymail.toLowerCase() === want
+        )
+      } catch {
+        flashResult({ type: 'error', message: t('paymail_earlier_payments_check') })
+        return false
+      }
+      if (pending) {
+        setHeldPaymails(held => ({ ...held, [want]: 'paymail_pending_row' }))
+        flashResult({ type: 'error', message: t('paymail_pending_row') })
+        await loadOutbox()
+        return false
+      }
+      try {
+        const result = await sendViaPaymail({
+          wallet: wallet as never,
+          adminOriginator,
+          storage: storage as never,
+          client: paymailClient,
+          getStatusForTxids: statusFnFromStorage(storage as never),
+          paymail: to.paymail,
+          satoshis: sats,
+          note
+        })
+        await loadOutbox()
+        setSent({
+          amount: result.satoshis,
+          recipient: to.paymail,
+          statusNote: t(result.broadcastPending ? 'paymail_broadcast_pending_note' : 'paymail_sent_note')
+        })
+        return true
+      } catch (error) {
+        const outcome = paymailFailureOutcome(error)
+        if (outcome.maybeSent) setHeldPaymails(held => ({ ...held, [want]: outcome.key }))
+        // The row (if one was written) is in the Outgoing list now, with Retry and Cancel.
+        await loadOutbox().catch(() => {})
+        if (!outcome.maybeSent && (await handleWalletCheck(error))) return false
+        flashResult({ type: 'error', message: outcome.message ?? t(outcome.key) })
+        return false
+      }
+    },
+    [wallet, storage, adminOriginator, paymailClient, note, t, flashResult, loadOutbox, handleWalletCheck]
+  )
+
+  /**
    * The token send. One call, because the runtime owns the whole pipeline —
    * coin selection, the blinded lock, the noSend build, the overlay submit, the
    * journal and the abort on refusal. What this screen owns is the sentence the
@@ -1124,7 +1222,10 @@ function UniversalSendInner(
         if (asset) {
           // D4: a token has no address rail, and `canSend` has already refused
           // one. This is the second gate, because the first is a render.
-          if (target.kind !== 'handle' || units === undefined) return
+          if (target.kind !== 'handle' || units === undefined) {
+            if (target.kind === 'paymail') flashResult({ type: 'error', message: t('paymail_no_tokens') })
+            return
+          }
           const sent = await sendToken(target, units)
           if (!sent) return
         } else if (isE2eBuild() && target.kind === 'address') {
@@ -1136,7 +1237,9 @@ function UniversalSendInner(
           flashResult({ type: 'success', message: 'Test broadcaster accepted' })
           return
         } else if (target.kind === 'handle') await sendHandle(target, amount)
-        else await sendAddress(target, amount)
+        else if (target.kind === 'paymail') {
+          if (!(await sendPaymail(target, amount))) return
+        } else await sendAddress(target, amount)
         setFigure(current => ({ ...current, text: '' }))
         setNote('')
         recipient.clearRecipient()
@@ -1179,6 +1282,7 @@ function UniversalSendInner(
     sendToken,
     sendHandle,
     sendAddress,
+    sendPaymail,
     recipient,
     handleWalletCheck,
     flashResult,
@@ -1224,6 +1328,7 @@ function UniversalSendInner(
         } finally {
           setRetryingId(null)
           await loadOutbox()
+          await releaseHeldPaymail(entry.paymail)
         }
         return
       }
@@ -1257,7 +1362,18 @@ function UniversalSendInner(
         await loadOutbox()
       }
     },
-    [peerPayClient, paymailClient, storage, loadOutbox, wallet, adminOriginator, t, handleRetryError, selectedNetwork]
+    [
+      peerPayClient,
+      paymailClient,
+      storage,
+      loadOutbox,
+      wallet,
+      adminOriginator,
+      t,
+      handleRetryError,
+      selectedNetwork,
+      releaseHeldPaymail
+    ]
   )
 
   const handleCancel = useCallback(
@@ -1288,6 +1404,7 @@ function UniversalSendInner(
         } finally {
           setRetryingId(null)
           await loadOutbox()
+          await releaseHeldPaymail(entry.paymail)
         }
         return
       }
@@ -1341,13 +1458,25 @@ function UniversalSendInner(
         await loadOutbox()
       }
     },
-    [storage, wallet, adminOriginator, peerPayClient, paymailClient, handleRetry, loadOutbox, t]
+    [storage, wallet, adminOriginator, peerPayClient, paymailClient, handleRetry, loadOutbox, t, releaseHeldPaymail]
   )
 
   // Token mode: an exact bigint figure (a number would round past 2^53).
   const amountOk = asset ? tokenUnitsFromField(sendAmount) !== undefined : Number(sendAmount) > 0
   const isHandle = target?.kind === 'handle'
   const isAddress = target?.kind === 'address'
+  const isPaymail = target?.kind === 'paymail'
+  /**
+   * A paymail that may already hold a payment from this form, or that has an
+   * unsent row in the Outgoing list: Send stays off for it (see `heldPaymails`).
+   */
+  const heldPaymailKey =
+    target?.kind === 'paymail'
+      ? (heldPaymails[target.paymail.toLowerCase()] ??
+        (outbox.some(e => isPaymailEntry(e) && e.paymail.toLowerCase() === target.paymail.toLowerCase())
+          ? 'paymail_pending_row'
+          : undefined))
+      : undefined
   /**
    * misc-p2-03: the address rail pays with a P2PKH lock regardless of which
    * network's version byte the pasted/scanned address carries — the same key
@@ -1381,9 +1510,13 @@ function UniversalSendInner(
    */
   const recipientRefusal =
     asset && mandala.runtime && target
-      ? mandala.runtime.recipientRefusal(target.kind === 'handle' ? target.identityKey : target.address)
+      ? target.kind === 'paymail'
+        ? null
+        : mandala.runtime.recipientRefusal(target.kind === 'handle' ? target.identityKey : target.address)
       : null
   const tokenAddressRefused = !!asset && isAddress
+  // A token has no paymail rail: refused like an address, with its own sentence.
+  const tokenPaymailRefused = !!asset && isPaymail
   // Every one of these is a KNOWN-false fact, never an unknown one: `assetStatus`
   // is `null` until the first read lands and fails open on every later read, so
   // `=== true`/`=== false` (never a bare truthiness check) is what keeps a cold
@@ -1403,6 +1536,7 @@ function UniversalSendInner(
     !overBalance &&
     !recipientRefusal &&
     !tokenAddressRefused &&
+    !tokenPaymailRefused &&
     !paused &&
     !unidentified &&
     !selfUnregistered &&
@@ -1412,7 +1546,9 @@ function UniversalSendInner(
     ? tokenFormValid
     : isAddress
       ? amountOk && !isSending
-      : handleFormValid && !handleBlockedByOutbox
+      : isPaymail
+        ? amountOk && !isSending && !heldPaymailKey
+        : handleFormValid && !handleBlockedByOutbox
 
   /**
    * At most one note, in this order — the same order as ux design §4.2's
@@ -1436,34 +1572,36 @@ function UniversalSendInner(
         // it knows which of the several reasons an address cannot be paid
         // applies, and a specific true sentence beats a general true sentence.
         { key: 'pay_asset_no_address', values: { ticker: asset.ticker }, text: recipientRefusal ?? undefined }
-      : paused
-        ? { key: 'pay_asset_paused', values: { issuer, ticker: asset.ticker } }
-        : unidentified
-          ? { key: 'pay_asset_unidentified' }
-          : selfUnregistered
-            ? { key: 'pay_asset_self_unregistered', values: { issuer, ticker: asset.ticker } }
-            : recipientRegistryRefused
-              ? // The runtime's registry only answers a yes/no boolean, not WHY —
-                // `accessMode` says which gate refused: a denylist hit is a block,
-                // anything else (an allowlist gate, or none reported) reads as
-                // "not registered yet", which is the truer default of the two.
-                {
-                  key:
-                    assetStatus?.accessMode === 'denylist'
-                      ? 'pay_asset_recipient_blocked'
-                      : 'pay_asset_recipient_unregistered',
-                  values: { issuer, ticker: asset.ticker }
-                }
-              : overBalance
-                ? { key: 'pay_asset_over_balance', values: { ticker: asset.ticker } }
-                : frozenUnits > 0n
-                  ? {
-                      key: 'pay_asset_frozen_note',
-                      values: { ticker: asset.ticker, amount: formatTokenAmount(frozenUnits, asset.decimals) ?? '' }
-                    }
-                  : spendableSats === 0
-                    ? { key: 'pay_asset_needs_bsv', values: { ticker: asset.ticker }, action: 'get-bsv' }
-                    : null
+      : tokenPaymailRefused
+        ? { key: 'paymail_no_tokens' }
+        : paused
+          ? { key: 'pay_asset_paused', values: { issuer, ticker: asset.ticker } }
+          : unidentified
+            ? { key: 'pay_asset_unidentified' }
+            : selfUnregistered
+              ? { key: 'pay_asset_self_unregistered', values: { issuer, ticker: asset.ticker } }
+              : recipientRegistryRefused
+                ? // The runtime's registry only answers a yes/no boolean, not WHY —
+                  // `accessMode` says which gate refused: a denylist hit is a block,
+                  // anything else (an allowlist gate, or none reported) reads as
+                  // "not registered yet", which is the truer default of the two.
+                  {
+                    key:
+                      assetStatus?.accessMode === 'denylist'
+                        ? 'pay_asset_recipient_blocked'
+                        : 'pay_asset_recipient_unregistered',
+                    values: { issuer, ticker: asset.ticker }
+                  }
+                : overBalance
+                  ? { key: 'pay_asset_over_balance', values: { ticker: asset.ticker } }
+                  : frozenUnits > 0n
+                    ? {
+                        key: 'pay_asset_frozen_note',
+                        values: { ticker: asset.ticker, amount: formatTokenAmount(frozenUnits, asset.decimals) ?? '' }
+                      }
+                    : spendableSats === 0
+                      ? { key: 'pay_asset_needs_bsv', values: { ticker: asset.ticker }, action: 'get-bsv' }
+                      : null
     : null
 
   const backStep = useCallback(() => {
@@ -1508,7 +1646,13 @@ function UniversalSendInner(
   const reviewAssetIdentity = asset ? [asset.issuerName, shortAssetId(asset.assetId)].filter(Boolean).join(' · ') : ''
   const reviewPrimary =
     recipient.selectedIdentity?.name ||
-    (target?.kind === 'handle' ? abbreviateKey(target.identityKey) : target?.kind === 'address' ? target.address : '')
+    (target?.kind === 'handle'
+      ? abbreviateKey(target.identityKey)
+      : target?.kind === 'address'
+        ? target.address
+        : target?.kind === 'paymail'
+          ? target.paymail
+          : '')
   // The handle the picked row carried, when it is still the row being paid —
   // the name above it may be anything its owner published, this is the address
   // the money is going to. An abbreviated key only when there is no handle.
@@ -1526,7 +1670,7 @@ function UniversalSendInner(
     : recipient.selectedIdentity
       ? { icon: 'shield-checkmark-outline', text: t('pay_trust_handle_attested') }
       : undefined
-  const showNoteRow = isHandle || (isAddress && !asset)
+  const showNoteRow = isHandle || ((isAddress || isPaymail) && !asset)
   // How a handle payment will travel. Live first whenever this wallet can pay
   // live (BSV only; a token send always takes its own rail): the dial goes to the recipient's identity key and never uses a
   // link-named host, so naming that host here would be untrue.
@@ -1539,14 +1683,17 @@ function UniversalSendInner(
   // must accept (sendHandle). Full closure (a recipient-signed delivery
   // receipt) is a wire-protocol change out of scope here.
   const linkHost = target?.kind === 'handle' ? target.messageBoxUrl : undefined
-  const reviewRoute =
-    target?.kind !== 'handle'
-      ? undefined
-      : directPay.canSendDirect && !asset
-        ? { icon: 'flash-outline', text: t('pay_review_route_live') }
-        : linkHost
-          ? { icon: 'mail-outline', text: t('pay_review_delivery_host'), host: linkHost }
-          : undefined
+  // A legacy paymail: the payment is theirs once their wallet accepts it (BSV Wallet's review wording).
+  const reviewRoute: { icon: string; text: string; host?: string } | undefined =
+    target?.kind === 'paymail' && !asset
+      ? { icon: 'time-outline', text: `${t('paymail_arrives')}: ${t('paymail_arrives_accepted')}` }
+      : target?.kind !== 'handle'
+        ? undefined
+        : directPay.canSendDirect && !asset
+          ? { icon: 'flash-outline', text: t('pay_review_route_live') }
+          : linkHost
+            ? { icon: 'mail-outline', text: t('pay_review_delivery_host'), host: linkHost }
+            : undefined
   const showRouteRow = !!reviewRoute
 
   return (
@@ -1585,6 +1732,8 @@ function UniversalSendInner(
               onOpenScanner={recipient.openScanner}
               assetTicker={asset?.ticker}
               recentLabel={t('contacts_recent')}
+              paymailCheck={recipient.paymailCheck}
+              onRetryPaymailCheck={recipient.retryPaymailCheck}
               statusOverride={
                 recipientRefusal && !tokenAddressRefused
                   ? { text: recipientRefusal, tone: 'warning' }
@@ -1697,7 +1846,11 @@ function UniversalSendInner(
                 />
               ) : (
                 <View style={[styles.reviewAddressIcon, { backgroundColor: colors.fillTertiary }]}>
-                  <Ionicons name="wallet-outline" size={16} color={colors.textSecondary} />
+                  <Ionicons
+                    name={target.kind === 'paymail' ? 'at-outline' : 'wallet-outline'}
+                    size={16}
+                    color={colors.textSecondary}
+                  />
                 </View>
               )}
               <View style={styles.reviewToText}>
@@ -1819,6 +1972,11 @@ function UniversalSendInner(
 
           {isHandle && !isConfigured && !asset && (
             <Text style={[styles.consequence, { color: colors.textSecondary }]}>{t('message_box_off_hint')}</Text>
+          )}
+          {isPaymail && !asset && !!heldPaymailKey && (
+            <Text style={[styles.consequence, { color: colors.textSecondary }]} testID="pay-paymail-held">
+              {t(heldPaymailKey)}
+            </Text>
           )}
           {handleFormValid && handleBlockedByOutbox && !asset && (
             <Text style={[styles.consequence, { color: colors.textSecondary }]}>{t('finish_or_cancel_outgoing')}</Text>
