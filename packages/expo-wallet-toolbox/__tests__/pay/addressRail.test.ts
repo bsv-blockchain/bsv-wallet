@@ -175,6 +175,22 @@ describe('getUtxosForAddress', () => {
     await expect(getUtxosForAddress(woc, ADDRESS)).resolves.toEqual([{ txid: 'aa', vout: 0, satoshis: 1000 }])
   })
 
+  it('drops rows held under a non-P2PKH associated script (bare pubkey or multisig)', async () => {
+    // From 2026-12-14 WoC also lists outputs under the address's other
+    // associated scripts and marks them with `script` + `scriptType`. The sweep
+    // internalizes rows as BRC-29 P2PKH payments, which these are not.
+    mockFetchOnce(() => ({
+      json: {
+        result: [
+          { tx_hash: 'aa', tx_pos: 0, value: 1000, isSpentInMempoolTx: false },
+          { tx_hash: 'bb', tx_pos: 0, value: 2090, isSpentInMempoolTx: false, script: 'eb7d', scriptType: 'pubkey' },
+          { tx_hash: 'cc', tx_pos: 1, value: 1051, isSpentInMempoolTx: false, script: 'f00d', scriptType: 'multisig' }
+        ]
+      }
+    }))
+    await expect(getUtxosForAddress(woc, ADDRESS)).resolves.toEqual([{ txid: 'aa', vout: 0, satoshis: 1000 }])
+  })
+
   it('calls the network-specific unspent/all endpoint', async () => {
     mockFetchOnce(() => ({ json: { result: [] } }))
     await getUtxosForAddress(woc, ADDRESS)

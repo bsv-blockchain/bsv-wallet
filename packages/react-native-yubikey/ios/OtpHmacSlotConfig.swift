@@ -24,8 +24,8 @@ enum OtpHmacSlotConfig {
     guard key.count == 20 else { throw ConfigError.invalidKeyLength }
 
     var data = Data(count: 58)  // frame(52) + access code(6), all zero
-    data.withUnsafeMutableBytes { out in
-      key.withUnsafeBytes { k in
+    data.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
+      key.withUnsafeBytes { (k: UnsafeRawBufferPointer) in
         // fixed(16) stays zero.
         for i in 0..<4 { out[16 + i] = k[16 + i] }  // uid: key bytes 16-19, then zero padding
         for i in 0..<16 { out[22 + i] = k[i] }  // key: bytes 0-15

@@ -124,6 +124,7 @@ jest.mock('@bsv/wallet-toolbox-mobile', () => {
   return {
     ...actual,
     Wallet: class {
+      setAdminOriginator() {}
       settingsManager = {}
     },
     WalletSigner: class {},
