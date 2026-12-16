@@ -156,9 +156,9 @@ namespace margelo::nitro::yubikeypiv {
       return __promise;
     }();
   }
-  std::shared_ptr<Promise<std::string>> JHybridYubiKeyPivSpec::generateVaultKey(const std::string& expectedSerial, const std::optional<std::variant<nitro::NullType, double>>& slot, bool replaceOccupied) {
-    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JString> /* expectedSerial */, jni::alias_ref<JVariant_NullType_Double> /* slot */, jboolean /* replaceOccupied */)>("generateVaultKey");
-    auto __result = method(_javaPart, jni::make_jstring(expectedSerial), slot.has_value() ? JVariant_NullType_Double::fromCpp(slot.value()) : nullptr, replaceOccupied);
+  std::shared_ptr<Promise<std::string>> JHybridYubiKeyPivSpec::generateVaultKey(const std::string& expectedSerial, const std::optional<std::variant<nitro::NullType, double>>& slot, bool replaceOccupied, const std::optional<std::variant<nitro::NullType, std::string>>& pin) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JString> /* expectedSerial */, jni::alias_ref<JVariant_NullType_Double> /* slot */, jboolean /* replaceOccupied */, jni::alias_ref<JVariant_NullType_String> /* pin */)>("generateVaultKey");
+    auto __result = method(_javaPart, jni::make_jstring(expectedSerial), slot.has_value() ? JVariant_NullType_Double::fromCpp(slot.value()) : nullptr, replaceOccupied, pin.has_value() ? JVariant_NullType_String::fromCpp(pin.value()) : nullptr);
     return [&]() {
       auto __promise = Promise<std::string>::create();
       __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& __boxedResult) {
@@ -172,9 +172,9 @@ namespace margelo::nitro::yubikeypiv {
       return __promise;
     }();
   }
-  std::shared_ptr<Promise<std::string>> JHybridYubiKeyPivSpec::protectManagementKey(const std::string& expectedSerial) {
-    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JString> /* expectedSerial */)>("protectManagementKey");
-    auto __result = method(_javaPart, jni::make_jstring(expectedSerial));
+  std::shared_ptr<Promise<std::string>> JHybridYubiKeyPivSpec::protectManagementKey(const std::string& expectedSerial, const std::string& pin) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JString> /* expectedSerial */, jni::alias_ref<jni::JString> /* pin */)>("protectManagementKey");
+    auto __result = method(_javaPart, jni::make_jstring(expectedSerial), jni::make_jstring(pin));
     return [&]() {
       auto __promise = Promise<std::string>::create();
       __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& __boxedResult) {

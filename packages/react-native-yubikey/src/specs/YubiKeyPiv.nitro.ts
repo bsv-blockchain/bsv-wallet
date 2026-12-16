@@ -17,23 +17,42 @@ export interface YubiKeyPiv extends HybridObject<{ ios: 'swift'; android: 'kotli
   changePin(expectedSerial: string, oldPin: string, newPin: string): Promise<string>
   changePuk(expectedSerial: string, oldPuk: string, newPuk: string): Promise<string>
   /** Verify the factory F9 certificate through the pinned production Yubico
-   * chain and authenticate the management key (device-stored secret, else the
-   * factory default). Authentication slots 0x9A/0x9C/0x9D/0x9E must be empty.
-   * Retired slots 0x82–0x95 may be occupied; they are reported, not rejected.
-   * `slot` null means "no explicit slot". When `slot` names an occupied retired
-   * slot, `allowOccupiedVaultSlot` is the only exemption. Offline and non-mutating.
-   * JSON adds `occupiedRetiredSlots` and `managementKey` (`default`|`stored`). */
+   * chain. Read the PIN and management-key metadata: `pinDefault` is true when
+   * the card still has the factory PIN, `managementKey` is `default` when it
+   * still has the factory management key (native then authenticates it as
+   * proof) and `custom` otherwise. Issues no VERIFY, so it spends no PIN retry.
+   * Authentication slots 0x9A/0x9C/0x9D/0x9E must be empty. Retired slots
+   * 0x82–0x95 may be occupied; they are reported, not rejected. `slot` null
+   * means "no explicit slot". When `slot` names an occupied retired slot,
+   * `allowOccupiedVaultSlot` is the only exemption. Offline and non-mutating.
+   * JSON adds `occupiedRetiredSlots`, `managementKey` (`default`|`custom`)
+   * and `pinDefault`. */
   preflightDedicatedPiv(expectedSerial: string, allowOccupiedVaultSlot: boolean, slot: number | null): Promise<string> // JSON {ok:true,inspection,manufacturerAttestation:'verified',occupiedRetiredSlots,managementKey}
   /** P-256, PIN once, touch cached, in `slot` or — when `slot` is null — the
    * first empty retired slot from 0x82 through 0x95. `replaceOccupied` overwrites
    * only that slot. Resolves only after same-session manufacturer attestation
    * that binds the point to the chosen slot.
+   *
+   * `pin` null authenticates the factory management key (a first-time card).
+   * `pin` set VERIFYs it, reads the management key that `protectManagementKey`
+   * stored on the card behind the PIN (ykman's PIN-protected format), and
+   * authenticates with it; a card with no stored key falls back to the factory
+   * key, else rejects `mgmt-key-unavailable`.
    * JSON {publicKey,manufacturerAttestation:'verified',slot}. */
-  generateVaultKey(expectedSerial: string, slot: number | null, replaceOccupied: boolean): Promise<string>
-  /** Authenticate the current management key, replace it with native CSPRNG
-   * material, and keep that material in device-only secure storage keyed by
-   * serial. It never crosses the JS bridge. */
-  protectManagementKey(expectedSerial: string): Promise<string>
+  generateVaultKey(
+    expectedSerial: string,
+    slot: number | null,
+    replaceOccupied: boolean,
+    pin: string | null
+  ): Promise<string>
+  /** First-time setup only. Authenticate the factory management key, VERIFY
+   * `pin`, and replace the management key with native CSPRNG material. The new
+   * key is written to the card first, PIN-protected, in ykman's format (object
+   * 0x5FC109 `88 { 89 key }` and the 0x02 flag in 0x5FFF00), and set as the
+   * management key second. Any phone that knows the PIN can then add a key to
+   * another retired slot. The key never crosses the JS bridge and is not
+   * stored on the phone. */
+  protectManagementKey(expectedSerial: string, pin: string): Promise<string>
   /** Reads one retired Vault slot. Null `slot` is 0x82. May report `null` for a
    * key that IS present when the platform cannot return the point; a caller
    * asking "is this slot empty?" must use `isVaultSlotOccupied` instead. */

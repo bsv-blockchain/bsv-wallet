@@ -49,9 +49,12 @@ interface MockKeyRecord {
   pinVerified: boolean
   puk: string
   pukRetries: number
+  /** The management key is no longer the factory default. */
   managementProtected: boolean
-  /** This device retained the management key and can write another slot. */
-  managementKeyStored: boolean
+  /** The card holds its management key behind the PIN (ykman's PIN-protected
+   * format), so any phone that knows the PIN can write another slot. False
+   * with `managementProtected` is a card an earlier app version set up. */
+  managementKeyOnCard: boolean
   /** Explicit DEV/test simulation of the native manufacturer chain gate. */
   manufacturerAttested: boolean
   /** An authentication slot (9A/9C/9D/9E), which enrollment still refuses. */
@@ -66,7 +69,7 @@ const freshRecord = (): MockKeyRecord => ({
   puk: DEFAULT_PUK,
   pukRetries: 3,
   managementProtected: false,
-  managementKeyStored: false,
+  managementKeyOnCard: false,
   manufacturerAttested: true,
   otherPivSlotOccupied: false
 })
@@ -136,11 +139,11 @@ export class MockYubiKey implements VaultDriver {
     this.record().slots.set(retired, { priv, pub })
   }
 
-  /** Drop the device-stored management key. The card's key stays custom. */
-  forgetStoredManagementKey(): void {
-    const r = this.record()
-    r.managementKeyStored = false
-    r.managementProtected = true
+  /** DEV/test control: make the current card look like one an earlier app
+   * version set up. Its management key is custom and was discarded, so the
+   * card holds no PIN-protected copy. */
+  dropOnCardManagementKey(): void {
+    this.record().managementKeyOnCard = false
   }
 
   /** Simulate an unrelated certificate/key in any other user PIV slot. */
@@ -262,7 +265,8 @@ export class MockYubiKey implements VaultDriver {
     inspection: 'metadata'
     manufacturerAttestation: 'verified'
     occupiedRetiredSlots: number[]
-    managementKey: 'default' | 'stored'
+    managementKey: 'default' | 'custom'
+    pinDefault: boolean
   }> {
     this.requireExpectedSerial(expectedSerial)
     const requested = slot === undefined || slot === null ? undefined : assertRetiredVaultSlot(slot)
@@ -270,10 +274,9 @@ export class MockYubiKey implements VaultDriver {
     if (!r.manufacturerAttested) {
       throw new VaultError('attestation-invalid', 'Factory manufacturer attestation is not trusted')
     }
-    let managementKey: 'default' | 'stored'
-    if (r.managementKeyStored) managementKey = 'stored'
-    else if (r.managementProtected) throw new VaultError('mgmt-key-custom', 'Default management key rejected')
-    else managementKey = 'default'
+    // Read from metadata, as native does: no VERIFY, no retry spent.
+    const managementKey: 'default' | 'custom' = r.managementProtected ? 'custom' : 'default'
+    const pinDefault = r.pin === DEFAULT_PIN
     if (r.otherPivSlotOccupied) {
       throw new VaultError('slot-occupied', 'The PIV application already contains a user key')
     }
@@ -286,14 +289,16 @@ export class MockYubiKey implements VaultDriver {
       inspection: 'metadata',
       manufacturerAttestation: 'verified',
       occupiedRetiredSlots,
-      managementKey
+      managementKey,
+      pinDefault
     }
   }
 
   async generateVaultKey(
     expectedSerial: string,
     slot?: number | null,
-    replaceOccupied = false
+    replaceOccupied = false,
+    pin: string | null = null
   ): Promise<{
     publicKey: string
     manufacturerAttestation: 'verified'
@@ -301,8 +306,15 @@ export class MockYubiKey implements VaultDriver {
   }> {
     this.requireExpectedSerial(expectedSerial)
     const r = this.record()
-    if (r.managementProtected && !r.managementKeyStored) {
-      throw new VaultError('mgmt-key-custom', 'Management key is protected')
+    if (pin === null || pin === undefined) {
+      if (r.managementProtected) throw new VaultError('mgmt-key-custom', 'Default management key rejected')
+    } else {
+      // Native VERIFYs the PIN, then reads the PIN-protected key from the card.
+      const verified = this.checkPin(expectedSerial, pin)
+      if (!verified.ok) throw new VaultError('pin-invalid', 'Wrong PIN', verified.retriesLeft)
+      if (r.managementProtected && !r.managementKeyOnCard) {
+        throw new VaultError('mgmt-key-unavailable', 'This YubiKey has no PIN-protected management key')
+      }
     }
     if (!r.manufacturerAttested) {
       throw new VaultError('attestation-invalid', 'Generated key manufacturer attestation failed')
@@ -322,14 +334,15 @@ export class MockYubiKey implements VaultDriver {
     return { publicKey: pub, manufacturerAttestation: 'verified', slot: chosen }
   }
 
-  async protectManagementKey(expectedSerial: string): Promise<{ ok: true }> {
+  async protectManagementKey(expectedSerial: string, pin: string): Promise<{ ok: true }> {
     this.requireExpectedSerial(expectedSerial)
     const r = this.record()
-    if (r.managementProtected && r.managementKeyStored) {
-      throw new VaultError('mgmt-key-custom', 'Management key is already protected')
-    }
+    if (r.managementProtected) throw new VaultError('mgmt-key-custom', 'Default management key rejected')
+    // The PIN-protected object needs a verified PIN, as on the real card.
+    const verified = this.checkPin(expectedSerial, pin)
+    if (!verified.ok) throw new VaultError('pin-invalid', 'Wrong PIN', verified.retriesLeft)
+    r.managementKeyOnCard = true
     r.managementProtected = true
-    r.managementKeyStored = true
     return { ok: true }
   }
 

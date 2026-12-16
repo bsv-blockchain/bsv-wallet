@@ -143,16 +143,16 @@ namespace margelo::nitro::yubikeypiv {
       auto __value = std::move(__result.value());
       return __value;
     }
-    inline std::shared_ptr<Promise<std::string>> generateVaultKey(const std::string& expectedSerial, const std::optional<std::variant<nitro::NullType, double>>& slot, bool replaceOccupied) override {
-      auto __result = _swiftPart.generateVaultKey(expectedSerial, slot, std::forward<decltype(replaceOccupied)>(replaceOccupied));
+    inline std::shared_ptr<Promise<std::string>> generateVaultKey(const std::string& expectedSerial, const std::optional<std::variant<nitro::NullType, double>>& slot, bool replaceOccupied, const std::optional<std::variant<nitro::NullType, std::string>>& pin) override {
+      auto __result = _swiftPart.generateVaultKey(expectedSerial, slot, std::forward<decltype(replaceOccupied)>(replaceOccupied), pin);
       if (__result.hasError()) [[unlikely]] {
         std::rethrow_exception(__result.error());
       }
       auto __value = std::move(__result.value());
       return __value;
     }
-    inline std::shared_ptr<Promise<std::string>> protectManagementKey(const std::string& expectedSerial) override {
-      auto __result = _swiftPart.protectManagementKey(expectedSerial);
+    inline std::shared_ptr<Promise<std::string>> protectManagementKey(const std::string& expectedSerial, const std::string& pin) override {
+      auto __result = _swiftPart.protectManagementKey(expectedSerial, pin);
       if (__result.hasError()) [[unlikely]] {
         std::rethrow_exception(__result.error());
       }

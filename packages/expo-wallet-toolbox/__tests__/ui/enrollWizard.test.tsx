@@ -657,6 +657,74 @@ test('the factory codes are supplied below the UI and the generated PUK is 8 dig
   expect(puk.newPuk).not.toBe('778899')
 })
 
+/** From the pin sub-state: say the YubiKey already holds a Vault key, type its PIN, start the tap. */
+async function enterExistingPin(screen: ReturnType<typeof render>, pin = '246810') {
+  fireEvent.press(screen.getByText('vault_card_in_use'))
+  fireEvent.changeText(screen.getByLabelText('vault_pin_existing_title'), pin)
+  await act(async () => fireEvent.press(screen.getByText('vault_continue')))
+  await settle()
+}
+
+test('a YubiKey already in use keeps its PIN: one PIN field, no new PIN, no recovery code', async () => {
+  mockEnrollKey.mockResolvedValueOnce(record('12340001', 'a'))
+  const { screen } = await beginEnroll()
+  fireEvent.press(screen.getByText('vault_card_in_use'))
+  // The page tells the user to keep the PIN the YubiKey already has.
+  expect(screen.getByText('vault_pin_existing_sub')).toBeTruthy()
+  expect(screen.queryByLabelText('vault_pin_choose_title')).toBeNull()
+  await enterExistingPin(screen)
+
+  expect(screen.queryByLabelText('vault_pin_confirm_label')).toBeNull()
+  expect(screen.queryByText('vault_puk_title')).toBeNull()
+  expect(mockEnrollKey).toHaveBeenCalledTimes(1)
+  const args = mockEnrollKey.mock.calls[0][0]
+  await expect(args.getPin()).resolves.toBe('246810')
+  expect(args.requestPinChange).toBeUndefined()
+})
+
+test('the factory PIN typed for a YubiKey in use is refused on the page, before any tap', async () => {
+  const { screen } = await beginEnroll()
+  fireEvent.press(screen.getByText('vault_card_in_use'))
+  fireEvent.changeText(screen.getByLabelText('vault_pin_existing_title'), '123456')
+  expect(screen.getByText('vault_pin_existing_not_default')).toBeTruthy()
+  await act(async () => fireEvent.press(screen.getByText('vault_continue')))
+  await settle()
+  expect(mockEnrollKey).not.toHaveBeenCalled()
+})
+
+test.each(['card-in-use', 'card-is-new'] as const)(
+  '%s sends the user back to the PIN page to change the answer, not to a reset',
+  async code => {
+    mockEnrollKey.mockRejectedValueOnce(new VaultError(code, undefined, undefined, { serial: '12340001' }))
+    const { screen } = await beginEnroll()
+    await enterExistingPin(screen)
+    expect(screen.getByText(`vault_err_${code.replace(/-/g, '_')}`)).toBeTruthy()
+    expect(screen.getByLabelText('vault_pin_existing_title')).toBeTruthy()
+    expect(screen.queryByText('vault_enrollment_reset_required')).toBeNull()
+  }
+)
+
+test('a wrong PIN for a YubiKey in use is a typo: back to the PIN page with the attempts left', async () => {
+  mockEnrollKey.mockRejectedValueOnce(new VaultError('pin-invalid', undefined, 2, { serial: '12340001' }))
+  const { screen } = await beginEnroll()
+  await enterExistingPin(screen, '000000')
+  expect(screen.getByText(/vault_err_pin_invalid/)).toBeTruthy()
+  expect(screen.getByLabelText('vault_pin_existing_title')).toBeTruthy()
+  expect(screen.queryByText('vault_enrollment_reset_required')).toBeNull()
+})
+
+test('a YubiKey an earlier version set up gets no reset offer, only a different YubiKey', async () => {
+  mockEnrollKey.mockRejectedValueOnce(
+    new VaultError('mgmt-key-unavailable', undefined, undefined, { serial: '12340001' })
+  )
+  const { screen } = await beginEnroll()
+  await enterExistingPin(screen)
+  expect(screen.getByText('vault_err_mgmt_key_unavailable')).toBeTruthy()
+  expect(screen.getByText('vault_key_use_different')).toBeTruthy()
+  expect(screen.queryByText('vault_retry')).toBeNull()
+  expect(screen.queryByText(/vault_reset/)).toBeNull()
+})
+
 test('the recovery code is announced digit by digit, not swallowed by the heading', async () => {
   const { screen } = await beginEnroll()
   choosePin(screen)

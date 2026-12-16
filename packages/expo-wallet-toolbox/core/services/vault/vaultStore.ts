@@ -890,7 +890,10 @@ export const vaultStore = {
       (from === 'pin-change-uncertain' && (to === 'pin-changed' || to === null)) ||
       (from === 'pin-changed' && to === 'puk-change-uncertain') ||
       (from === 'puk-change-uncertain' && (to === 'pin-changed' || to === 'puk-changed' || to === null)) ||
-      (from === 'puk-changed' && to === 'generation-uncertain')
+      (from === 'puk-changed' && to === 'generation-uncertain') ||
+      // Only for a card in use, when native refused before GENERATE (see
+      // GENERATION_PRECHECK_REFUSALS in VaultKeyService): nothing changed.
+      (from === 'generation-uncertain' && to === null)
     if (!allowed) throw new VaultError('template-invalid', 'Disallowed enrollment quarantine transition')
     enrollmentDraftKey(scopeToken)
     return enqueueMutation(async () => {

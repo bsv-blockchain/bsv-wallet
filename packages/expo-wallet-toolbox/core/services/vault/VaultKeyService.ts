@@ -112,6 +112,15 @@ export const VAULT_MAX_KEYS = 5
 export const VAULT_MAX_ACTIVE_KEYS = VAULT_MAX_KEYS + 1
 
 const DEFAULT_PIV_PIN = '123456'
+
+/** Native errors from generateVaultKey that it raises before GENERATE, while
+ * it checks the PIN and authenticates the management key. */
+const GENERATION_PRECHECK_REFUSALS: ReadonlySet<VaultError['code']> = new Set<VaultError['code']>([
+  'mgmt-key-unavailable',
+  'mgmt-key-custom',
+  'pin-invalid',
+  'pin-locked'
+])
 const DEFAULT_PIV_PUK = '12345678'
 const PIV_CODE = /^[0-9]{6,8}$/
 
@@ -369,11 +378,17 @@ export async function enrollKey(args: {
   pendingSerials: string[]
   nickname?: string
   onPhase: (p: EnrollPhase) => void
+  /** The PIN the user types decides the path. The factory PIN means a new
+   * YubiKey: first-time setup. Any other PIN means a YubiKey already in use
+   * for a Vault: its PIN, PUK and management key stay as they are, and the
+   * new key goes into the next empty retired slot. Every Vault key on one
+   * YubiKey shares that one PIN. */
   getPin: () => Promise<string>
   /** Called when the key still has the factory-default PIV PIN; must return a
    * new PIN the user chose. Enrollment rejects omission. */
   requestPinChange?: (retries: number) => Promise<{ oldPin: string; newPin: string }>
-  /** Always rotate the PUK during enrollment. Input is collected before NFC. */
+  /** Rotate the PUK on a new YubiKey only. Input is collected before NFC.
+   * Never called for a YubiKey already in use. */
   requestPukChange: () => Promise<{ oldPuk: string; newPuk: string }>
   /** Explicit acknowledgement that this token's whole PIV application is
    * dedicated/factory-reset. Enrollment rotates global PIV credentials, which
@@ -464,8 +479,12 @@ export async function enrollKey(args: {
     }
     pin = pinChange.newPin
   }
-  const pukChange = await args.requestPukChange()
-  validatePukChange(pukChange, pin)
+  // A YubiKey in use keeps its PUK: it already unblocks the shared PIN.
+  let pukChange: { oldPuk: string; newPuk: string } | null = null
+  if (pinChange) {
+    pukChange = await args.requestPukChange()
+    validatePukChange(pukChange, pin)
+  }
   // Do not even open discovery if the wizard outlived its wallet or chain.
   vaultStore.assertScopeToken(scopeToken)
 
@@ -523,10 +542,10 @@ export async function enrollKey(args: {
       // genuine factory-attested token can contain unrelated user credentials.
       //
       // This runs BEFORE verifyPin deliberately. It is read-only, issues no
-      // VERIFY on either platform, and refuses every personalised PIV
-      // application — so a used token is identified without spending one of
-      // three PIN retries on the factory PIN the UI supplies on the user's
-      // behalf.
+      // VERIFY on either platform, and reports from the card's own metadata
+      // whether the PIN and the management key are still the factory ones. So
+      // a wrong answer to "new or in use?" is refused below without spending
+      // one of three PIN retries.
       let preflight: Awaited<ReturnType<typeof driver.preflightDedicatedPiv>>
       try {
         preflight = await driver.preflightDedicatedPiv(
@@ -548,7 +567,43 @@ export async function enrollKey(args: {
         )
       }
       const occupied = new Set(preflight.occupiedRetiredSlots ?? [])
-      const managementKey = preflight.managementKey === 'stored' ? 'stored' : 'default'
+      const managementKey = preflight.managementKey
+      const pinDefault = preflight.pinDefault
+      // The factory PIN the user typed means "this YubiKey is new". Check the
+      // card agrees before any VERIFY: the factory PIN sent to a card in use
+      // would spend a retry on a card that guards funds.
+      const fresh = pinChange !== null
+      if (fresh) {
+        if (!pinDefault || managementKey !== 'default') {
+          throw withSerial(
+            new VaultError('card-in-use', 'This YubiKey already has its own PIN; enter that PIN'),
+            info.serial
+          )
+        }
+        // Factory credentials but keys in retired slots: someone else's keys
+        // on an unsecured card. First-time setup would change the PIN, the PUK
+        // and the management key under them, so refuse as master did.
+        if (occupied.size > 0 && args.replaceOccupiedVaultSlot !== true) {
+          throw withSerial(
+            new VaultError('card-in-use', 'This YubiKey already holds keys in its retired PIV slots'),
+            info.serial
+          )
+        }
+      } else if (pinDefault) {
+        throw withSerial(
+          new VaultError('card-is-new', 'This YubiKey still has the factory PIN; set it up as a new YubiKey'),
+          info.serial
+        )
+      } else if (managementKey === 'default') {
+        // Its own PIN, but the factory management key: never fully set up for
+        // Vault, and its PUK may still be the factory one, which would let
+        // anyone unblock and replace the PIN. The PUK cannot be rotated here
+        // (its current value is unknown), so refuse; a reset makes it new.
+        throw withSerial(
+          new VaultError('card-setup-incomplete', 'This YubiKey has its own PIN but was not fully set up for Vault'),
+          info.serial
+        )
+      }
       let chosenSlot: number
       let replacing = false
       if (requestedSlot !== undefined) {
@@ -569,23 +624,6 @@ export async function enrollKey(args: {
           throw withSerial(e, info.serial)
         }
       }
-      // The management key decides the path, not slot occupancy. A card that
-      // still accepts the factory management key gets the whole first-time
-      // setup: PIN change, PUK rotation, management-key replacement. Without
-      // it, a card with a foreign key in a retired slot would keep factory
-      // credentials while `pin` already names the new PIN the card never got.
-      // Only a card that THIS device set up (stored management key) keeps its
-      // PIN, PUK and management key and gains a key in an empty slot.
-      const fresh = managementKey === 'default'
-      if (!fresh && pinChange) {
-        // A card this device set up has a custom PIN, so the factory PIN would
-        // fail VERIFY and spend one of three retries on a card that guards
-        // funds. Refuse before any VERIFY.
-        throw withSerial(
-          new VaultError('mgmt-key-custom', 'This YubiKey is already set up on this device; enter its current PIN'),
-          info.serial
-        )
-      }
       // Verify the entered PIN before doing any card mutation. The probe below
       // is the occupancy check for the slot this enrollment will write.
       try {
@@ -601,6 +639,7 @@ export async function enrollKey(args: {
       assertSessionCurrent(session, scopeToken)
       if (fresh) {
         args.onPhase('personalizing')
+        if (!pukChange) throw new VaultError('template-invalid', 'A new YubiKey needs a new PUK')
         if (pinChange) {
           // Write intent before the irreversible APDU. If the process dies while
           // changePin is executing, the next launch must quarantine this serial
@@ -724,18 +763,31 @@ export async function enrollKey(args: {
       }
       assertSessionCurrent(session, scopeToken)
       // On a fresh card the management key is still the factory default and is
-      // replaced after this returns. On a card that already has retired keys,
-      // native authenticates with the key this device stored at first enrollment.
+      // replaced after this returns. On a card in use, native verifies the PIN
+      // and authenticates with the management key stored on the card behind it.
       let publicKey: string
       let generatedSlot = chosenSlot
       try {
-        const generatedResult = await driver.generateVaultKey(info.serial, chosenSlot, replacing)
+        const generatedResult = await driver.generateVaultKey(info.serial, chosenSlot, replacing, fresh ? null : pin)
         if (generatedResult.manufacturerAttestation !== 'verified') {
           throw new VaultError('attestation-invalid', 'Generated key attestation was not verified')
         }
         publicKey = generatedResult.publicKey
         generatedSlot = generatedResult.slot
       } catch (e) {
+        // On a card in use, native checks the PIN and authenticates the
+        // management key BEFORE it sends GENERATE. These refusals therefore
+        // prove the card did not change: clear the marker and report the
+        // plain error. A quarantine would invite a reset of a card that holds
+        // a live Vault key.
+        if (!fresh && e instanceof VaultError && GENERATION_PRECHECK_REFUSALS.has(e.code)) {
+          try {
+            await vaultStore.transitionEnrollmentQuarantine(info.serial, 'generation-uncertain', null, scopeToken)
+          } catch (storageError) {
+            throw new VaultEnrollmentPartialError('generation-uncertain', storageError, undefined, true)
+          }
+          throw withSerial(e, info.serial)
+        }
         throw new VaultEnrollmentPartialError('generation-uncertain', e, undefined, true)
       }
       let pubkey: string
@@ -776,7 +828,7 @@ export async function enrollKey(args: {
           throw new VaultEnrollmentPartialError('key-generated', e, generated, true)
         }
         try {
-          await driver.protectManagementKey(info.serial)
+          await driver.protectManagementKey(info.serial, pin)
         } catch (e) {
           // The slot now holds this exact public key, but the card's management
           // state is ambiguous. Preserve an explicit recovery handle; never

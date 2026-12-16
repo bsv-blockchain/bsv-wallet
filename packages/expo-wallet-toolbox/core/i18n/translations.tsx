@@ -351,11 +351,18 @@ const resources = {
       vault_intro_ack:
         'I understand: only my YubiKeys open this vault. My recovery phrase does not. If I lose all of them, the money is gone.',
       vault_intro_piv_ack:
-        "I confirm this YubiKey's entire PIV application is factory-reset or dedicated to Vault. Setup changes its global PIV PIN, PUK, and management key, may affect every PIV slot, and I will securely record the new PUK.",
+        "I confirm this YubiKey's PIV application is factory-reset or used only for Vault. Setup of a new YubiKey changes its PIV PIN, PUK and management key, and I will securely record the new PUK. A YubiKey that already holds a Vault key keeps its PIN.",
       vault_intro_begin: 'Begin',
       vault_key_step_title: 'Key {{k}} of up to 5',
       vault_key_step_replace:
-        'Use a factory-reset YubiKey dedicated to Vault. If its Vault slot contains an old key, setup will warn before replacing it.',
+        'Use a new YubiKey, or one that already holds your Vault keys. One YubiKey can hold up to 20 Vault keys.',
+      vault_card_kind_label: 'Is this YubiKey new?',
+      vault_card_new: 'New YubiKey',
+      vault_card_in_use: 'Already holds a Vault key',
+      vault_pin_existing_title: "Enter this YubiKey's PIN",
+      vault_pin_existing_sub:
+        'This YubiKey already holds a Vault key. Every Vault key on one YubiKey uses the same PIN. Enter that PIN. Do not choose a new one.',
+      vault_pin_existing_not_default: '123456 is the factory PIN. If this YubiKey is new, choose New YubiKey.',
       vault_pin_choose_title: 'Choose a PIN',
       vault_pin_choose_sub: 'You will enter this every time you use this key. 6 to 8 digits.',
       vault_pin_confirm_label: 'Enter it again',
@@ -581,6 +588,12 @@ const resources = {
         'The wallet or network changed during this Vault operation. Start again in the current wallet.',
       vault_err_no_key: 'No YubiKey detected.',
       vault_err_driver_unavailable: 'YubiKey support is unavailable on this device.',
+      vault_err_mgmt_key_unavailable:
+        'An earlier version of this app set up this YubiKey, so it can hold only one Vault key. Use a different YubiKey for this Vault.',
+      vault_err_card_in_use: 'This YubiKey is already in use. Choose "Already holds a Vault key" and enter its PIN.',
+      vault_err_card_is_new: 'This YubiKey still has the factory PIN. Choose "New YubiKey".',
+      vault_err_card_setup_incomplete:
+        'This YubiKey has its own PIN but was not fully set up for Vault. Reset it, or use a different YubiKey.',
       vault_err_mgmt_key_custom: 'This key has a custom management key and cannot be used automatically.',
       vault_err_attestation_invalid:
         "This YubiKey's manufacturer attestation could not be verified. Use a genuine, factory-attested YubiKey with an untouched PIV attestation slot.",
@@ -1647,11 +1660,18 @@ const resources = {
       vault_intro_ack:
         '我明白：只有我的 YubiKey 能打开这个保险库，我的恢复助记词不能。如果我丢失了全部密钥，这些钱就没了。',
       vault_intro_piv_ack:
-        '我确认这把 YubiKey 的整个 PIV 应用已恢复出厂设置或专用于保险库。设置会更改全局 PIV PIN、PUK 和管理密钥，可能影响所有 PIV 槽位；我会安全记录新的 PUK。',
+        '我确认这把 YubiKey 的 PIV 应用已恢复出厂设置或仅用于保险库。设置新的 YubiKey 会更改其 PIV PIN、PUK 和管理密钥，我会安全记录新的 PUK。已有保险库密钥的 YubiKey 会保留原 PIN 码。',
       vault_intro_begin: '开始',
       vault_key_step_title: '第 {{k}} 把密钥（最多 5 把）',
       vault_key_step_replace:
-        '请使用专供保险库且已恢复出厂设置的 YubiKey。若其保险库槽位中已有旧密钥，设置会在替换前提示您。',
+        '请使用新的 YubiKey，或已存放您保险库密钥的 YubiKey。一把 YubiKey 最多可存放 20 把保险库密钥。',
+      vault_card_kind_label: '这把 YubiKey 是新的吗？',
+      vault_card_new: '新 YubiKey',
+      vault_card_in_use: '已有保险库密钥',
+      vault_pin_existing_title: '输入此 YubiKey 的 PIN 码',
+      vault_pin_existing_sub:
+        '这把 YubiKey 已有保险库密钥。同一把 YubiKey 上的所有保险库密钥共用同一个 PIN 码。请输入该 PIN 码，不要设置新的。',
+      vault_pin_existing_not_default: '123456 是出厂 PIN 码。若这把 YubiKey 是新的，请选择“新 YubiKey”。',
       vault_pin_choose_title: '设置 PIN 码',
       vault_pin_choose_sub: '每次使用此密钥时都需要输入。6 至 8 位数字。',
       vault_pin_confirm_label: '再次输入',
@@ -1850,6 +1870,12 @@ const resources = {
       vault_err_key_removed_mid_op: '密钥已被移除。请插入后重试。',
       vault_err_no_key: '未检测到 YubiKey。',
       vault_err_driver_unavailable: '此设备不支持 YubiKey。',
+      vault_err_mgmt_key_unavailable:
+        '此 YubiKey 由本应用的早期版本设置，因此只能存放一把保险库密钥。请为此保险库改用另一把 YubiKey。',
+      vault_err_card_in_use: '这把 YubiKey 已被使用。请选择“已有保险库密钥”并输入其 PIN 码。',
+      vault_err_card_is_new: '这把 YubiKey 仍是出厂 PIN 码。请选择“新 YubiKey”。',
+      vault_err_card_setup_incomplete:
+        '这把 YubiKey 已有自己的 PIN 码，但未完成 Vault 设置。请重置它，或使用另一把 YubiKey。',
       vault_err_mgmt_key_custom: '此密钥设置了自定义管理密钥，无法自动使用。',
       vault_err_attestation_invalid: '无法验证此 YubiKey 的制造商证明。请使用 PIV 证明槽未被修改的原厂正品 YubiKey。',
       vault_err_generic: '出了点问题。请重试。',
@@ -2873,11 +2899,18 @@ const resources = {
       vault_intro_ack:
         'मैं समझता/समझती हूँ: केवल मेरी YubiKeys यह वॉल्ट खोलती हैं। मेरा रिकवरी फ़्रेज़ नहीं। यदि मैं सभी खो दूँ, तो पैसा चला जाएगा।',
       vault_intro_piv_ack:
-        'मैं पुष्टि करता/करती हूँ कि इस YubiKey का पूरा PIV ऐप फ़ैक्टरी-रीसेट है या वॉल्ट के लिए समर्पित है। सेटअप वैश्विक PIV PIN, PUK और प्रबंधन कुंजी बदलता है, सभी PIV स्लॉट को प्रभावित कर सकता है, और मैं नया PUK सुरक्षित रूप से दर्ज करूँगा/करूँगी।',
+        'मैं पुष्टि करता/करती हूँ कि इस YubiKey का PIV ऐप फ़ैक्टरी-रीसेट है या केवल वॉल्ट के लिए इस्तेमाल होता है। नए YubiKey के सेटअप में उसका PIV PIN, PUK और प्रबंधन कुंजी बदलती है, और मैं नया PUK सुरक्षित रूप से लिख रखूँगा/रखूँगी। जिस YubiKey में पहले से वॉल्ट कुंजी है, उसका PIN वही रहता है।',
       vault_intro_begin: 'शुरू करें',
       vault_key_step_title: 'कुंजी {{k}}, अधिकतम 5 में से',
       vault_key_step_replace:
-        'वॉल्ट के लिए समर्पित, फ़ैक्टरी-रीसेट YubiKey का उपयोग करें। यदि उसके वॉल्ट स्लॉट में पुरानी कुंजी है, तो बदलने से पहले सेटअप चेतावनी देगा।',
+        'नया YubiKey इस्तेमाल करें, या ऐसा YubiKey जिसमें आपकी वॉल्ट कुंजियाँ पहले से हैं। एक YubiKey में अधिकतम 20 वॉल्ट कुंजियाँ रह सकती हैं।',
+      vault_card_kind_label: 'क्या यह YubiKey नया है?',
+      vault_card_new: 'नया YubiKey',
+      vault_card_in_use: 'पहले से वॉल्ट कुंजी है',
+      vault_pin_existing_title: 'इस YubiKey का PIN दर्ज करें',
+      vault_pin_existing_sub:
+        'इस YubiKey में पहले से वॉल्ट कुंजी है। एक YubiKey की सभी वॉल्ट कुंजियाँ एक ही PIN इस्तेमाल करती हैं। वही PIN दर्ज करें। नया PIN न चुनें।',
+      vault_pin_existing_not_default: '123456 फ़ैक्टरी PIN है। यदि यह YubiKey नया है, तो “नया YubiKey” चुनें।',
       vault_pin_choose_title: 'PIN चुनें',
       vault_pin_choose_sub: 'इस कुंजी का उपयोग करते समय हर बार यही दर्ज करना होगा। 6 से 8 अंक।',
       vault_pin_confirm_label: 'इसे दोबारा दर्ज करें',
@@ -3099,6 +3132,12 @@ const resources = {
       vault_err_key_removed_mid_op: 'कुंजी हटा दी गई। इसे डालें और पुनः प्रयास करें।',
       vault_err_no_key: 'कोई YubiKey नहीं मिली।',
       vault_err_driver_unavailable: 'इस उपकरण पर YubiKey समर्थन उपलब्ध नहीं है।',
+      vault_err_mgmt_key_unavailable:
+        'इस ऐप के पुराने संस्करण ने यह YubiKey सेट किया था, इसलिए इसमें केवल एक वॉल्ट कुंजी रह सकती है। इस वॉल्ट के लिए कोई दूसरा YubiKey इस्तेमाल करें।',
+      vault_err_card_in_use: 'यह YubiKey पहले से उपयोग में है। “पहले से वॉल्ट कुंजी है” चुनें और उसका PIN दर्ज करें।',
+      vault_err_card_is_new: 'इस YubiKey में अब भी फ़ैक्टरी PIN है। “नया YubiKey” चुनें।',
+      vault_err_card_setup_incomplete:
+        'इस YubiKey का अपना PIN है, पर इसे Vault के लिए पूरी तरह सेट नहीं किया गया। इसे रीसेट करें या कोई दूसरा YubiKey इस्तेमाल करें।',
       vault_err_mgmt_key_custom: 'इस कुंजी में कस्टम प्रबंधन कुंजी है और इसे स्वचालित रूप से उपयोग नहीं किया जा सकता।',
       vault_err_attestation_invalid:
         'इस YubiKey के निर्माता प्रमाण की पुष्टि नहीं हो सकी। ऐसे असली, फ़ैक्टरी-प्रमाणित YubiKey का उपयोग करें जिसका PIV प्रमाण स्लॉट बदला न गया हो।',
@@ -4171,11 +4210,18 @@ const resources = {
       vault_intro_ack:
         'Entiendo: solo mis YubiKeys abren esta caja fuerte. Mi frase de recuperación no. Si las pierdo todas, el dinero se pierde.',
       vault_intro_piv_ack:
-        'Confirmo que toda la aplicación PIV de esta YubiKey está restablecida de fábrica o dedicada a la caja fuerte. La configuración cambia el PIN, el PUK y la clave de gestión PIV globales, puede afectar a todas las ranuras PIV, y guardaré el nuevo PUK de forma segura.',
+        'Confirmo que la aplicación PIV de esta YubiKey está restablecida de fábrica o se usa solo para la caja fuerte. La configuración de una YubiKey nueva cambia su PIN, PUK y clave de gestión PIV, y guardaré el nuevo PUK de forma segura. Una YubiKey que ya contiene una llave de la caja fuerte conserva su PIN.',
       vault_intro_begin: 'Empezar',
       vault_key_step_title: 'Llave {{k}} de hasta 5',
       vault_key_step_replace:
-        'Usa una YubiKey restablecida de fábrica y dedicada a la caja fuerte. Si su ranura contiene una clave antigua, la configuración avisará antes de sustituirla.',
+        'Usa una YubiKey nueva o una que ya contenga tus llaves de la caja fuerte. Una YubiKey puede contener hasta 20 llaves de la caja fuerte.',
+      vault_card_kind_label: '¿Esta YubiKey es nueva?',
+      vault_card_new: 'YubiKey nueva',
+      vault_card_in_use: 'Ya contiene una llave de la caja fuerte',
+      vault_pin_existing_title: 'Introduce el PIN de esta YubiKey',
+      vault_pin_existing_sub:
+        'Esta YubiKey ya contiene una llave de la caja fuerte. Todas las llaves de la caja fuerte de una misma YubiKey usan el mismo PIN. Introduce ese PIN. No elijas uno nuevo.',
+      vault_pin_existing_not_default: '123456 es el PIN de fábrica. Si esta YubiKey es nueva, elige «YubiKey nueva».',
       vault_pin_choose_title: 'Elige un PIN',
       vault_pin_choose_sub: 'Lo introducirás cada vez que uses esta llave. De 6 a 8 dígitos.',
       vault_pin_confirm_label: 'Introdúcelo otra vez',
@@ -4404,6 +4450,13 @@ const resources = {
       vault_err_key_removed_mid_op: 'Se retiró la llave. Insértala e inténtalo de nuevo.',
       vault_err_no_key: 'No se detectó ninguna YubiKey.',
       vault_err_driver_unavailable: 'La compatibilidad con YubiKey no está disponible en este dispositivo.',
+      vault_err_mgmt_key_unavailable:
+        'Una versión anterior de esta app configuró esta YubiKey, por lo que solo puede contener una llave de la caja fuerte. Usa otra YubiKey para esta caja fuerte.',
+      vault_err_card_in_use:
+        'Esta YubiKey ya está en uso. Elige «Ya contiene una llave de la caja fuerte» e introduce su PIN.',
+      vault_err_card_is_new: 'Esta YubiKey sigue con el PIN de fábrica. Elige «YubiKey nueva».',
+      vault_err_card_setup_incomplete:
+        'Esta YubiKey tiene su propio PIN, pero no se configuró por completo para Vault. Restablécela o usa otra YubiKey.',
       vault_err_mgmt_key_custom:
         'Esta llave tiene una clave de gestión personalizada y no se puede usar automáticamente.',
       vault_err_attestation_invalid:
@@ -4414,7 +4467,8 @@ const resources = {
       vault_err_pin_required: 'Introduce tu PIN.',
       vault_err_unsupported_platform: 'La compatibilidad con YubiKey no está disponible en este dispositivo.',
       vault_err_slot_occupied: 'La ranura de la llave ya está en uso.',
-      vault_err_slot_invalid: 'Esa ranura PIV no puede guardar una clave del Vault. Usa una ranura retirada del 82 al 95.',
+      vault_err_slot_invalid:
+        'Esa ranura PIV no puede guardar una clave del Vault. Usa una ranura retirada del 82 al 95.',
       vault_err_no_free_vault_slot: 'Esta YubiKey no tiene ninguna ranura retirada libre para una clave del Vault.',
       vault_replace_key_warning:
         'Sustituirla destruye de forma permanente la clave privada P-256 existente. Los fondos de la caja fuerte que necesiten esa clave podrían volverse inutilizables.',
@@ -5497,11 +5551,19 @@ const resources = {
       vault_intro_ack:
         'Je comprends : seules mes YubiKeys ouvrent ce coffre. Ma phrase de récupération, non. Si je les perds toutes, l’argent est perdu.',
       vault_intro_piv_ack:
-        'Je confirme que toute l’application PIV de cette YubiKey est réinitialisée ou dédiée au coffre. La configuration modifie le PIN, le PUK et la clé de gestion PIV globaux, peut affecter tous les emplacements PIV, et je conserverai le nouveau PUK en lieu sûr.',
+        'Je confirme que l’application PIV de cette YubiKey est réinitialisée ou dédiée au coffre. La configuration d’une YubiKey neuve modifie son code PIN, son PUK et sa clé de gestion PIV, et je conserverai le nouveau PUK en lieu sûr. Une YubiKey qui contient déjà une clé du coffre garde son code PIN.',
       vault_intro_begin: 'Commencer',
       vault_key_step_title: 'Clé {{k}} sur 5 maximum',
       vault_key_step_replace:
-        'Utilisez une YubiKey réinitialisée en usine et dédiée au coffre. Si son emplacement contient une ancienne clé, la configuration vous avertira avant de la remplacer.',
+        'Utilisez une YubiKey neuve ou une YubiKey qui contient déjà vos clés du coffre. Une YubiKey peut contenir jusqu’à 20 clés du coffre.',
+      vault_card_kind_label: 'Cette YubiKey est-elle neuve ?',
+      vault_card_new: 'YubiKey neuve',
+      vault_card_in_use: 'Contient déjà une clé du coffre',
+      vault_pin_existing_title: 'Saisissez le code PIN de cette YubiKey',
+      vault_pin_existing_sub:
+        'Cette YubiKey contient déjà une clé du coffre. Toutes les clés du coffre d’une même YubiKey utilisent le même code PIN. Saisissez ce code PIN. N’en choisissez pas un nouveau.',
+      vault_pin_existing_not_default:
+        '123456 est le code PIN d’usine. Si cette YubiKey est neuve, choisissez « YubiKey neuve ».',
       vault_pin_choose_title: 'Choisissez un code PIN',
       vault_pin_choose_sub: 'Vous le saisirez à chaque utilisation de cette clé. 6 à 8 chiffres.',
       vault_pin_confirm_label: 'Saisissez-le à nouveau',
@@ -5729,6 +5791,13 @@ const resources = {
       vault_err_key_removed_mid_op: 'La clé a été retirée. Insérez-la et réessayez.',
       vault_err_no_key: 'Aucune YubiKey détectée.',
       vault_err_driver_unavailable: "La prise en charge de YubiKey n'est pas disponible sur cet appareil.",
+      vault_err_mgmt_key_unavailable:
+        'Une version précédente de cette application a configuré cette YubiKey. Elle ne peut donc contenir qu’une seule clé du coffre. Utilisez une autre YubiKey pour ce coffre.',
+      vault_err_card_in_use:
+        'Cette YubiKey est déjà utilisée. Choisissez « Contient déjà une clé du coffre » et saisissez son code PIN.',
+      vault_err_card_is_new: 'Cette YubiKey a encore le code PIN d’usine. Choisissez « YubiKey neuve ».',
+      vault_err_card_setup_incomplete:
+        'Cette YubiKey a son propre code PIN, mais n’a pas été entièrement configurée pour Vault. Réinitialisez-la ou utilisez une autre YubiKey.',
       vault_err_mgmt_key_custom:
         'Cette clé possède une clé de gestion personnalisée et ne peut pas être utilisée automatiquement.',
       vault_err_attestation_invalid:
@@ -5741,8 +5810,7 @@ const resources = {
       vault_err_slot_occupied: "L'emplacement de la clé est déjà utilisé.",
       vault_err_slot_invalid:
         'Cet emplacement PIV ne peut pas contenir une clé du coffre. Choisissez un emplacement retiré de 82 à 95.',
-      vault_err_no_free_vault_slot:
-        "Cette YubiKey n'a plus d'emplacement retiré libre pour une clé du coffre.",
+      vault_err_no_free_vault_slot: "Cette YubiKey n'a plus d'emplacement retiré libre pour une clé du coffre.",
       vault_replace_key_warning:
         'La remplacer détruit définitivement la clé privée P-256 existante. Les fonds du coffre qui dépendent de cette clé pourraient devenir indépensables.',
       vault_replace_key_confirm: 'Remplacer la clé existante',
@@ -6805,11 +6873,19 @@ const resources = {
       vault_intro_ack:
         'أفهم: مفاتيح YubiKey الخاصة بي فقط تفتح هذه الخزنة. عبارة الاسترداد لا تفتحها. إذا فقدتها كلها، تضيع الأموال.',
       vault_intro_piv_ack:
-        'أؤكد أن تطبيق PIV بالكامل في مفتاح YubiKey هذا أُعيد إلى إعدادات المصنع أو مخصص للخزنة. يغيّر الإعداد رمز PIN ورمز PUK ومفتاح الإدارة العام لتطبيق PIV، وقد يؤثر في جميع خانات PIV، وسأحفظ رمز PUK الجديد بأمان.',
+        'أؤكد أن تطبيق PIV في مفتاح YubiKey هذا أُعيد إلى إعدادات المصنع أو يُستخدم للخزنة فقط. يغيّر إعداد مفتاح YubiKey جديد رمز PIN ورمز PUK ومفتاح الإدارة الخاصة بتطبيق PIV، وسأحفظ رمز PUK الجديد بأمان. أما مفتاح YubiKey الذي يحتوي بالفعل على مفتاح خزنة فيحتفظ برمز PIN الخاص به.',
       vault_intro_begin: 'ابدأ',
       vault_key_step_title: 'المفتاح {{k}} من 5 كحدّ أقصى',
       vault_key_step_replace:
-        'استخدم YubiKey مُعاد ضبطه للمصنع ومخصصًا للخزنة. إذا كانت خانة الخزنة تحتوي على مفتاح قديم، فسينبّهك الإعداد قبل استبداله.',
+        'استخدم مفتاح YubiKey جديدًا، أو مفتاحًا يحتوي بالفعل على مفاتيح خزنتك. يمكن لمفتاح YubiKey واحد أن يحمل ما يصل إلى 20 مفتاح خزنة.',
+      vault_card_kind_label: 'هل مفتاح YubiKey هذا جديد؟',
+      vault_card_new: 'YubiKey جديد',
+      vault_card_in_use: 'يحتوي بالفعل على مفتاح خزنة',
+      vault_pin_existing_title: 'أدخل رمز PIN الخاص بمفتاح YubiKey هذا',
+      vault_pin_existing_sub:
+        'يحتوي مفتاح YubiKey هذا بالفعل على مفتاح خزنة. تستخدم جميع مفاتيح الخزنة على مفتاح YubiKey واحد رمز PIN نفسه. أدخل ذلك الرمز ولا تختر رمزًا جديدًا.',
+      vault_pin_existing_not_default:
+        '123456 هو رمز PIN الافتراضي من المصنع. إذا كان مفتاح YubiKey هذا جديدًا، فاختر «YubiKey جديد».',
       vault_pin_choose_title: 'اختر رمز PIN',
       vault_pin_choose_sub: 'ستُدخله في كل مرة تستخدم فيها هذا المفتاح. من 6 إلى 8 أرقام.',
       vault_pin_confirm_label: 'أدخله مرة أخرى',
@@ -7022,6 +7098,13 @@ const resources = {
       vault_err_key_removed_mid_op: 'تمت إزالة المفتاح. أدخله وأعد المحاولة.',
       vault_err_no_key: 'لم يتم اكتشاف أي YubiKey.',
       vault_err_driver_unavailable: 'دعم YubiKey غير متوفر على هذا الجهاز.',
+      vault_err_mgmt_key_unavailable:
+        'أعدّ إصدار سابق من هذا التطبيق مفتاح YubiKey هذا، لذلك لا يمكنه حمل أكثر من مفتاح خزنة واحد. استخدم مفتاح YubiKey مختلفًا لهذه الخزنة.',
+      vault_err_card_in_use:
+        'مفتاح YubiKey هذا مستخدم بالفعل. اختر «يحتوي بالفعل على مفتاح خزنة» وأدخل رمز PIN الخاص به.',
+      vault_err_card_is_new: 'ما زال مفتاح YubiKey هذا يحمل رمز PIN الافتراضي من المصنع. اختر «YubiKey جديد».',
+      vault_err_card_setup_incomplete:
+        'لهذا YubiKey رمز PIN خاص به، لكنه لم يُجهَّز بالكامل للخزنة. أعد ضبطه أو استخدم YubiKey آخر.',
       vault_err_mgmt_key_custom: 'يحتوي هذا المفتاح على مفتاح إدارة مخصص ولا يمكن استخدامه تلقائيًا.',
       vault_err_attestation_invalid:
         'تعذّر التحقق من شهادة الشركة المصنّعة لمفتاح YubiKey هذا. استخدم مفتاح YubiKey أصليًا موثّقًا من المصنع مع خانة توثيق PIV غير معدّلة.',
@@ -8071,11 +8154,18 @@ const resources = {
       vault_intro_ack:
         'Eu entendo: só as minhas YubiKeys abrem este cofre. A minha frase de recuperação não. Se eu perder todas, o dinheiro se perde.',
       vault_intro_piv_ack:
-        'Confirmo que toda a aplicação PIV desta YubiKey foi reposta de fábrica ou é dedicada ao cofre. A configuração altera o PIN, o PUK e a chave de gestão PIV globais, pode afetar todos os slots PIV, e guardarei o novo PUK em segurança.',
+        'Confirmo que a aplicação PIV desta YubiKey foi reposta de fábrica ou é usada apenas para o cofre. A configuração de uma YubiKey nova altera o PIN, o PUK e a chave de gestão PIV, e guardarei o novo PUK em segurança. Uma YubiKey que já contém uma chave do cofre mantém o seu PIN.',
       vault_intro_begin: 'Começar',
       vault_key_step_title: 'Chave {{k}} de até 5',
       vault_key_step_replace:
-        'Use uma YubiKey reposta de fábrica e dedicada ao cofre. Se a ranhura do cofre contiver uma chave antiga, a configuração avisará antes de a substituir.',
+        'Use uma YubiKey nova ou uma que já contenha as suas chaves do cofre. Uma YubiKey pode conter até 20 chaves do cofre.',
+      vault_card_kind_label: 'Esta YubiKey é nova?',
+      vault_card_new: 'YubiKey nova',
+      vault_card_in_use: 'Já contém uma chave do cofre',
+      vault_pin_existing_title: 'Introduza o PIN desta YubiKey',
+      vault_pin_existing_sub:
+        'Esta YubiKey já contém uma chave do cofre. Todas as chaves do cofre de uma mesma YubiKey usam o mesmo PIN. Introduza esse PIN. Não escolha um novo.',
+      vault_pin_existing_not_default: '123456 é o PIN de fábrica. Se esta YubiKey é nova, escolha «YubiKey nova».',
       vault_pin_choose_title: 'Escolha um PIN',
       vault_pin_choose_sub: 'Vai introduzi-lo sempre que usar esta chave. 6 a 8 dígitos.',
       vault_pin_confirm_label: 'Introduza-o novamente',
@@ -8299,6 +8389,13 @@ const resources = {
       vault_err_key_removed_mid_op: 'A chave foi removida. Insira-a e tente novamente.',
       vault_err_no_key: 'Nenhuma YubiKey detectada.',
       vault_err_driver_unavailable: 'O suporte a YubiKey não está disponível neste dispositivo.',
+      vault_err_mgmt_key_unavailable:
+        'Uma versão anterior desta app configurou esta YubiKey, por isso ela só pode conter uma chave do cofre. Use outra YubiKey para este cofre.',
+      vault_err_card_in_use:
+        'Esta YubiKey já está em uso. Escolha «Já contém uma chave do cofre» e introduza o respetivo PIN.',
+      vault_err_card_is_new: 'Esta YubiKey ainda tem o PIN de fábrica. Escolha «YubiKey nova».',
+      vault_err_card_setup_incomplete:
+        'Esta YubiKey tem o seu próprio PIN, mas não foi totalmente configurada para o Vault. Reponha-a ou use outra YubiKey.',
       vault_err_mgmt_key_custom:
         'Esta chave tem uma chave de gerenciamento personalizada e não pode ser usada automaticamente.',
       vault_err_attestation_invalid:
@@ -9385,11 +9482,18 @@ const resources = {
       vault_intro_ack:
         'আমি বুঝেছি: কেবল আমার YubiKey-গুলিই এই ভল্ট খোলে। আমার রিকভারি ফ্রেজ নয়। সবগুলি হারালে টাকা চিরতরে হারিয়ে যাবে।',
       vault_intro_piv_ack:
-        'আমি নিশ্চিত করছি যে এই YubiKey-এর পুরো PIV অ্যাপটি ফ্যাক্টরি-রিসেট বা ভল্টের জন্য নির্দিষ্ট। সেটআপ গ্লোবাল PIV PIN, PUK ও ম্যানেজমেন্ট কী বদলায়, সব PIV স্লটকে প্রভাবিত করতে পারে, এবং আমি নতুন PUK নিরাপদে সংরক্ষণ করব।',
+        'আমি নিশ্চিত করছি যে এই YubiKey-এর PIV অ্যাপ ফ্যাক্টরি-রিসেট বা শুধু ভল্টের জন্য ব্যবহৃত। নতুন YubiKey সেটআপ করলে তার PIV PIN, PUK ও ম্যানেজমেন্ট কী বদলে যায়, এবং আমি নতুন PUK নিরাপদে লিখে রাখব। যে YubiKey-এ আগে থেকেই ভল্ট কী আছে, তার PIN একই থাকে।',
       vault_intro_begin: 'শুরু করুন',
       vault_key_step_title: 'কী {{k}}, সর্বোচ্চ ৫টির মধ্যে',
       vault_key_step_replace:
-        'ভল্টের জন্য নির্দিষ্ট, ফ্যাক্টরি-রিসেট YubiKey ব্যবহার করুন। এর ভল্ট স্লটে পুরনো কী থাকলে প্রতিস্থাপনের আগে সেটআপ সতর্ক করবে।',
+        'একটি নতুন YubiKey ব্যবহার করুন, অথবা এমন একটি যাতে আপনার ভল্ট কী আগে থেকেই আছে। একটি YubiKey-এ সর্বোচ্চ ২০টি ভল্ট কী রাখা যায়।',
+      vault_card_kind_label: 'এই YubiKey কি নতুন?',
+      vault_card_new: 'নতুন YubiKey',
+      vault_card_in_use: 'আগে থেকেই ভল্ট কী আছে',
+      vault_pin_existing_title: 'এই YubiKey-এর PIN দিন',
+      vault_pin_existing_sub:
+        'এই YubiKey-এ আগে থেকেই একটি ভল্ট কী আছে। একটি YubiKey-এর সব ভল্ট কী একই PIN ব্যবহার করে। সেই PIN-ই দিন। নতুন PIN বাছবেন না।',
+      vault_pin_existing_not_default: '123456 হলো ফ্যাক্টরি PIN। এই YubiKey নতুন হলে “নতুন YubiKey” বাছুন।',
       vault_pin_choose_title: 'একটি PIN বাছুন',
       vault_pin_choose_sub: 'এই কী ব্যবহারের প্রতিবার এটি দিতে হবে। ৬ থেকে ৮ অঙ্ক।',
       vault_pin_confirm_label: 'আবার লিখুন',
@@ -9603,6 +9707,12 @@ const resources = {
       vault_err_key_removed_mid_op: 'কী সরিয়ে ফেলা হয়েছে। এটি ঢুকিয়ে আবার চেষ্টা করুন।',
       vault_err_no_key: 'কোনো YubiKey শনাক্ত হয়নি।',
       vault_err_driver_unavailable: 'এই ডিভাইসে YubiKey সমর্থন উপলব্ধ নেই।',
+      vault_err_mgmt_key_unavailable:
+        'এই অ্যাপের একটি আগের সংস্করণ এই YubiKey সেট করেছিল, তাই এতে কেবল একটি ভল্ট কী থাকতে পারে। এই ভল্টের জন্য অন্য একটি YubiKey ব্যবহার করুন।',
+      vault_err_card_in_use: 'এই YubiKey আগে থেকেই ব্যবহার হচ্ছে। “আগে থেকেই ভল্ট কী আছে” বাছুন এবং এর PIN দিন।',
+      vault_err_card_is_new: 'এই YubiKey-এ এখনও ফ্যাক্টরি PIN আছে। “নতুন YubiKey” বাছুন।',
+      vault_err_card_setup_incomplete:
+        'এই YubiKey-এর নিজস্ব PIN আছে, কিন্তু Vault-এর জন্য পুরোপুরি সেট আপ করা হয়নি। এটি রিসেট করুন, অথবা অন্য একটি YubiKey ব্যবহার করুন।',
       vault_err_mgmt_key_custom:
         'এই কী-তে একটি কাস্টম ম্যানেজমেন্ট কী আছে এবং এটি স্বয়ংক্রিয়ভাবে ব্যবহার করা যায় না।',
       vault_err_attestation_invalid:
@@ -9613,7 +9723,8 @@ const resources = {
       vault_err_pin_required: 'আপনার PIN লিখুন।',
       vault_err_unsupported_platform: 'এই ডিভাইসে YubiKey সমর্থন উপলব্ধ নেই।',
       vault_err_slot_occupied: 'কী স্লট ইতিমধ্যে ব্যবহৃত হচ্ছে।',
-      vault_err_slot_invalid: 'এই PIV স্লট একটি ভল্ট কী রাখতে পারে না। 82 থেকে 95 পর্যন্ত একটি অবসরপ্রাপ্ত স্লট ব্যবহার করুন।',
+      vault_err_slot_invalid:
+        'এই PIV স্লট একটি ভল্ট কী রাখতে পারে না। 82 থেকে 95 পর্যন্ত একটি অবসরপ্রাপ্ত স্লট ব্যবহার করুন।',
       vault_err_no_free_vault_slot: 'এই YubiKey-তে ভল্ট কীর জন্য কোনো খালি অবসরপ্রাপ্ত স্লট নেই।',
       vault_replace_key_warning:
         'এটি প্রতিস্থাপন করলে বিদ্যমান P-256 প্রাইভেট কী স্থায়ীভাবে ধ্বংস হবে। সেই কীর উপর নির্ভরশীল ভল্টের তহবিল খরচের অযোগ্য হয়ে যেতে পারে।',
@@ -10675,11 +10786,18 @@ const resources = {
       vault_intro_ack:
         'Я понимаю: только мои YubiKey открывают это хранилище. Моя фраза восстановления — нет. Если я потеряю их все, деньги пропадут.',
       vault_intro_piv_ack:
-        'Я подтверждаю, что всё приложение PIV на этом YubiKey сброшено до заводских настроек или выделено для хранилища. Настройка меняет глобальные PIN, PUK и ключ управления PIV, может затронуть все слоты PIV, а новый PUK я сохраню в безопасном месте.',
+        'Я подтверждаю, что приложение PIV на этом YubiKey сброшено до заводских настроек или используется только для хранилища. Настройка нового YubiKey меняет его PIN, PUK и ключ управления PIV, а новый PUK я сохраню в безопасном месте. YubiKey, в котором уже есть ключ хранилища, сохраняет свой PIN-код.',
       vault_intro_begin: 'Начать',
       vault_key_step_title: 'Ключ {{k}} из не более 5',
       vault_key_step_replace:
-        'Используйте сброшенный до заводского состояния YubiKey, выделенный для хранилища. Если в его слоте есть старый ключ, настройка предупредит перед заменой.',
+        'Используйте новый YubiKey или такой, в котором уже есть ключи вашего хранилища. На одном YubiKey можно хранить до 20 ключей хранилища.',
+      vault_card_kind_label: 'Этот YubiKey новый?',
+      vault_card_new: 'Новый YubiKey',
+      vault_card_in_use: 'Уже содержит ключ хранилища',
+      vault_pin_existing_title: 'Введите PIN-код этого YubiKey',
+      vault_pin_existing_sub:
+        'В этом YubiKey уже есть ключ хранилища. Все ключи хранилища на одном YubiKey используют один и тот же PIN-код. Введите этот PIN-код. Не придумывайте новый.',
+      vault_pin_existing_not_default: '123456 — заводской PIN-код. Если этот YubiKey новый, выберите «Новый YubiKey».',
       vault_pin_choose_title: 'Придумайте PIN-код',
       vault_pin_choose_sub: 'Его нужно будет вводить при каждом использовании этого ключа. От 6 до 8 цифр.',
       vault_pin_confirm_label: 'Введите ещё раз',
@@ -10901,6 +11019,13 @@ const resources = {
       vault_err_key_removed_mid_op: 'Ключ извлечён. Вставьте его и повторите.',
       vault_err_no_key: 'YubiKey не обнаружен.',
       vault_err_driver_unavailable: 'Поддержка YubiKey недоступна на этом устройстве.',
+      vault_err_mgmt_key_unavailable:
+        'Этот YubiKey настроила более ранняя версия приложения, поэтому на нём может храниться только один ключ хранилища. Для этого хранилища используйте другой YubiKey.',
+      vault_err_card_in_use:
+        'Этот YubiKey уже используется. Выберите «Уже содержит ключ хранилища» и введите его PIN-код.',
+      vault_err_card_is_new: 'У этого YubiKey всё ещё заводской PIN-код. Выберите «Новый YubiKey».',
+      vault_err_card_setup_incomplete:
+        'У этого YubiKey свой PIN-код, но он не был полностью настроен для Vault. Сбросьте его или используйте другой YubiKey.',
       vault_err_mgmt_key_custom:
         'У этого ключа задан пользовательский ключ управления, и его нельзя использовать автоматически.',
       vault_err_attestation_invalid:
@@ -11984,11 +12109,18 @@ const resources = {
       vault_intro_ack:
         'Saya mengerti: hanya YubiKey saya yang membuka brankas ini. Frasa pemulihan saya tidak. Jika semuanya hilang, uangnya hilang.',
       vault_intro_piv_ack:
-        'Saya mengonfirmasi bahwa seluruh aplikasi PIV YubiKey ini telah direset pabrik atau dikhususkan untuk brankas. Penyiapan mengubah PIN, PUK, dan kunci manajemen PIV global, dapat memengaruhi semua slot PIV, dan saya akan menyimpan PUK baru dengan aman.',
+        'Saya mengonfirmasi bahwa aplikasi PIV YubiKey ini telah direset pabrik atau hanya dipakai untuk brankas. Penyiapan YubiKey baru mengubah PIN, PUK, dan kunci manajemen PIV-nya, dan saya akan menyimpan PUK baru dengan aman. YubiKey yang sudah berisi kunci brankas tetap memakai PIN-nya.',
       vault_intro_begin: 'Mulai',
       vault_key_step_title: 'Kunci {{k}} dari maksimal 5',
       vault_key_step_replace:
-        'Gunakan YubiKey yang disetel ulang ke pabrik dan khusus untuk brankas. Bila slot brankasnya berisi kunci lama, penyiapan akan memperingatkan sebelum menggantinya.',
+        'Gunakan YubiKey baru, atau yang sudah berisi kunci brankas Anda. Satu YubiKey dapat berisi hingga 20 kunci brankas.',
+      vault_card_kind_label: 'Apakah YubiKey ini baru?',
+      vault_card_new: 'YubiKey baru',
+      vault_card_in_use: 'Sudah berisi kunci brankas',
+      vault_pin_existing_title: 'Masukkan PIN YubiKey ini',
+      vault_pin_existing_sub:
+        'YubiKey ini sudah berisi kunci brankas. Semua kunci brankas pada satu YubiKey memakai PIN yang sama. Masukkan PIN tersebut. Jangan memilih PIN baru.',
+      vault_pin_existing_not_default: '123456 adalah PIN pabrik. Jika YubiKey ini baru, pilih “YubiKey baru”.',
       vault_pin_choose_title: 'Pilih PIN',
       vault_pin_choose_sub: 'Anda akan memasukkannya setiap kali memakai kunci ini. 6 sampai 8 digit.',
       vault_pin_confirm_label: 'Masukkan sekali lagi',
@@ -12213,6 +12345,12 @@ const resources = {
       vault_err_key_removed_mid_op: 'Kunci dicabut. Masukkan dan coba lagi.',
       vault_err_no_key: 'YubiKey tidak terdeteksi.',
       vault_err_driver_unavailable: 'Dukungan YubiKey tidak tersedia di perangkat ini.',
+      vault_err_mgmt_key_unavailable:
+        'YubiKey ini disiapkan oleh aplikasi versi lama, sehingga hanya bisa berisi satu kunci brankas. Gunakan YubiKey lain untuk brankas ini.',
+      vault_err_card_in_use: 'YubiKey ini sudah dipakai. Pilih “Sudah berisi kunci brankas” dan masukkan PIN-nya.',
+      vault_err_card_is_new: 'YubiKey ini masih memakai PIN pabrik. Pilih “YubiKey baru”.',
+      vault_err_card_setup_incomplete:
+        'YubiKey ini punya PIN sendiri, tetapi belum sepenuhnya disiapkan untuk Vault. Reset, atau gunakan YubiKey lain.',
       vault_err_mgmt_key_custom: 'Kunci ini memiliki kunci manajemen khusus dan tidak dapat digunakan secara otomatis.',
       vault_err_attestation_invalid:
         'Pengesahan produsen YubiKey ini tidak dapat diverifikasi. Gunakan YubiKey asli yang disahkan pabrik dengan slot pengesahan PIV yang belum diubah.',
@@ -13299,11 +13437,19 @@ const resources = {
       vault_intro_ack:
         '理解しました：この保管庫を開けられるのは自分の YubiKey だけで、リカバリーフレーズでは開けられません。すべて失えば資金は失われます。',
       vault_intro_piv_ack:
-        'この YubiKey の PIV アプリ全体が工場出荷状態にリセット済み、または保管庫専用であることを確認します。設定により全体の PIV PIN、PUK、管理キーが変更され、すべての PIV スロットに影響する可能性があります。新しい PUK は安全に記録します。',
+        'この YubiKey の PIV アプリが工場出荷状態にリセット済み、または保管庫専用であることを確認します。新しい YubiKey の設定では PIV PIN、PUK、管理キーが変更され、新しい PUK は安全に記録します。保管庫の鍵がすでに入っている YubiKey は PIN がそのまま維持されます。',
       vault_intro_begin: '開始',
       vault_key_step_title: '鍵 {{k}}（最大 5 本）',
       vault_key_step_replace:
-        '保管庫専用に初期化した YubiKey を使ってください。保管庫スロットに古い鍵がある場合、置き換える前に確認が表示されます。',
+        '新しい YubiKey、またはすでに保管庫の鍵が入っている YubiKey を使ってください。1 つの YubiKey には保管庫の鍵を最大 20 本入れられます。',
+      vault_card_kind_label: 'この YubiKey は新品ですか？',
+      vault_card_new: '新しい YubiKey',
+      vault_card_in_use: '保管庫の鍵が入っています',
+      vault_pin_existing_title: 'この YubiKey の PIN を入力',
+      vault_pin_existing_sub:
+        'この YubiKey にはすでに保管庫の鍵が入っています。1 つの YubiKey 内の保管庫の鍵はすべて同じ PIN を使います。その PIN を入力してください。新しい PIN は決めないでください。',
+      vault_pin_existing_not_default:
+        '123456 は工場出荷時の PIN です。この YubiKey が新品なら「新しい YubiKey」を選んでください。',
       vault_pin_choose_title: 'PIN を決めてください',
       vault_pin_choose_sub: 'このキーを使うたびに入力します。6〜8 桁の数字。',
       vault_pin_confirm_label: 'もう一度入力',
@@ -13524,6 +13670,13 @@ const resources = {
       vault_err_key_removed_mid_op: 'キーが取り外されました。挿入してもう一度お試しください。',
       vault_err_no_key: 'YubiKey が検出されませんでした。',
       vault_err_driver_unavailable: 'このデバイスでは YubiKey がサポートされていません。',
+      vault_err_mgmt_key_unavailable:
+        'このアプリの以前のバージョンでこの YubiKey を設定したため、保管庫の鍵は 1 本しか入れられません。この保管庫には別の YubiKey を使ってください。',
+      vault_err_card_in_use:
+        'この YubiKey はすでに使用中です。「保管庫の鍵が入っています」を選び、その PIN を入力してください。',
+      vault_err_card_is_new: 'この YubiKey は工場出荷時の PIN のままです。「新しい YubiKey」を選んでください。',
+      vault_err_card_setup_incomplete:
+        'この YubiKey には独自の PIN がありますが、Vault 用の設定が完了していません。リセットするか、別の YubiKey を使ってください。',
       vault_err_mgmt_key_custom: 'このキーにはカスタム管理キーが設定されており、自動的に使用できません。',
       vault_err_attestation_invalid:
         'この YubiKey のメーカー証明を検証できませんでした。PIV 証明スロットが変更されていない、工場証明済みの正規 YubiKey を使用してください。',
@@ -13533,7 +13686,8 @@ const resources = {
       vault_err_pin_required: 'PIN を入力してください。',
       vault_err_unsupported_platform: 'このデバイスでは YubiKey がサポートされていません。',
       vault_err_slot_occupied: 'キースロットはすでに使用されています。',
-      vault_err_slot_invalid: 'その PIV スロットには Vault 鍵を置けません。82 から 95 のリタイアスロットを選んでください。',
+      vault_err_slot_invalid:
+        'その PIV スロットには Vault 鍵を置けません。82 から 95 のリタイアスロットを選んでください。',
       vault_err_no_free_vault_slot: 'この YubiKey には Vault 鍵を置く空きリタイアスロットがありません。',
       vault_replace_key_warning:
         '置き換えると既存の P-256 秘密鍵は完全に破棄されます。その鍵を必要とする保管庫の残高は使用できなくなる可能性があります。',
@@ -14613,11 +14767,18 @@ const resources = {
       vault_intro_ack:
         'Rozumiem: ten sejf otwierają tylko moje klucze YubiKey. Moja fraza odzyskiwania — nie. Jeśli stracę je wszystkie, pieniądze przepadną.',
       vault_intro_piv_ack:
-        'Potwierdzam, że cała aplikacja PIV tego YubiKey została przywrócona do ustawień fabrycznych albo jest przeznaczona wyłącznie do sejfu. Konfiguracja zmienia globalny PIN, PUK i klucz zarządzania PIV, może wpłynąć na wszystkie sloty PIV, a nowy PUK zapiszę w bezpiecznym miejscu.',
+        'Potwierdzam, że aplikacja PIV tego YubiKey została przywrócona do ustawień fabrycznych albo służy wyłącznie do sejfu. Konfiguracja nowego YubiKey zmienia jego PIN, PUK i klucz zarządzania PIV, a nowy PUK zapiszę w bezpiecznym miejscu. YubiKey, który zawiera już klucz sejfu, zachowuje swój PIN.',
       vault_intro_begin: 'Rozpocznij',
       vault_key_step_title: 'Klucz {{k}} z maks. 5',
       vault_key_step_replace:
-        'Użyj klucza YubiKey zresetowanego fabrycznie i przeznaczonego dla sejfu. Jeśli w gnieździe sejfu jest stary klucz, konfiguracja ostrzeże przed jego zastąpieniem.',
+        'Użyj nowego YubiKey albo takiego, który zawiera już klucze Twojego sejfu. Jeden YubiKey może zawierać do 20 kluczy sejfu.',
+      vault_card_kind_label: 'Czy ten YubiKey jest nowy?',
+      vault_card_new: 'Nowy YubiKey',
+      vault_card_in_use: 'Zawiera już klucz sejfu',
+      vault_pin_existing_title: 'Wpisz PIN tego YubiKey',
+      vault_pin_existing_sub:
+        'Ten YubiKey zawiera już klucz sejfu. Wszystkie klucze sejfu na jednym YubiKey używają tego samego PIN-u. Wpisz ten PIN. Nie wybieraj nowego.',
+      vault_pin_existing_not_default: '123456 to fabryczny PIN. Jeśli ten YubiKey jest nowy, wybierz „Nowy YubiKey”.',
       vault_pin_choose_title: 'Wybierz PIN',
       vault_pin_choose_sub: 'Będziesz go podawać przy każdym użyciu tego klucza. Od 6 do 8 cyfr.',
       vault_pin_confirm_label: 'Wpisz go ponownie',
@@ -14840,6 +15001,12 @@ const resources = {
       vault_err_key_removed_mid_op: 'Klucz został wyjęty. Włóż go i spróbuj ponownie.',
       vault_err_no_key: 'Nie wykryto YubiKey.',
       vault_err_driver_unavailable: 'Obsługa YubiKey jest niedostępna na tym urządzeniu.',
+      vault_err_mgmt_key_unavailable:
+        'Ten YubiKey skonfigurowała wcześniejsza wersja aplikacji, więc może on zawierać tylko jeden klucz sejfu. Użyj innego YubiKey dla tego sejfu.',
+      vault_err_card_in_use: 'Ten YubiKey jest już używany. Wybierz „Zawiera już klucz sejfu” i wpisz jego PIN.',
+      vault_err_card_is_new: 'Ten YubiKey ma nadal fabryczny PIN. Wybierz „Nowy YubiKey”.',
+      vault_err_card_setup_incomplete:
+        'Ten YubiKey ma własny PIN, ale nie został w pełni skonfigurowany dla Vault. Zresetuj go lub użyj innego YubiKey.',
       vault_err_mgmt_key_custom: 'Ten klucz ma niestandardowy klucz zarządzania i nie może być użyty automatycznie.',
       vault_err_attestation_invalid:
         'Nie udało się zweryfikować atestacji producenta tego klucza YubiKey. Użyj oryginalnego, fabrycznie atestowanego klucza YubiKey z niezmienionym gniazdem atestacji PIV.',
@@ -15950,11 +16117,18 @@ const resources = {
       vault_intro_ack:
         'Ich verstehe: Nur meine YubiKeys öffnen diesen Tresor. Meine Wiederherstellungsphrase nicht. Verliere ich sie alle, ist das Geld weg.',
       vault_intro_piv_ack:
-        'Ich bestätige, dass die gesamte PIV-Anwendung dieses YubiKeys auf Werkseinstellung ist oder nur dem Tresor dient. Die Einrichtung ändert die globale PIV-PIN, den PUK und den Management-Key, kann jeden PIV-Slot betreffen, und ich werde den neuen PUK sicher notieren.',
+        'Ich bestätige, dass die PIV-Anwendung dieses YubiKeys auf Werkseinstellung ist oder nur dem Tresor dient. Die Einrichtung eines neuen YubiKeys ändert dessen PIV-PIN, den PUK und den Management-Key, und ich werde den neuen PUK sicher notieren. Ein YubiKey, der schon einen Tresor-Schlüssel enthält, behält seine PIN.',
       vault_intro_begin: 'Beginnen',
       vault_key_step_title: 'Schlüssel {{k}} von bis zu 5',
       vault_key_step_replace:
-        'Nimm einen auf Werkseinstellung zurückgesetzten YubiKey, der nur dem Tresor dient. Liegt im Tresor-Slot ein alter Schlüssel, warnt die Einrichtung, bevor er ersetzt wird.',
+        'Nimm einen neuen YubiKey oder einen, der schon deine Tresor-Schlüssel enthält. Ein YubiKey kann bis zu 20 Tresor-Schlüssel aufnehmen.',
+      vault_card_kind_label: 'Ist dieser YubiKey neu?',
+      vault_card_new: 'Neuer YubiKey',
+      vault_card_in_use: 'Enthält schon einen Tresor-Schlüssel',
+      vault_pin_existing_title: 'Gib die PIN dieses YubiKeys ein',
+      vault_pin_existing_sub:
+        'Dieser YubiKey enthält schon einen Tresor-Schlüssel. Alle Tresor-Schlüssel auf einem YubiKey nutzen dieselbe PIN. Gib diese PIN ein. Wähle keine neue.',
+      vault_pin_existing_not_default: '123456 ist die Werks-PIN. Wenn dieser YubiKey neu ist, wähle „Neuer YubiKey“.',
       vault_pin_choose_title: 'PIN wählen',
       vault_pin_choose_sub: 'Die gibst du jedes Mal ein, wenn du diesen Schlüssel benutzt. 6 bis 8 Ziffern.',
       vault_pin_confirm_label: 'Noch einmal eingeben',
@@ -16186,6 +16360,13 @@ const resources = {
         'Wallet oder Netzwerk haben sich während dieses Tresor-Vorgangs geändert. Starte im aktuellen Wallet neu.',
       vault_err_no_key: 'Kein YubiKey erkannt.',
       vault_err_driver_unavailable: 'YubiKey-Unterstützung ist auf diesem Gerät nicht verfügbar.',
+      vault_err_mgmt_key_unavailable:
+        'Eine frühere Version dieser App hat diesen YubiKey eingerichtet, deshalb kann er nur einen Tresor-Schlüssel aufnehmen. Nimm für diesen Tresor einen anderen YubiKey.',
+      vault_err_card_in_use:
+        'Dieser YubiKey ist schon in Benutzung. Wähle „Enthält schon einen Tresor-Schlüssel“ und gib seine PIN ein.',
+      vault_err_card_is_new: 'Dieser YubiKey hat noch die Werks-PIN. Wähle „Neuer YubiKey“.',
+      vault_err_card_setup_incomplete:
+        'Dieser YubiKey hat eine eigene PIN, wurde aber nicht vollständig für den Tresor eingerichtet. Setze ihn zurück oder nutze einen anderen YubiKey.',
       vault_err_mgmt_key_custom:
         'Dieser Schlüssel hat einen eigenen Management-Key und kann nicht automatisch benutzt werden.',
       vault_err_attestation_invalid:
@@ -16196,7 +16377,8 @@ const resources = {
       vault_err_pin_required: 'Gib deine PIN ein.',
       vault_err_unsupported_platform: 'YubiKey-Unterstützung ist auf diesem Gerät nicht verfügbar.',
       vault_err_slot_occupied: 'Der Schlüssel-Slot ist schon belegt.',
-      vault_err_slot_invalid: 'Dieser PIV-Slot kann keinen Vault-Schlüssel aufnehmen. Nimm einen Retired-Slot von 82 bis 95.',
+      vault_err_slot_invalid:
+        'Dieser PIV-Slot kann keinen Vault-Schlüssel aufnehmen. Nimm einen Retired-Slot von 82 bis 95.',
       vault_err_no_free_vault_slot: 'Dieser YubiKey hat keinen freien Retired-Slot mehr für einen Vault-Schlüssel.',
       vault_replace_key_warning:
         'Ersetzen zerstört den vorhandenen privaten P-256-Schlüssel dauerhaft. Tresor-Guthaben, das diesen Schlüssel braucht, kann dadurch nicht mehr ausgebbar sein.',
@@ -17261,11 +17443,19 @@ const resources = {
       vault_intro_ack:
         'Ég skil: Aðeins YubiKey-lyklarnir mínir opna þetta öryggishólf. Endurheimtarorðin ekki. Týni ég þeim öllum er féð farið.',
       vault_intro_piv_ack:
-        'Ég staðfesti að allt PIV-forrit þessa YubiKey er í verksmiðjuástandi eða aðeins notað fyrir öryggishólfið. Uppsetning breytir almennu PIV-PIN, PUK og stjórnlykli, getur haft áhrif á hvert PIV-rými, og ég skrifa nýja PUK-ið á öruggan stað.',
+        'Ég staðfesti að PIV-forrit þessa YubiKey er í verksmiðjuástandi eða aðeins notað fyrir öryggishólfið. Uppsetning nýs YubiKey breytir PIV-PIN, PUK og stjórnlykli hans, og ég skrifa nýja PUK-ið á öruggan stað. YubiKey sem geymir þegar lykil öryggishólfsins heldur PIN sínu.',
       vault_intro_begin: 'Byrja',
       vault_key_step_title: 'Lykill {{k}} af allt að 5',
       vault_key_step_replace:
-        'Taktu YubiKey í verksmiðjuástandi sem er aðeins fyrir öryggishólfið. Sé gamall lykill í rými hólfsins varar uppsetningin við áður en honum er skipt út.',
+        'Notaðu nýjan YubiKey, eða einn sem geymir þegar lykla öryggishólfsins þíns. Einn YubiKey getur geymt allt að 20 lykla öryggishólfsins.',
+      vault_card_kind_label: 'Er þessi YubiKey nýr?',
+      vault_card_new: 'Nýr YubiKey',
+      vault_card_in_use: 'Geymir þegar lykil öryggishólfsins',
+      vault_pin_existing_title: 'Sláðu inn PIN þessa YubiKey',
+      vault_pin_existing_sub:
+        'Þessi YubiKey geymir þegar lykil öryggishólfsins. Allir lyklar öryggishólfsins á einum YubiKey nota sama PIN. Sláðu inn það PIN. Veldu ekki nýtt.',
+      vault_pin_existing_not_default:
+        '123456 er PIN frá verksmiðju. Ef þessi YubiKey er nýr skaltu velja „Nýr YubiKey“.',
       vault_pin_choose_title: 'Veldu PIN',
       vault_pin_choose_sub: 'Þú slærð þetta inn í hvert skipti sem þú notar þennan lykil. 6 til 8 tölustafir.',
       vault_pin_confirm_label: 'Sláðu inn aftur',
@@ -17486,6 +17676,13 @@ const resources = {
       vault_err_scope_changed: 'Veski eða net breyttist á meðan þessari aðgerð stóð. Byrjaðu aftur í núverandi veski.',
       vault_err_no_key: 'Enginn YubiKey fannst.',
       vault_err_driver_unavailable: 'YubiKey er ekki studdur á þessu tæki.',
+      vault_err_mgmt_key_unavailable:
+        'Eldri útgáfa þessa forrits setti upp þennan YubiKey, því getur hann aðeins geymt einn lykil öryggishólfsins. Notaðu annan YubiKey fyrir þetta öryggishólf.',
+      vault_err_card_in_use:
+        'Þessi YubiKey er þegar í notkun. Veldu „Geymir þegar lykil öryggishólfsins“ og sláðu inn PIN hans.',
+      vault_err_card_is_new: 'Þessi YubiKey er enn með PIN frá verksmiðju. Veldu „Nýr YubiKey“.',
+      vault_err_card_setup_incomplete:
+        'Þessi YubiKey er með eigið PIN en var ekki að fullu settur upp fyrir öryggishólfið. Endurstilltu hann eða notaðu annan YubiKey.',
       vault_err_mgmt_key_custom: 'Þessi lykill hefur eigin stjórnlykil og er ekki hægt að nota sjálfvirkt.',
       vault_err_attestation_invalid:
         'Ekki tókst að staðfesta framleiðandavottun þessa YubiKey. Notaðu ósvikinn YubiKey með ósnertu PIV-vottunarrými.',

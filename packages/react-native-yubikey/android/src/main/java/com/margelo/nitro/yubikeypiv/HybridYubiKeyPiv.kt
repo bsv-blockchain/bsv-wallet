@@ -17,6 +17,7 @@ import com.yubico.yubikit.core.YubiKeyDevice
 import com.yubico.yubikit.core.keys.PublicKeyValues
 import com.yubico.yubikit.core.smartcard.ApduException
 import com.yubico.yubikit.core.smartcard.SmartCardConnection
+import com.yubico.yubikit.core.application.BadResponseException
 import com.yubico.yubikit.core.application.InvalidPinException
 import com.yubico.yubikit.piv.KeyType
 import com.yubico.yubikit.piv.ManagementKeyType
@@ -352,9 +353,23 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
       // credential before changing the PIN, PUK, or management key. This is
       // offline and never consults Android's system trust store or an AIA URL.
       requireFactoryAttestation(piv, expectedSerial)
-      // Stored device secret first, then the factory default. A failure of both
-      // is a custom key this phone cannot administer.
-      val managementKey = authenticateManagementKey(piv, expectedSerial)
+      // No VERIFY here: PIN and management-key state come from metadata, so
+      // preflight never spends a PIN retry. Only a factory-default management
+      // key is authenticated (as proof); a custom one is reported, not rejected.
+      var pinDefault = false
+      val managementKey: String
+      if (piv.supports(PivSession.FEATURE_METADATA)) {
+        pinDefault = piv.pinMetadata.isDefaultValue
+        if (piv.managementKeyMetadata.isDefaultValue) {
+          authenticateFactoryKeyOrThrow(piv)
+          managementKey = "default"
+        } else {
+          managementKey = "custom"
+        }
+      } else {
+        // Firmware without metadata: the only probe is the factory key itself.
+        managementKey = if (authenticateFactoryKey(piv)) "default" else "custom"
+      }
       val inspection = when {
         piv.supports(PivSession.FEATURE_METADATA) -> "metadata"
         piv.supports(PivSession.FEATURE_ATTESTATION) -> "attestation"
@@ -379,7 +394,7 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
         throw VaultException("slot-occupied", "PIV slot 0x${Integer.toHexString(requested)} is occupied")
       }
       val slotsJson = occupiedRetired.sorted().joinToString(",")
-      "{\"ok\":true,\"inspection\":\"$inspection\",\"manufacturerAttestation\":\"verified\",\"occupiedRetiredSlots\":[$slotsJson],\"managementKey\":\"$managementKey\"}"
+      "{\"ok\":true,\"inspection\":\"$inspection\",\"manufacturerAttestation\":\"verified\",\"occupiedRetiredSlots\":[$slotsJson],\"managementKey\":\"$managementKey\",\"pinDefault\":$pinDefault}"
     }
     return promise
   }
@@ -387,12 +402,18 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
   override fun generateVaultKey(
     expectedSerial: String,
     slot: Variant_NullType_Double?,
-    replaceOccupied: Boolean
+    replaceOccupied: Boolean,
+    pin: Variant_NullType_String?
   ): Promise<String> {
     val slotNumber = slot?.asSecondOrNull()
+    val pinValue = pin?.asSecondOrNull()
     val promise = Promise<String>()
     if (!serialCode.matches(expectedSerial)) {
       promise.reject(vaultError("template-invalid", "invalid expected YubiKey serial"))
+      return promise
+    }
+    if (pinValue != null && !pivCode.matches(pinValue)) {
+      promise.reject(vaultError("template-invalid", "PIV PIN must be 6 to 8 ASCII digits"))
       return promise
     }
     if (slotNumber != null) {
@@ -405,7 +426,13 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
     }
     withPiv(promise) { piv ->
       requireExpectedSerial(piv, expectedSerial)
-      authenticateManagementKey(piv, expectedSerial)
+      if (pinValue == null) {
+        authenticateFactoryKeyOrThrow(piv)
+      } else {
+        // A wrong PIN throws InvalidPinException; mapError reports pin-invalid.
+        piv.verifyPin(pinValue.toCharArray())
+        authenticateWithCardStoredKey(piv)
+      }
       val chosen = chooseGenerationSlot(piv, slotNumber, replaceOccupied)
       val target = Slot.fromValue(chosen)
       // YubiKit 3.1 generateKey(...) returns PublicKeyValues. PIN once and
@@ -452,15 +479,20 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
     return promise
   }
 
-  override fun protectManagementKey(expectedSerial: String): Promise<String> {
+  override fun protectManagementKey(expectedSerial: String, pin: String): Promise<String> {
     val promise = Promise<String>()
     if (!serialCode.matches(expectedSerial)) {
       promise.reject(vaultError("template-invalid", "invalid expected YubiKey serial"))
       return promise
     }
+    if (!pivCode.matches(pin)) {
+      promise.reject(vaultError("template-invalid", "PIV PIN must be 6 to 8 ASCII digits"))
+      return promise
+    }
     withPiv(promise) { piv ->
       requireExpectedSerial(piv, expectedSerial)
-      authenticateManagementKey(piv, expectedSerial)
+      authenticateFactoryKeyOrThrow(piv)
+      piv.verifyPin(pin.toCharArray())
       val v = piv.version
       val major = v.major.toInt()
       val minor = v.minor.toInt()
@@ -472,13 +504,16 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
       val replacement = ByteArray(type.keyLength)
       try {
         SecureRandom().nextBytes(replacement)
-        // The credential never crosses the JS bridge. It is wrapped into
-        // device-only storage so a later enrollment on this phone can write
-        // another empty retired slot. Signing does not use it.
+        // Order matters. The factory key is still the card's key until the last
+        // step, so a failure at any earlier step leaves the card administrable
+        // (a stale stored key is ignored: the factory-key fallback still works).
+        // 1. the PIN-protected copy, ykman format
+        piv.putObject(PivmanData.OBJECT_PIVMAN_PROTECTED_DATA, PivmanData.encodeProtectedData(replacement))
+        // 2. the flag that says the management key is stored PIN-protected
+        val existing = readObjectOrNull(piv, PivmanData.OBJECT_PIVMAN_DATA)
+        piv.putObject(PivmanData.OBJECT_PIVMAN_DATA, PivmanData.withManagementKeyProtected(existing))
+        // 3. only now change the card's management key
         piv.setManagementKey(type, replacement, false)
-        val ctx = NitroModules.applicationContext
-          ?: throw VaultException("driver-unavailable", "application context unavailable")
-        VaultManagementKeyStore.save(ctx, expectedSerial, replacement)
       } finally {
         replacement.fill(0)
       }
@@ -631,7 +666,6 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
       } catch (e: IllegalArgumentException) {
         throw VaultException("template-invalid", e.message ?: "PIV reset refused by this YubiKey")
       }
-      NitroModules.applicationContext?.let { VaultManagementKeyStore.delete(it, expectedSerial) }
       "{\"ok\":true}"
     }
     return promise
@@ -677,31 +711,77 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
   }
 
   /**
-   * Authenticate with the firmware-default management key so generateKey can
-   * run. In yubikit-android 3.1.0 `authenticate(byte[])` reads the key's
-   * algorithm from card metadata itself, so we pass only the 24-byte default
-   * value (the same default for both the pre-5.7 TDES and fw >= 5.7 AES-192
-   * cards). A rejection means the key has a custom management key we cannot
-   * supply → mgmt-key-custom.
+   * In yubikit-android 3.1.0 `authenticate(byte[])` reads the key's algorithm
+   * from card metadata itself, so only the 24-byte value is passed (the factory
+   * default is the same bytes for pre-5.7 TDES and fw >= 5.7 AES-192).
    */
-  /** Stored device secret first, then the factory default. Returns which one worked. */
-  private fun authenticateManagementKey(piv: PivSession, serial: String): String {
-    val stored = NitroModules.applicationContext?.let { VaultManagementKeyStore.load(it, serial) }
-    if (stored != null) {
-      try {
-        piv.authenticate(stored)
-        return "stored"
-      } catch (_: Throwable) {
-        // Stale secret (card was reset). Fall through to the factory default.
-      } finally {
-        stored.fill(0)
-      }
-    }
-    try {
+  /** Authenticate the factory default key. False when the card refuses it. A
+   * transport failure (IOException) propagates rather than reading as "custom". */
+  private fun authenticateFactoryKey(piv: PivSession): Boolean {
+    return try {
       piv.authenticate(DEFAULT_MANAGEMENT_KEY)
-      return "default"
+      true
+    } catch (e: IOException) {
+      throw e
     } catch (_: Throwable) {
+      false
+    }
+  }
+
+  private fun authenticateFactoryKeyOrThrow(piv: PivSession) {
+    if (!authenticateFactoryKey(piv)) {
       throw VaultException("mgmt-key-custom", "default management key rejected")
+    }
+  }
+
+  /**
+   * Call after VERIFY. Reads the management key ykman stores on the card behind
+   * the PIN (flag 0x02 in 0x5FFF00, key in 0x5FC109) and authenticates with it.
+   * With no stored key, or one the card refuses (a half-finished
+   * protectManagementKey), the factory key is the fallback; if that is refused
+   * too the card has no management key this phone can use.
+   */
+  private fun authenticateWithCardStoredKey(piv: PivSession) {
+    val flagged = PivmanData.isManagementKeyProtected(readObjectOrNull(piv, PivmanData.OBJECT_PIVMAN_DATA))
+    var stored: ByteArray? = null
+    try {
+      if (flagged) {
+        stored = PivmanData.extractStoredKey(readObjectOrNull(piv, PivmanData.OBJECT_PIVMAN_PROTECTED_DATA))
+      }
+      val key = stored
+      if (key != null) {
+        val expectedLength = if (piv.supports(PivSession.FEATURE_METADATA)) {
+          piv.managementKeyMetadata.keyType.keyLength
+        } else {
+          ManagementKeyType.TDES.keyLength
+        }
+        if (key.size == expectedLength) {
+          try {
+            piv.authenticate(key)
+            return
+          } catch (e: IOException) {
+            throw e
+          } catch (_: Throwable) {
+            // Stale or wrong key: fall through to the factory key.
+          }
+        }
+      }
+    } finally {
+      stored?.fill(0)
+    }
+    if (!authenticateFactoryKey(piv)) {
+      throw VaultException("mgmt-key-unavailable", "this YubiKey has no PIN-protected management key")
+    }
+  }
+
+  /** GET DATA for `id`; null when the card has no such object (SW 0x6A82) or it is unreadable as TLV. */
+  private fun readObjectOrNull(piv: PivSession, id: Int): ByteArray? {
+    return try {
+      piv.getObject(id)
+    } catch (e: ApduException) {
+      if ((e.sw.toInt() and 0xffff) == 0x6a82) null else throw e
+    } catch (_: BadResponseException) {
+      null
     }
   }
 

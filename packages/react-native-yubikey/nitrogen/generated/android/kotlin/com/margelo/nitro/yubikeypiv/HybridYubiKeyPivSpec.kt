@@ -77,11 +77,11 @@ abstract class HybridYubiKeyPivSpec: HybridObject() {
   
   @DoNotStrip
   @Keep
-  abstract fun generateVaultKey(expectedSerial: String, slot: Variant_NullType_Double?, replaceOccupied: Boolean): Promise<String>
+  abstract fun generateVaultKey(expectedSerial: String, slot: Variant_NullType_Double?, replaceOccupied: Boolean, pin: Variant_NullType_String?): Promise<String>
   
   @DoNotStrip
   @Keep
-  abstract fun protectManagementKey(expectedSerial: String): Promise<String>
+  abstract fun protectManagementKey(expectedSerial: String, pin: String): Promise<String>
   
   @DoNotStrip
   @Keep

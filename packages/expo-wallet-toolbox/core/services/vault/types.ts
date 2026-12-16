@@ -30,6 +30,21 @@ export type VaultErrorCode =
   /** Wallet or chain changed while a scoped vault operation was in flight. */
   | 'scope-changed'
   | 'mgmt-key-custom'
+  /** A YubiKey already in use has no management key stored on the card behind
+   * its PIN. An earlier app version set it up and discarded that key, so the
+   * card can never get another Vault key without a PIV reset. */
+  | 'mgmt-key-unavailable'
+  /** The user called the YubiKey new (factory PIN), but the card already has
+   * its own PIN, a changed management key, or keys in retired slots. Refused
+   * before any PIN VERIFY. */
+  | 'card-in-use'
+  /** The user called the YubiKey in use, but the card still has the factory
+   * PIN. Refused before any PIN VERIFY. */
+  | 'card-is-new'
+  /** The card has its own PIN but still the factory management key: it was
+   * never fully set up for Vault, and its PUK may still be the factory one.
+   * Refused before any PIN VERIFY. A PIV reset makes it a new YubiKey. */
+  | 'card-setup-incomplete'
   /** Factory F9 or generated-slot manufacturer attestation was missing,
    * malformed, mismatched, or outside the pinned Yubico production chains. */
   | 'attestation-invalid'

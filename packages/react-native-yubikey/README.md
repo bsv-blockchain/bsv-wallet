@@ -39,29 +39,42 @@ A card with no retired key and the factory management key is enrolled exactly
 as before: default PIN is changed, the PUK is rotated, the key is generated
 in the chosen slot ( `0x82` when none was requested), and the management key
 is replaced with CSPRNG bytes.
+is replaced with CSPRNG bytes.
 
-Those bytes used to be thrown away. They are now wrapped in the iOS keychain
-or Android Keystore, keyed by serial, and never sent to JavaScript. A later
-enrollment on **this device** authenticates with that secret (or the factory
-default, if that is still what the card has), does not change the PIN, PUK
-or management key, and writes only an empty retired slot. Authentication
-slots `0x9A` / `0x9C` / `0x9D` / `0x9E` must still be empty.
+Those bytes are stored **on the card**, behind the PIN, in the format ykman
+uses for a PIN-protected management key: object `0x5FC109` holds
+`88 { 89 <key> }` (readable only after PIN VERIFY) and object `0x5FFF00` has
+flag `0x02` set. The card is therefore ykman-compatible
+(`ykman piv access change-management-key --protect` produces the same
+layout). The key is 24 bytes: AES-192 on firmware 5.7+, 3DES before. It never
+crosses the JS bridge and nothing is kept on the phone.
+`protectManagementKey(serial, pin)` writes the protected data first, the flag
+second and sets the new management key last, so an interrupted run leaves the
+factory key working.
+
+Any phone that knows the PIN can then add a key to another retired slot:
+`generateVaultKey(..., pin)` VERIFYs the PIN, reads the stored key and
+authenticates with it (a card with no stored key falls back to the factory
+key, else rejects `mgmt-key-unavailable`). It does not change the PIN, PUK or
+management key, and writes only an empty retired slot. Authentication slots
+`0x9A` / `0x9C` / `0x9D` / `0x9E` must still be empty.
+
+`preflightDedicatedPiv` issues no VERIFY. It reads the PIN and management-key
+metadata and reports `pinDefault` and `managementKey` (`default` or `custom`).
+A custom management key is no longer rejected there.
 
 ### Security
 
-- The phone can administer the PIV applet after enrollment. Anyone who can
-  read that device secret can replace slot keys. It does not leave the
-  device, and signing does not use it.
-- A different phone that only knows the PIN can sign existing slots. It
-  cannot generate another slot unless the management key is still the
-  factory default.
-- Reinstalling the app drops the stored management key. Existing keys still
-  sign. New slots then fail with `mgmt-key-custom`.
+- Anyone who knows the PIN and holds the card can administer the PIV applet:
+  the PIN unlocks the management key. Signing does not use it.
+- A card with a custom management key that is not PIN-protected cannot get
+  another slot from the app (`mgmt-key-custom` / `mgmt-key-unavailable`).
+- Reinstalling the app loses nothing: the key lives on the card.
 - Tolerating occupied retired slots means the card is no longer proven empty
   of other PIV identities in `0x82`–`0x95`. Those keys are not overwritten
   unless the caller passes `replaceOccupied` for that exact slot.
-- Resetting the PIV application still destroys every slot and deletes the
-  stored management key. The device-wide serial registry still blocks a reset
+- Resetting the PIV application still destroys every slot and the stored
+  management key. The device-wide serial registry still blocks a reset
   of a serial that is an enrolled vault key.
 - One physical YubiKey can be a member of several vaults, one key per retired
   slot. Losing the card and the PIN exposes every vault that card can spend.
