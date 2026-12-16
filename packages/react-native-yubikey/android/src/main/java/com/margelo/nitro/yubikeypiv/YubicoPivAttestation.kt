@@ -27,7 +27,6 @@ import java.util.Date
 internal object YubicoPivAttestation {
   private const val SERIAL_OID = "1.3.6.1.4.1.41482.3.7"
   private const val POLICY_OID = "1.3.6.1.4.1.41482.3.8"
-  private const val VAULT_SUBJECT_CN = "YubiKey PIV Attestation 82"
 
   private val legacyRootFingerprints = setOf(
     "7e996a28e3055223733c9aec897900eda9b746e3e15d419556ac6a1179879a50",
@@ -123,6 +122,7 @@ internal object YubicoPivAttestation {
     f9: X509Certificate,
     generatedSec1: ByteArray,
     expectedSerial: String,
+    expectedSlot: Int,
     authorities: Authorities,
     now: Date = Date()
   ) {
@@ -138,8 +138,8 @@ internal object YubicoPivAttestation {
     require(parsed.extensions[POLICY_OID]?.contentEquals(byteArrayOf(0x02, 0x03)) == true) {
       "slot attestation does not prove PIN-once and cached-touch policy"
     }
-    require(parsed.subjectCommonNames == listOf(VAULT_SUBJECT_CN)) {
-      "slot attestation does not identify retired slot 0x82"
+    require(parsed.subjectCommonNames == listOf(VaultPivSlot.subjectCn(expectedSlot))) {
+      "slot attestation does not identify retired slot 0x${Integer.toHexString(expectedSlot)}"
     }
     val attestedSec1 = p256Sec1(statement.publicKey)
     require(attestedSec1.contentEquals(generatedSec1)) {

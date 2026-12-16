@@ -214,7 +214,7 @@ export function VaultTransferScreen() {
     chosen !== undefined &&
     (!isDeposit || released)
 
-  /** `nickname · …tail4` for each referenced key; a key no longer in meta shows its pubkey tail. */
+  /** `nickname ·` full serial for each referenced key; a key no longer in meta shows its pubkey tail. */
   const namesFor = useCallback(
     (refs: { serial?: string; pubkey: string }[]): string =>
       refs

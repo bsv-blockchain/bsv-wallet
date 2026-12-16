@@ -31,6 +31,7 @@ class YubicoPivAttestationTest {
       f9,
       sec1(leaf),
       SERIAL,
+      0x82,
       authorities
     )
   }
@@ -43,7 +44,7 @@ class YubicoPivAttestationTest {
     val wrong = sec1(leaf).also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
     assertThrows(IllegalArgumentException::class.java) {
       YubicoPivAttestation.verifyGeneratedVaultKey(
-        leaf, f9, wrong, SERIAL, syntheticAuthorities(root)
+        leaf, f9, wrong, SERIAL, 0x82, syntheticAuthorities(root)
       )
     }
   }
@@ -57,9 +58,15 @@ class YubicoPivAttestationTest {
       YubicoPivAttestation.verifyFactoryCertificate(f9, "12345679", authorities)
     }
     val badPolicy = cert(BAD_POLICY)
+    val leaf = cert(LEAF)
     assertThrows(IllegalArgumentException::class.java) {
       YubicoPivAttestation.verifyGeneratedVaultKey(
-        badPolicy, f9, sec1(badPolicy), SERIAL, authorities
+        badPolicy, f9, sec1(badPolicy), SERIAL, 0x82, authorities
+      )
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      YubicoPivAttestation.verifyGeneratedVaultKey(
+        leaf, f9, sec1(leaf), SERIAL, 0x83, authorities
       )
     }
   }

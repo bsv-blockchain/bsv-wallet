@@ -667,7 +667,7 @@ describe('enrolled', () => {
     await settle()
     expect(screen.getByText('vault_key_section:{"count":3}')).toBeTruthy()
     expect(screen.getByText('vault_relock_choose')).toBeTruthy()
-    expect(screen.getByText('vault_relock_reason:{"names":"Desk · …0001, Safe · …0002"}')).toBeTruthy()
+    expect(screen.getByText('vault_relock_reason:{"names":"Desk · 12 340 001, Safe · 12 340 002"}')).toBeTruthy()
     expect(screen.getAllByRole('radio')).toHaveLength(2)
   })
 
@@ -719,7 +719,7 @@ describe('enrolled', () => {
 
     expect(mockBeginRemoval).toHaveBeenCalledWith(mockWallet.managers.permissionsManager, 'admin.test', '12340001')
     expect(screen.getByText('vault_relock_choose')).toBeTruthy()
-    expect(screen.getByText('vault_relock_reason_remaining:{"names":"Safe · …0002, Car · …0003"}')).toBeTruthy()
+    expect(screen.getByText('vault_relock_reason_remaining:{"names":"Safe · 12 340 002, Car · 12 340 003"}')).toBeTruthy()
   })
 
   // beginVaultKeyRemoval writes a durable pendingRemoval tombstone, and ONLY a
@@ -871,7 +871,7 @@ describe('enrolled', () => {
     expect(mockShowToast).toHaveBeenCalledWith('vault_relock_capped:{"count":2}', { type: 'info' })
     expect(mockShowAlert).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: 'vault_relock_unreachable:{"count":1,"names":"Desk · …0001"}'
+        message: 'vault_relock_unreachable:{"count":1,"names":"Desk · 12 340 001"}'
       })
     )
     expect(mockRefreshCoverage).toHaveBeenCalled()

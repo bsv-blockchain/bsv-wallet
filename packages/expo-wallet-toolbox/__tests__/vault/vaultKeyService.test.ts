@@ -159,6 +159,14 @@ const args = (over: Record<string, unknown> = {}) => ({
   ...over
 })
 
+/** Make the current mock card one this app already set up: its own PIN, its
+ * management key stored on the card behind that PIN, and a Vault key in 0x82. */
+const setUpCard = async (card: MockYubiKey, pin = '246810') => {
+  await card.protectManagementKey('MOCK-1', PIN)
+  card.occupySlot(VAULT_SLOT)
+  card.setPin(pin)
+}
+
 const rec = (n: number): VaultKeyRecord => ({
   serial: `1000000${n}`,
   slot: VAULT_SLOT,
@@ -317,13 +325,55 @@ describe('enrollKey', () => {
   })
 
   test('a wrong PIN → pin-invalid with retriesLeft; the slot is untouched', async () => {
+    await setUpCard(mock)
     const genSpy = jest.spyOn(mock, 'generateVaultKey')
     await expect(enrollKey(args({ getPin: async () => '000000' }))).rejects.toMatchObject({
       code: 'pin-invalid',
       retriesLeft: 2
     })
     expect(genSpy).not.toHaveBeenCalled()
-    expect(await mock.readVaultPublicKey('MOCK-1')).toBeNull()
+    expect(await mock.readVaultPublicKey('MOCK-1', 0x83)).toBeNull()
+  })
+
+  test('a second Vault key on a YubiKey in use keeps its PIN and PUK and takes the next empty slot', async () => {
+    await setUpCard(mock)
+    const requestPukChange = jest.fn(async () => ({ oldPuk: '12345678', newPuk: '87654321' }))
+    const requestPinChange = jest.fn(async () => ({ oldPin: PIN, newPin: '654321' }))
+    const genSpy = jest.spyOn(mock, 'generateVaultKey')
+    const pinSpy = jest.spyOn(mock, 'changePin')
+    const pukSpy = jest.spyOn(mock, 'changePuk')
+    const protectSpy = jest.spyOn(mock, 'protectManagementKey')
+    const record = await enrollKey(args({ getPin: async () => '246810', requestPinChange, requestPukChange }))
+    expect(record.slot).toBe(0x83)
+    // The existing PIN goes to native, which reads the management key behind it.
+    expect(genSpy).toHaveBeenCalledWith('MOCK-1', 0x83, false, '246810')
+    expect(requestPinChange).not.toHaveBeenCalled()
+    expect(requestPukChange).not.toHaveBeenCalled()
+    expect(pinSpy).not.toHaveBeenCalled()
+    expect(pukSpy).not.toHaveBeenCalled()
+    expect(protectSpy).not.toHaveBeenCalled()
+    expect((await mock.verifyPin('MOCK-1', '246810')).ok).toBe(true)
+    expect(await vaultStore.getEnrollmentQuarantines()).toEqual([])
+  })
+
+  test('a YubiKey still on the factory PIN is refused as "in use" before any VERIFY', async () => {
+    const verify = jest.spyOn(mock, 'verifyPin')
+    await expect(enrollKey(args({ getPin: async () => '246810' }))).rejects.toMatchObject({
+      code: 'card-is-new',
+      details: { serial: 'MOCK-1' }
+    })
+    expect(verify).not.toHaveBeenCalled()
+    expect((await mock.getKeyInfo()).pinRetries).toBe(3)
+  })
+
+  test('a card an earlier app version set up is refused plainly, with no crash marker left behind', async () => {
+    await setUpCard(mock)
+    mock.dropOnCardManagementKey()
+    const err = await enrollKey(args({ getPin: async () => '246810' })).catch(e => e)
+    expect(err).not.toBeInstanceOf(VaultEnrollmentPartialError)
+    expect(err).toMatchObject({ code: 'mgmt-key-unavailable', details: { serial: 'MOCK-1' } })
+    expect(await vaultStore.getEnrollmentQuarantines()).toEqual([])
+    expect(await mock.readVaultPublicKey('MOCK-1', 0x83)).toBeNull()
   })
 
   test('a factory-PIN key (user enters 123456) forces a PIN change that reaches the card', async () => {
@@ -376,10 +426,12 @@ describe('enrollKey', () => {
     mock = new MockYubiKey()
     mock.insertKey('MOCK-2')
     setMockDriver(mock)
-    await mock.protectManagementKey('MOCK-2')
+    await mock.protectManagementKey('MOCK-2', PIN)
+    mock.dropOnCardManagementKey()
     const pin2 = jest.spyOn(mock, 'changePin')
     const puk2 = jest.spyOn(mock, 'changePuk')
     const generate2 = jest.spyOn(mock, 'generateVaultKey')
+    // Factory PIN, but a changed management key: personalised by another tool.
     await expect(enrollKey(args())).rejects.toMatchObject({ code: 'mgmt-key-custom' })
     expect(pin2).not.toHaveBeenCalled()
     expect(puk2).not.toHaveBeenCalled()
@@ -422,38 +474,42 @@ describe('enrollKey', () => {
     const verify = jest.spyOn(mock, 'verifyPin')
     mock.personalise('999999', '99999999')
 
-    await expect(enrollKey(args())).rejects.toMatchObject({ code: 'mgmt-key-custom' })
+    await expect(enrollKey(args())).rejects.toMatchObject({ code: 'card-in-use' })
 
     expect(verify).not.toHaveBeenCalled()
     expect((await mock.getKeyInfo()).pinRetries).toBe(3)
   })
 
-  test.each(['pin-invalid', 'puk-invalid', 'mgmt-key-custom', 'attestation-invalid'] as const)(
-    '%s from the card session carries the serial so a later reset can bind to that key',
-    async code => {
-      let over: Record<string, unknown> = {}
-      if (code === 'mgmt-key-custom') {
-        mock.personalise('999999', '99999999')
-      } else if (code === 'attestation-invalid') {
-        mock.setManufacturerAttested(false)
-      } else if (code === 'pin-invalid') {
-        mock.setPin('998877') // enrollKey is handed the factory PIN by its caller
-      } else {
-        // A wrong PUK is only a bare puk-invalid while no earlier mutation has
-        // landed, so this card must already carry a non-factory PIN.
-        mock.setPin('999999')
-        over = {
-          getPin: async () => '999999',
-          requestPukChange: async () => ({ oldPuk: '11111111', newPuk: '87654321' })
-        }
-      }
-
-      await expect(enrollKey(args(over))).rejects.toMatchObject({
-        code,
-        details: { serial: 'MOCK-1' }
-      })
+  test.each([
+    'pin-invalid',
+    'card-in-use',
+    'card-setup-incomplete',
+    'mgmt-key-unavailable',
+    'attestation-invalid'
+  ] as const)('%s from the card session carries the serial so a later reset can bind to that key', async code => {
+    let over: Record<string, unknown> = {}
+    if (code === 'card-in-use') {
+      mock.personalise('999999', '99999999')
+    } else if (code === 'attestation-invalid') {
+      mock.setManufacturerAttested(false)
+    } else if (code === 'pin-invalid') {
+      await setUpCard(mock, '998877')
+      over = { getPin: async () => '000000' }
+    } else if (code === 'card-setup-incomplete') {
+      // Its own PIN, but the factory management key and maybe the factory PUK.
+      mock.setPin('999999')
+      over = { getPin: async () => '999999' }
+    } else {
+      await setUpCard(mock, '998877')
+      mock.dropOnCardManagementKey()
+      over = { getPin: async () => '998877' }
     }
-  )
+
+    await expect(enrollKey(args(over))).rejects.toMatchObject({
+      code,
+      details: { serial: 'MOCK-1' }
+    })
+  })
 
   test('tagging the serial never rebuilds a partial-enrollment error or a foreign throwable', async () => {
     // A rebuilt VaultError would silently drop stage/record/recoverySaved and
@@ -558,7 +614,6 @@ describe('enrollKey', () => {
   })
 
   test('writes a PUK-change crash marker before issuing the PUK APDU', async () => {
-    mock.setPin('999999')
     let rejectChange!: (error: unknown) => void
     let started!: () => void
     const called = new Promise<void>(resolve => {
@@ -571,7 +626,7 @@ describe('enrollKey', () => {
           started()
         })
     )
-    const enrollment = enrollKey(args({ getPin: async () => '999999' }))
+    const enrollment = enrollKey(args())
     await called
     expect(await vaultStore.getEnrollmentQuarantines()).toEqual([
       expect.objectContaining({ serial: 'MOCK-1', stage: 'puk-change-uncertain' })
@@ -678,8 +733,8 @@ describe('enrollKey', () => {
   test('a scope switch after key protection returns a recoverable public record and never writes wallet B', async () => {
     const scopeA = vaultStore.captureScopeToken()
     const realProtect = mock.protectManagementKey.bind(mock)
-    jest.spyOn(mock, 'protectManagementKey').mockImplementationOnce(async serial => {
-      const result = await realProtect(serial)
+    jest.spyOn(mock, 'protectManagementKey').mockImplementationOnce(async (serial, pin) => {
+      const result = await realProtect(serial, pin)
       vaultStore.configureScope({ identityKey: '03' + 'cd'.repeat(32), chain: 'test' })
       return result
     })
@@ -704,7 +759,13 @@ describe('enrollKey', () => {
     expect(puk).toHaveBeenCalledWith('MOCK-1', '12345678', '87654321')
     expect(protect).toHaveBeenCalledTimes(1)
     await expect(mock.changePuk('MOCK-1', '12345678', '11223344')).rejects.toMatchObject({ code: 'puk-invalid' })
-    await expect(mock.generateVaultKey('MOCK-1')).rejects.toMatchObject({ code: 'mgmt-key-custom' })
+    expect(protect).toHaveBeenCalledWith('MOCK-1', '654321')
+    // The factory management key is gone; the new one opens behind the new PIN.
+    await expect(mock.generateVaultKey('MOCK-1', 0x83)).rejects.toMatchObject({ code: 'mgmt-key-custom' })
+    await expect(mock.generateVaultKey('MOCK-1', VAULT_SLOT, false, '654321')).rejects.toMatchObject({
+      code: 'slot-occupied'
+    })
+    await expect(mock.generateVaultKey('MOCK-1', null, false, '654321')).resolves.toMatchObject({ slot: 0x83 })
   })
 
   test('reports a generated key explicitly when management protection does not confirm', async () => {
@@ -777,16 +838,17 @@ describe('enrollKey', () => {
     await expect(mock.changePuk('MOCK-1', '87654321', '11223344')).resolves.toMatchObject({ ok: true })
   })
 
-  test('a definitely wrong PUK is not called partial when no earlier mutation occurred', async () => {
+  test('a card with its own PIN but the factory management key is refused before any VERIFY', async () => {
+    // Its PUK may still be the factory one, and the PUK cannot be rotated
+    // without knowing it. A reset makes it a new YubiKey.
     mock.setPin('999999')
-    await expect(
-      enrollKey(
-        args({
-          getPin: async () => '999999',
-          requestPukChange: async () => ({ oldPuk: '11111111', newPuk: '87654321' })
-        })
-      )
-    ).rejects.toMatchObject({ code: 'puk-invalid', retriesLeft: 2 })
+    const verify = jest.spyOn(mock, 'verifyPin')
+    const puk = jest.spyOn(mock, 'changePuk')
+    await expect(enrollKey(args({ getPin: async () => '999999' }))).rejects.toMatchObject({
+      code: 'card-setup-incomplete'
+    })
+    expect(verify).not.toHaveBeenCalled()
+    expect(puk).not.toHaveBeenCalled()
     expect(await vaultStore.getMeta()).toBeNull()
     expect(await mock.readVaultPublicKey('MOCK-1')).toBeNull()
   })
@@ -801,7 +863,7 @@ describe('enrollKey', () => {
   })
 
   test('a non-factory PIN never triggers a change and never burns a retry', async () => {
-    mock.setPin('999999') // key already has a custom PIN
+    await setUpCard(mock, '999999') // key already holds a Vault key behind its PIN
     let changeCalled = false
     await enrollKey(
       args({
@@ -816,15 +878,22 @@ describe('enrollKey', () => {
     expect((await mock.getKeyInfo()).pinRetries).toBe(3)
   })
 
-  test('refuses an occupied slot before changing the PUK or generating over it', async () => {
+  test('a factory card with keys in its retired slots is refused before any PIN or credential reaches it', async () => {
     mock.occupySlot() // e.g. an age-plugin-yubikey identity in slot 82
     const existing = (await mock.readVaultPublicKey('MOCK-1'))!.publicKey
+    const verify = jest.spyOn(mock, 'verifyPin')
     const genSpy = jest.spyOn(mock, 'generateVaultKey')
+    const pinSpy = jest.spyOn(mock, 'changePin')
     const pukSpy = jest.spyOn(mock, 'changePuk')
+    // First-time setup would change the PIN, PUK and management key under
+    // someone else's keys, so it is refused as master did, with the code that
+    // opens the wizard's Replace/Reset page.
     await expect(enrollKey(args())).rejects.toMatchObject({ code: 'slot-occupied' })
+    expect(verify).not.toHaveBeenCalled()
     expect(genSpy).not.toHaveBeenCalled()
+    expect(pinSpy).not.toHaveBeenCalled()
     expect(pukSpy).not.toHaveBeenCalled()
-    expect(compressPubkey((await mock.readVaultPublicKey('MOCK-1'))!.publicKey)).toBe(compressPubkey(existing))
+    expect(compressPubkey((await mock.readVaultPublicKey('MOCK-1', 0x82))!.publicKey)).toBe(compressPubkey(existing))
   })
 
   describe('replacing an occupied Vault slot (reset-new-phone gate)', () => {
@@ -987,7 +1056,10 @@ describe('enrollKey', () => {
     jest.spyOn(key, 'preflightDedicatedPiv').mockResolvedValue({
       ok: true,
       inspection: 'metadata',
-      manufacturerAttestation: 'verified'
+      manufacturerAttestation: 'verified',
+      occupiedRetiredSlots: [],
+      managementKey: 'default',
+      pinDefault: true
     })
 
   test('the slot probe refuses a readable slot key that preflight waved through', async () => {
@@ -1094,9 +1166,9 @@ describe('enrollKey', () => {
 
   test('malformed key material after generation is an explicit partial state and the occupied slot is not retried', async () => {
     const realGenerate = mock.generateVaultKey.bind(mock)
-    const generate = jest.spyOn(mock, 'generateVaultKey').mockImplementationOnce(async slot => {
-      await realGenerate(slot)
-      return { publicKey: '04aabb', manufacturerAttestation: 'verified' }
+    const generate = jest.spyOn(mock, 'generateVaultKey').mockImplementationOnce(async (serial, slot, replace) => {
+      const generated = await realGenerate(serial, slot, replace)
+      return { publicKey: '04aabb', manufacturerAttestation: 'verified' as const, slot: generated.slot }
     })
     const err = await enrollKey(args()).catch(e => e)
     expect(err).toMatchObject({ code: 'enrollment-partial', stage: 'generation-uncertain' })
@@ -1655,5 +1727,95 @@ describe('addVaultKey / disableVault', () => {
     expect(meta.keys.map(k => k.serial)).toEqual(['10000001', '10000002'])
     expect(meta.staged).toEqual(rec(4))
     expect(await vaultStore.getMetaTag()).not.toBeNull()
+  })
+})
+
+describe('retired PIV slot selection', () => {
+  test('a fresh card with no slot still lands in 0x82 and rotates credentials', async () => {
+    const puk = jest.spyOn(mock, 'changePuk')
+    const protect = jest.spyOn(mock, 'protectManagementKey')
+    const record = await enrollKey(args())
+    expect(record.slot).toBe(0x82)
+    expect(puk).toHaveBeenCalled()
+    expect(protect).toHaveBeenCalledTimes(1)
+  })
+
+  test('an explicit retired slot is persisted and signed', async () => {
+    const record = await enrollKey(args({ slot: 0x90 }))
+    expect(record.slot).toBe(0x90)
+    expect(compressPubkey((await mock.readVaultPublicKey('MOCK-1', 0x90))!.publicKey)).toBe(record.pubkey)
+    expect(await mock.readVaultPublicKey('MOCK-1', 0x82)).toBeNull()
+    await mock.verifyPin('MOCK-1', '654321')
+    await expect(mock.signEcdsa('MOCK-1', '654321', 'ab'.repeat(32), 0x90, record.pubkey)).resolves.toHaveProperty(
+      'signature'
+    )
+  })
+
+  test('slots outside 0x82–0x95 are rejected before the card is touched', async () => {
+    const info = jest.spyOn(mock, 'getKeyInfo')
+    for (const slot of [0x9a, 0x9c, 0x9d, 0x9e, 0x9b, 0xf9, 0x80, 0x81, 1.5]) {
+      await expect(enrollKey(args({ slot }))).rejects.toMatchObject({ code: 'slot-invalid' })
+    }
+    expect(info).not.toHaveBeenCalled()
+  })
+
+  test('an explicit occupied slot is refused unless replacement is consented', async () => {
+    mock.occupySlot(0x90)
+    const before = (await mock.readVaultPublicKey('MOCK-1', 0x90))!.publicKey
+    await expect(enrollKey(args({ slot: 0x90 }))).rejects.toMatchObject({ code: 'slot-occupied' })
+    expect((await mock.readVaultPublicKey('MOCK-1', 0x90))!.publicKey).toBe(before)
+
+    const record = await enrollKey(args({ slot: 0x90, replaceOccupiedVaultSlot: true, acknowledgeFundsLoss: true }))
+    expect(record.slot).toBe(0x90)
+    expect((await mock.readVaultPublicKey('MOCK-1', 0x90))!.publicKey).not.toBe(before)
+  })
+
+  test('a second enrollment keeps the existing key, PIN and PUK and uses the next slot', async () => {
+    const first = await enrollKey(args())
+    await vaultStore.discardEnrollmentDraft(first.serial)
+    mock.setPin('654321')
+    const puk = jest.spyOn(mock, 'changePuk')
+    const protect = jest.spyOn(mock, 'protectManagementKey')
+    const changePin = jest.spyOn(mock, 'changePin')
+    const second = await enrollKey(
+      args({
+        getPin: async () => '654321',
+        requestPinChange: async () => {
+          throw new Error('pin change should not be requested')
+        }
+      })
+    )
+    expect(second.slot).toBe(0x83)
+    expect(second.pubkey).not.toBe(first.pubkey)
+    expect(compressPubkey((await mock.readVaultPublicKey('MOCK-1', 0x82))!.publicKey)).toBe(first.pubkey)
+    expect(puk).not.toHaveBeenCalled()
+    expect(protect).not.toHaveBeenCalled()
+    expect(changePin).not.toHaveBeenCalled()
+    await expect(
+      mock.signEcdsa('MOCK-1', '654321', 'cd'.repeat(32), 0x82, '02' + '11'.repeat(32))
+    ).rejects.toMatchObject({ code: 'wrong-key' })
+  })
+
+  test('a card already set up refuses the factory PIN before any VERIFY', async () => {
+    const first = await enrollKey(args())
+    await vaultStore.discardEnrollmentDraft(first.serial)
+    const verify = jest.spyOn(mock, 'verifyPin')
+    const generate = jest.spyOn(mock, 'generateVaultKey')
+    // The user called it a new YubiKey, so the wizard supplied the factory PIN.
+    await expect(enrollKey(args())).rejects.toMatchObject({ code: 'card-in-use' })
+    expect(verify).not.toHaveBeenCalled()
+    expect(generate).not.toHaveBeenCalled()
+    expect((await mock.getKeyInfo()).pinRetries).toBe(3)
+  })
+
+  test('a card with every retired slot occupied cannot take another vault key', async () => {
+    await setUpCard(mock)
+    for (let slot = 0x83; slot <= 0x95; slot++) mock.occupySlot(slot)
+    const verify = jest.spyOn(mock, 'verifyPin')
+    await expect(enrollKey(args({ getPin: async () => '246810' }))).rejects.toMatchObject({
+      code: 'no-free-vault-slot'
+    })
+    // Refused from the slot survey, before the PIN reaches the card.
+    expect(verify).not.toHaveBeenCalled()
   })
 })

@@ -305,7 +305,7 @@ describe('native adapter', () => {
     changePuk: async () => '{}',
     preflightDedicatedPiv: async (...args: unknown[]) => {
       calls.push(['preflightDedicatedPiv', ...args])
-      return '{"ok":true,"inspection":"attestation","manufacturerAttestation":"verified"}'
+      return '{"ok":true,"inspection":"attestation","manufacturerAttestation":"verified","managementKey":"custom","pinDefault":false}'
     },
     generateVaultKey: async (...args: unknown[]) => {
       calls.push(['generateVaultKey', ...args])
@@ -339,10 +339,11 @@ describe('native adapter', () => {
 
     await expect(getVaultDriver()!.generateVaultKey('S1')).resolves.toEqual({
       publicKey: '04' + '11'.repeat(64),
-      manufacturerAttestation: 'verified'
+      manufacturerAttestation: 'verified',
+      slot: 0x82
     })
 
-    expect(calls[0]).toEqual(['generateVaultKey', 'S1'])
+    expect(calls[0]).toEqual(['generateVaultKey', 'S1', null, false, null])
   })
 
   it('parses the native slot-occupancy answer, which is not the key read', async () => {
@@ -369,9 +370,44 @@ describe('native adapter', () => {
     await expect(getVaultDriver()!.preflightDedicatedPiv('S1')).resolves.toEqual({
       ok: true,
       inspection: 'attestation',
-      manufacturerAttestation: 'verified'
+      manufacturerAttestation: 'verified',
+      managementKey: 'custom',
+      pinDefault: false
     })
-    expect(calls).toEqual([['preflightDedicatedPiv', 'S1', false]])
+    expect(calls).toEqual([['preflightDedicatedPiv', 'S1', false, null]])
+  })
+
+  it('refuses a preflight from a native build that does not report the PIN and management-key state', async () => {
+    const calls: unknown[][] = []
+    const fake = nativeFake(calls)
+    fake.preflightDedicatedPiv = async () =>
+      '{"ok":true,"inspection":"attestation","manufacturerAttestation":"verified"}'
+    jest.doMock('react-native-yubikey', () => ({ getYubiKeyPiv: () => fake }))
+    jest.resetModules()
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getVaultDriver } = require('../../core/services/vault/driver')
+
+    await expect(getVaultDriver()!.preflightDedicatedPiv('S1')).rejects.toMatchObject({ code: 'driver-unavailable' })
+  })
+
+  it('forwards the existing PIN to generation and to management-key protection', async () => {
+    const calls: unknown[][] = []
+    const fake = nativeFake(calls)
+    fake.protectManagementKey = async (...args: unknown[]) => {
+      calls.push(['protectManagementKey', ...args])
+      return '{"ok":true}'
+    }
+    jest.doMock('react-native-yubikey', () => ({ getYubiKeyPiv: () => fake }))
+    jest.resetModules()
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getVaultDriver } = require('../../core/services/vault/driver')
+
+    await getVaultDriver()!.generateVaultKey('S1', 0x83, false, '246810')
+    await getVaultDriver()!.protectManagementKey('S1', '246810')
+    expect(calls).toEqual([
+      ['generateVaultKey', 'S1', 0x83, false, '246810'],
+      ['protectManagementKey', 'S1', '246810']
+    ])
   })
 
   it('forwards the expected serial to every fixed-slot operation', async () => {
@@ -383,7 +419,7 @@ describe('native adapter', () => {
 
     await getVaultDriver()!.generateVaultKey('S1')
     await getVaultDriver()!.signEcdsa('S1', '123456', 'aa'.repeat(32))
-    expect(calls).toEqual([['generateVaultKey', 'S1']])
+    expect(calls).toEqual([['generateVaultKey', 'S1', null, false, null]])
   })
 
   it('forwards the NFC alert text to startDiscovery, and an empty string when none is given', () => {

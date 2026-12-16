@@ -22,12 +22,12 @@ public protocol HybridYubiKeyPivSpec_protocol: HybridObject {
   func verifyPin(expectedSerial: String, pin: String) throws -> Promise<String>
   func changePin(expectedSerial: String, oldPin: String, newPin: String) throws -> Promise<String>
   func changePuk(expectedSerial: String, oldPuk: String, newPuk: String) throws -> Promise<String>
-  func preflightDedicatedPiv(expectedSerial: String, allowOccupiedVaultSlot: Bool) throws -> Promise<String>
-  func generateVaultKey(expectedSerial: String) throws -> Promise<String>
-  func protectManagementKey(expectedSerial: String) throws -> Promise<String>
-  func readVaultPublicKey(expectedSerial: String) throws -> Promise<String>
-  func isVaultSlotOccupied(expectedSerial: String) throws -> Promise<String>
-  func signEcdsa(expectedSerial: String, pin: String, digest: String) throws -> Promise<String>
+  func preflightDedicatedPiv(expectedSerial: String, allowOccupiedVaultSlot: Bool, slot: Variant_NullType_Double?) throws -> Promise<String>
+  func generateVaultKey(expectedSerial: String, slot: Variant_NullType_Double?, replaceOccupied: Bool, pin: Variant_NullType_String?) throws -> Promise<String>
+  func protectManagementKey(expectedSerial: String, pin: String) throws -> Promise<String>
+  func readVaultPublicKey(expectedSerial: String, slot: Variant_NullType_Double?) throws -> Promise<String>
+  func isVaultSlotOccupied(expectedSerial: String, slot: Variant_NullType_Double?) throws -> Promise<String>
+  func signEcdsa(expectedSerial: String, pin: String, digest: String, slot: Variant_NullType_Double?, expectedPublicKey: Variant_NullType_String?) throws -> Promise<String>
   func resetPivApplication(expectedSerial: String) throws -> Promise<String>
   func otpSlotState(expectedSerial: String) throws -> Promise<String>
   func beginOtpEnrollment() throws -> Promise<String>

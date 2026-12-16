@@ -19,9 +19,9 @@ const KEYS = [
   { serial: '12340002', slot: 0x82, pubkey: '02' + 'b'.repeat(64), nickname: 'Safe', enrolledAt: 2 }
 ]
 
-test('vaultKeyLabel is nickname · …serialTail4', () => {
-  expect(vaultKeyLabel(KEYS[0])).toBe('Desk · …0001')
-  expect(vaultKeyLabel({ nickname: 'X', serial: '7' })).toBe('X · …7')
+test('vaultKeyLabel is nickname · full serial', () => {
+  expect(vaultKeyLabel(KEYS[0])).toBe('Desk · 12 340 001')
+  expect(vaultKeyLabel({ nickname: 'X', serial: '7' })).toBe('X · 7')
 })
 
 test('renders one radio row per key, marks the selected one, reports a press', () => {
@@ -29,12 +29,12 @@ test('renders one radio row per key, marks the selected one, reports a press', (
   const screen = render(<KeyChooser keys={KEYS} selected="12340002" onSelect={onSelect} />)
   const rows = screen.getAllByRole('radio')
   expect(rows).toHaveLength(2)
-  expect(screen.getByText('Desk · …0001')).toBeTruthy()
-  expect(screen.getByText('Safe · …0002')).toBeTruthy()
+  expect(screen.getByText('Desk · 12 340 001')).toBeTruthy()
+  expect(screen.getByText('Safe · 12 340 002')).toBeTruthy()
   expect(rows[0].props.accessibilityState).toEqual({ selected: false })
   expect(rows[1].props.accessibilityState).toEqual({ selected: true })
 
-  fireEvent.press(screen.getByText('Desk · …0001'))
+  fireEvent.press(screen.getByText('Desk · 12 340 001'))
   expect(onSelect).toHaveBeenCalledWith('12340001')
 })
 

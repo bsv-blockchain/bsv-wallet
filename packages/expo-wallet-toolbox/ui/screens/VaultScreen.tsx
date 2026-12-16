@@ -466,7 +466,7 @@ export function VaultScreen({ keyArt: KeyArt }: { keyArt?: HardwareKeyArtCompone
   }, [pm, meta?.pendingRemoval, removalState, adminOriginator, reload])
 
   // ── helpers ─────────────────────────────────────────────────────────
-  /** `nickname · …tail4` for each referenced key; a key no longer in meta shows its pubkey tail. */
+  /** `nickname ·` full serial for each referenced key; a key no longer in meta shows its pubkey tail. */
   const namesFor = useCallback(
     (refs: { serial?: string; pubkey: string }[]): string =>
       refs

@@ -13,7 +13,6 @@ import Security
 enum YubicoPivAttestation {
   private static let serialOID = "1.3.6.1.4.1.41482.3.7"
   private static let policyOID = "1.3.6.1.4.1.41482.3.8"
-  private static let vaultSubjectCN = "YubiKey PIV Attestation 82"
 
   private static let legacyRootFingerprints: Set<String> = [
     "7e996a28e3055223733c9aec897900eda9b746e3e15d419556ac6a1179879a50",
@@ -162,6 +161,7 @@ enum YubicoPivAttestation {
     f9: SecCertificate,
     generatedSec1: Data,
     expectedSerial: String,
+    expectedSlot: UInt,
     authorities: Authorities
   ) throws {
     try verifyFactoryCertificate(f9, expectedSerial: expectedSerial, authorities: authorities)
@@ -174,8 +174,9 @@ enum YubicoPivAttestation {
     guard parsed.extensions[policyOID] == Data([0x02, 0x03]) else {
       throw VerificationError.invalid("slot attestation does not prove PIN-once and cached-touch policy")
     }
-    guard parsed.subjectCommonNames == [vaultSubjectCN] else {
-      throw VerificationError.invalid("slot attestation does not identify retired slot 0x82")
+    guard parsed.subjectCommonNames == [try VaultPivSlot.subjectCN(expectedSlot)] else {
+      throw VerificationError.invalid(
+        "slot attestation does not identify retired slot 0x\(String(expectedSlot, radix: 16))")
     }
     guard let key = SecCertificateCopyKey(statement),
           let attestedSec1 = p256ExternalRepresentation(key),

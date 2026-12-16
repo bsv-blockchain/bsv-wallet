@@ -116,7 +116,7 @@ test('serial-mismatch names the vault keys read from meta', async () => {
   mockState = { phase: 'error', error: { code: 'serial-mismatch' } }
   const screen = render(<VaultCeremonySheet />)
   await settle()
-  expect(screen.getByText('vault_err_serial_mismatch:{"names":"Desk · …0001, Safe · …0002"}')).toBeTruthy()
+  expect(screen.getByText('vault_err_serial_mismatch:{"names":"Desk · 12 340 001, Safe · 12 340 002"}')).toBeTruthy()
 })
 
 test('serial-mismatch with no meta falls back to the plain wrong-key line', async () => {

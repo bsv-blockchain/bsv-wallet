@@ -13,42 +13,63 @@
 import { p256 } from '@noble/curves/nist.js'
 import { Utils } from '@bsv/sdk'
 import { VaultDriver, KeyEvent } from './driver'
+import { assertRetiredVaultSlot, resolveVaultSlot, selectEmptyRetiredSlot, VAULT_SLOT } from './pivSlot'
 import { VaultError } from './types'
 
 type TouchBehavior = 'instant' | 'timeout'
 
 const DEFAULT_PIN = '123456'
 const DEFAULT_PUK = '12345678'
-const VAULT_SLOT = 0x82
 const PIV_CODE = /^[0-9]{6,8}$/
+
+function pointsMatch(uncompressedHex: string, expected: string): boolean {
+  const norm = expected.toLowerCase().replace(/^0x/, '')
+  if (norm === uncompressedHex.toLowerCase()) return true
+  const bytes = Utils.toArray(uncompressedHex, 'hex')
+  if (bytes.length !== 65 || bytes[0] !== 0x04) return false
+  const prefix = (bytes[64] & 1) === 1 ? 0x03 : 0x02
+  const compressed = Utils.toHex([prefix, ...bytes.slice(1, 33)])
+  return norm === compressed
+}
 
 function requirePivCode(value: string, label: 'PIN' | 'PUK'): void {
   if (!PIV_CODE.test(value)) throw new VaultError('template-invalid', `PIV ${label} must be 6 to 8 ASCII digits`)
 }
 
+interface SlotMaterial {
+  priv: Uint8Array
+  pub: string
+}
+
 interface MockKeyRecord {
-  priv: Uint8Array | null
-  pub: string | null
+  /** One P-256 key per retired slot. */
+  slots: Map<number, SlotMaterial>
   pin: string
   pinRetries: number
   pinVerified: boolean
   puk: string
   pukRetries: number
+  /** The management key is no longer the factory default. */
   managementProtected: boolean
+  /** The card holds its management key behind the PIN (ykman's PIN-protected
+   * format), so any phone that knows the PIN can write another slot. False
+   * with `managementProtected` is a card an earlier app version set up. */
+  managementKeyOnCard: boolean
   /** Explicit DEV/test simulation of the native manufacturer chain gate. */
   manufacturerAttested: boolean
+  /** An authentication slot (9A/9C/9D/9E), which enrollment still refuses. */
   otherPivSlotOccupied: boolean
 }
 
 const freshRecord = (): MockKeyRecord => ({
-  priv: null,
-  pub: null,
+  slots: new Map(),
   pin: DEFAULT_PIN,
   pinRetries: 3,
   pinVerified: false,
   puk: DEFAULT_PUK,
   pukRetries: 3,
   managementProtected: false,
+  managementKeyOnCard: false,
   manufacturerAttested: true,
   otherPivSlotOccupied: false
 })
@@ -111,10 +132,18 @@ export class MockYubiKey implements VaultDriver {
   /** Simulate a slot that already holds a key on the current serial (e.g. an
    * age-plugin-yubikey identity in retired slot 82). generateVaultKey replaces
    * it — spec D6 never adopts an existing key. */
-  occupySlot(): void {
-    const r = this.record()
-    r.priv = p256.utils.randomSecretKey()
-    r.pub = Utils.toHex(Array.from(p256.getPublicKey(r.priv, false)))
+  occupySlot(slot: number = VAULT_SLOT): void {
+    const retired = assertRetiredVaultSlot(slot)
+    const priv = p256.utils.randomSecretKey()
+    const pub = Utils.toHex(Array.from(p256.getPublicKey(priv, false)))
+    this.record().slots.set(retired, { priv, pub })
+  }
+
+  /** DEV/test control: make the current card look like one an earlier app
+   * version set up. Its management key is custom and was discarded, so the
+   * card holds no PIN-protected copy. */
+  dropOnCardManagementKey(): void {
+    this.record().managementKeyOnCard = false
   }
 
   /** Simulate an unrelated certificate/key in any other user PIV slot. */
@@ -169,6 +198,12 @@ export class MockYubiKey implements VaultDriver {
   }
 
   async verifyPin(expectedSerial: string, pin: string): Promise<{ ok: boolean; retriesLeft: number }> {
+    return this.checkPin(expectedSerial, pin)
+  }
+
+  /** The VERIFY itself, shared by verifyPin and signEcdsa so a spy on the
+   * public verifyPin counts only the caller's own VERIFY calls. */
+  private checkPin(expectedSerial: string, pin: string): { ok: boolean; retriesLeft: number } {
     requirePivCode(pin, 'PIN')
     this.requireExpectedSerial(expectedSerial)
     const r = this.record()
@@ -223,43 +258,90 @@ export class MockYubiKey implements VaultDriver {
 
   async preflightDedicatedPiv(
     expectedSerial: string,
-    allowOccupiedVaultSlot = false
+    allowOccupiedVaultSlot = false,
+    slot?: number | null
   ): Promise<{
     ok: true
     inspection: 'metadata'
     manufacturerAttestation: 'verified'
+    occupiedRetiredSlots: number[]
+    managementKey: 'default' | 'custom'
+    pinDefault: boolean
   }> {
     this.requireExpectedSerial(expectedSerial)
+    const requested = slot === undefined || slot === null ? undefined : assertRetiredVaultSlot(slot)
     const r = this.record()
     if (!r.manufacturerAttested) {
       throw new VaultError('attestation-invalid', 'Factory manufacturer attestation is not trusted')
     }
-    if (r.managementProtected) throw new VaultError('mgmt-key-custom', 'Default management key rejected')
-    if ((!allowOccupiedVaultSlot && r.priv) || r.otherPivSlotOccupied) {
+    // Read from metadata, as native does: no VERIFY, no retry spent.
+    const managementKey: 'default' | 'custom' = r.managementProtected ? 'custom' : 'default'
+    const pinDefault = r.pin === DEFAULT_PIN
+    if (r.otherPivSlotOccupied) {
       throw new VaultError('slot-occupied', 'The PIV application already contains a user key')
     }
-    return { ok: true, inspection: 'metadata', manufacturerAttestation: 'verified' }
+    const occupiedRetiredSlots = [...r.slots.keys()].sort((a, b) => a - b)
+    if (requested !== undefined && r.slots.has(requested) && !allowOccupiedVaultSlot) {
+      throw new VaultError('slot-occupied', `PIV slot 0x${requested.toString(16)} is occupied`)
+    }
+    return {
+      ok: true,
+      inspection: 'metadata',
+      manufacturerAttestation: 'verified',
+      occupiedRetiredSlots,
+      managementKey,
+      pinDefault
+    }
   }
 
-  async generateVaultKey(expectedSerial: string): Promise<{
+  async generateVaultKey(
+    expectedSerial: string,
+    slot?: number | null,
+    replaceOccupied = false,
+    pin: string | null = null
+  ): Promise<{
     publicKey: string
     manufacturerAttestation: 'verified'
+    slot: number
   }> {
     this.requireExpectedSerial(expectedSerial)
     const r = this.record()
-    if (r.managementProtected) throw new VaultError('mgmt-key-custom', 'Management key is protected')
+    if (pin === null || pin === undefined) {
+      if (r.managementProtected) throw new VaultError('mgmt-key-custom', 'Default management key rejected')
+    } else {
+      // Native VERIFYs the PIN, then reads the PIN-protected key from the card.
+      const verified = this.checkPin(expectedSerial, pin)
+      if (!verified.ok) throw new VaultError('pin-invalid', 'Wrong PIN', verified.retriesLeft)
+      if (r.managementProtected && !r.managementKeyOnCard) {
+        throw new VaultError('mgmt-key-unavailable', 'This YubiKey has no PIN-protected management key')
+      }
+    }
     if (!r.manufacturerAttested) {
       throw new VaultError('attestation-invalid', 'Generated key manufacturer attestation failed')
     }
-    r.priv = p256.utils.randomSecretKey()
-    r.pub = Utils.toHex(Array.from(p256.getPublicKey(r.priv, false)))
-    return { publicKey: r.pub, manufacturerAttestation: 'verified' }
+    const chosen =
+      slot === undefined || slot === null
+        ? replaceOccupied
+          ? VAULT_SLOT
+          : selectEmptyRetiredSlot(new Set(r.slots.keys()))
+        : assertRetiredVaultSlot(slot)
+    if (r.slots.has(chosen) && !replaceOccupied) {
+      throw new VaultError('slot-occupied', `PIV slot 0x${chosen.toString(16)} is occupied`)
+    }
+    const priv = p256.utils.randomSecretKey()
+    const pub = Utils.toHex(Array.from(p256.getPublicKey(priv, false)))
+    r.slots.set(chosen, { priv, pub })
+    return { publicKey: pub, manufacturerAttestation: 'verified', slot: chosen }
   }
 
-  async protectManagementKey(expectedSerial: string): Promise<{ ok: true }> {
+  async protectManagementKey(expectedSerial: string, pin: string): Promise<{ ok: true }> {
     this.requireExpectedSerial(expectedSerial)
     const r = this.record()
-    if (r.managementProtected) throw new VaultError('mgmt-key-custom', 'Management key is already protected')
+    if (r.managementProtected) throw new VaultError('mgmt-key-custom', 'Default management key rejected')
+    // The PIN-protected object needs a verified PIN, as on the real card.
+    const verified = this.checkPin(expectedSerial, pin)
+    if (!verified.ok) throw new VaultError('pin-invalid', 'Wrong PIN', verified.retriesLeft)
+    r.managementKeyOnCard = true
     r.managementProtected = true
     return { ok: true }
   }
@@ -301,14 +383,15 @@ export class MockYubiKey implements VaultDriver {
       r.pinRetries === 3 &&
       r.pukRetries === 3 &&
       !r.managementProtected &&
-      r.priv === null
+      r.slots.size === 0
     )
   }
 
-  async readVaultPublicKey(expectedSerial: string): Promise<{ publicKey: string } | null> {
+  async readVaultPublicKey(expectedSerial: string, slot?: number | null): Promise<{ publicKey: string } | null> {
+    const chosen = resolveVaultSlot(slot)
     this.requireExpectedSerial(expectedSerial)
-    const r = this.record()
-    return r.pub ? { publicKey: r.pub } : null
+    const material = this.record().slots.get(chosen)
+    return material ? { publicKey: material.pub } : null
   }
 
   /** The card's own occupancy answer for slot 0x82.
@@ -319,9 +402,10 @@ export class MockYubiKey implements VaultDriver {
    * software card has no such asymmetry, so here the two agree; the split
    * exists so a caller that needs occupancy is asking the question both
    * platforms can actually answer. */
-  async isVaultSlotOccupied(expectedSerial: string): Promise<{ occupied: boolean }> {
+  async isVaultSlotOccupied(expectedSerial: string, slot?: number | null): Promise<{ occupied: boolean }> {
+    const chosen = resolveVaultSlot(slot)
     this.requireExpectedSerial(expectedSerial)
-    return { occupied: this.record().pub !== null }
+    return { occupied: this.record().slots.has(chosen) }
   }
 
   /** Software stand-in for the card's GENERAL AUTHENTICATE.
@@ -336,19 +420,31 @@ export class MockYubiKey implements VaultDriver {
    * script accepts both (spec §2.5). A mock that only emitted low-S could not
    * catch downstream code that mishandles a non-canonical signature.
    */
-  async signEcdsa(expectedSerial: string, pin: string, digest: string): Promise<{ signature: string }> {
+  async signEcdsa(
+    expectedSerial: string,
+    pin: string,
+    digest: string,
+    slot?: number | null,
+    expectedPublicKey?: string | null
+  ): Promise<{ signature: string }> {
+    const chosen = resolveVaultSlot(slot)
     this.requireExpectedSerial(expectedSerial)
     const r = this.record()
-    if (!r.pinVerified) {
-      if (!pin) throw new VaultError('pin-required', 'PIN required before signing')
-      requirePivCode(pin, 'PIN')
-      const res = await this.verifyPin(expectedSerial, pin)
-      if (!res.ok) {
-        if (res.retriesLeft <= 0) throw new VaultError('pin-locked', 'PIN is blocked', 0)
-        throw new VaultError('pin-invalid', 'Wrong PIN', res.retriesLeft)
-      }
+    const material = r.slots.get(chosen)
+    // Both native modules VERIFY the PIN they are given on every signature, even
+    // when an earlier VERIFY in the same session succeeded. Do the same here, so
+    // a test cannot pass by signing with a PIN the card never received.
+    if (!pin) throw new VaultError('pin-required', 'PIN required before signing')
+    requirePivCode(pin, 'PIN')
+    const res = this.checkPin(expectedSerial, pin)
+    if (!res.ok) {
+      if (res.retriesLeft <= 0) throw new VaultError('pin-locked', 'PIN is blocked', 0)
+      throw new VaultError('pin-invalid', 'Wrong PIN', res.retriesLeft)
     }
-    if (!r.priv) throw new VaultError('no-key', 'No key in slot')
+    if (!material) throw new VaultError('no-key', `No key in slot 0x${chosen.toString(16)}`)
+    if (expectedPublicKey && !pointsMatch(material.pub, expectedPublicKey)) {
+      throw new VaultError('wrong-key', `slot 0x${chosen.toString(16)} public key does not match the enrolled key`)
+    }
 
     const bytes = Utils.toArray(digest, 'hex')
     if (bytes.length !== 32) {
@@ -356,7 +452,7 @@ export class MockYubiKey implements VaultDriver {
     }
     if (this.touch === 'timeout') throw new VaultError('touch-timeout', 'Touch not detected')
 
-    const raw = p256.sign(Uint8Array.from(bytes), r.priv, { prehash: false, lowS: false })
+    const raw = p256.sign(Uint8Array.from(bytes), material.priv, { prehash: false, lowS: false })
     const der = p256.Signature.fromBytes(raw).toBytes('der')
     return { signature: Utils.toHex(Array.from(der)) }
   }
