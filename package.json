@@ -212,6 +212,8 @@
     },
     "moduleNameMapper": {
       "^@babel/runtime/(.*)$": "<rootDir>/node_modules/@babel/runtime/$1",
+      "^@bsv/sdk$": "<rootDir>/node_modules/@bsv/sdk/dist/cjs/mod.js",
+      "^@bsv/sdk/(.*)$": "<rootDir>/node_modules/@bsv/sdk/dist/cjs/src/$1",
       "^@bsv/backup-cache-client$": "<rootDir>/node_modules/@bsv/backup-cache-client/dist/index.js",
       "^@bsv/wallet-toolbox-client$": "<rootDir>/node_modules/@bsv/wallet-toolbox-mobile/out/index.mobile.cjs",
       "^@bsv/wallet-toolbox-mobile$": "<rootDir>/node_modules/@bsv/wallet-toolbox-mobile/out/index.mobile.cjs",

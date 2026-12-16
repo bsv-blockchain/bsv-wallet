@@ -154,6 +154,12 @@ export interface ToolboxConfig {
    */
   vaultEnabled?: boolean
   /**
+   * Whether this build offers the Post-quantum Vault. Needs `vaultEnabled` as well: it is a
+   * second, separate switch, and off unless the host passes exactly `true`. No Post-quantum
+   * entry point may enrol hardware, tap a key or create a Vault output while it is off.
+   */
+  vaultPqcEnabled?: boolean
+  /**
    * The host's push implementation. Optional: a host that ships no push SDK
    * omits it and every push feature stays off. The package never imports a
    * push SDK itself — the SDK's native module would have to be linked by every
@@ -195,6 +201,7 @@ interface ResolvedConfig {
   handleRegistry: Partial<Record<AppChain, HandleRegistryConfig>>
   handleMinLength: 1 | 2 | 3
   vaultEnabled: boolean
+  vaultPqcEnabled: boolean
   push: PushAdapter | undefined
   directPay: DirectPayHostConfig | undefined
   browserBridge: BrowserBridgeHostConfig | undefined
@@ -296,6 +303,9 @@ function checkE2eConfig(config: ToolboxConfig): string | undefined {
   if (config.vaultEnabled === true) {
     throw new Error('configureToolbox: an E2E build must not enable the vault')
   }
+  if (config.vaultPqcEnabled === true) {
+    throw new Error('configureToolbox: an E2E build must not enable the Post-quantum vault')
+  }
   if (config.push !== undefined) {
     throw new Error('configureToolbox: an E2E build must not install a push adapter')
   }
@@ -338,6 +348,7 @@ export function configureToolbox(config: ToolboxConfig): void {
     handleRegistry: config.handleRegistry ?? {},
     handleMinLength: config.handleMinLength === 1 || config.handleMinLength === 2 ? config.handleMinLength : 3,
     vaultEnabled: config.vaultEnabled === true,
+    vaultPqcEnabled: config.vaultPqcEnabled === true,
     push: config.push,
     directPay: config.directPay,
     browserBridge: config.browserBridge
@@ -492,6 +503,12 @@ export function isVaultEnabled(): boolean {
   return current?.vaultEnabled ?? false
 }
 
+/** Whether the host switched the Post-quantum Vault on. Read it through
+ * `isVaultPqcAvailable`, which adds the vault switch, mainnet and profile 0. */
+function isVaultPqcEnabled(): boolean {
+  return current?.vaultPqcEnabled ?? false
+}
+
 /**
  * The host's push implementation, if it wired one. The package never imports a
  * push SDK itself.
@@ -541,6 +558,14 @@ export function getBrowserBridgeConfig(): BrowserBridgeHostConfig {
  */
 export function isVaultAvailable(chain: AppChain, profileIndex: number): boolean {
   return isVaultEnabled() && chain === 'main' && profileIndex === 0
+}
+
+/**
+ * Whether the Post-quantum Vault is offered: everything `isVaultAvailable` needs, and the
+ * host's separate `vaultPqcEnabled` switch. Additive: it never changes `isVaultAvailable`.
+ */
+export function isVaultPqcAvailable(chain: AppChain, profileIndex: number): boolean {
+  return isVaultAvailable(chain, profileIndex) && isVaultPqcEnabled()
 }
 
 /** Test-only: drop the installed configuration. */

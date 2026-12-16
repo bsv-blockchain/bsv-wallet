@@ -77,6 +77,7 @@ import { requireVaultKeyChallenge, requireVaultOutputKeyPossession } from './out
 import { planLockKeys, type LockKeyPlan } from './lockKeys'
 import { forgetSerialsNoLongerEnrolledForIdentity } from './enrolledSerialRegistry'
 import { getVaultChainLookup, lookupMarker, noteSaltFloor, saltFloorFor, type VaultChainLookup } from './markerLookup'
+import { VAULT_PQC_ACTION_LABEL } from './pqcLabel'
 
 export const VAULT_BASKET = 'admin vault'
 /** Wallet HMAC domain used only for Vault output salts. */
@@ -804,6 +805,26 @@ const BROADCAST_ACTION_STATUSES = new Set(['sending', 'unproven'])
  */
 const ACCEPTED_ACTION_STATUSES = new Set(['unproven', 'completed'])
 
+/**
+ * A Post-quantum Vault action that touches no R1Comb state: labelled
+ * 'vault-pqc', with no output in the R1Comb basket and no input spending an
+ * R1C source (as far as the listing includes them). Every R1Comb action scan
+ * skips it, so a held Post-quantum deposit never blocks, aborts or resends
+ * anything here. An action carrying the label but touching R1Comb state is
+ * still seen.
+ *
+ * Three scans list labels only (no inputs or outputs), so there a 'vault-pqc'
+ * action is skipped on its label alone: activateStagedKeyWithoutOutputs,
+ * forgetVaultSetup and beginVaultKeyRemoval. Each only asks whether any vault
+ * action is pending, and a 'vault-pqc' action cannot spend the admin-reserved
+ * R1Comb basket.
+ */
+function isPostQuantumOnlyAction(action: VaultActionRow): boolean {
+  if (!(action.labels ?? []).includes(VAULT_PQC_ACTION_LABEL)) return false
+  if ((action.outputs ?? []).some(output => output.basket === VAULT_BASKET)) return false
+  return !(action.inputs ?? []).some(input => isR1CSourceScript(input.sourceLockingScript))
+}
+
 /** Authenticate pagination while consuming one action at a time. Detailed
  * action rows may contain several 45 KB source/output scripts, so callers must
  * retain only the small facts or references they need after this callback. */
@@ -850,6 +871,7 @@ async function scanVaultActions(
         if (!identity) throw new VaultError('no-transaction', 'Vault action listing returned an unidentified row')
         if (seen.has(identity)) throw new VaultError('no-transaction', `Vault action listing repeated ${identity}`)
         seen.add(identity)
+        if (isPostQuantumOnlyAction(action)) continue
         await onAction(action)
       }
       if (actions.length === 0) {

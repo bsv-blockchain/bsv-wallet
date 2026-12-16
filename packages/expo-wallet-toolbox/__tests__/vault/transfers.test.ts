@@ -690,6 +690,40 @@ const heldDepositAction = (
   }
 }
 
+/** A held Post-quantum Vault deposit as listActions reports it: labelled
+ * 'vault-pqc', funded by an ordinary P2PKH coin, creating an output in the
+ * separate 'admin vault pqc' basket. R1Comb must not react to it. */
+const heldPqcDepositAction = (status: 'unsigned' | 'nosend') => ({
+  ...(status === 'unsigned' ? {} : { txid: 'e5'.repeat(32) }),
+  reference: `held-pqc-${status}`,
+  status,
+  labels: ['vault', 'vault-deposit', 'vault-pqc'],
+  inputs: [
+    {
+      sourceOutpoint: `${'e6'.repeat(32)}.0`,
+      sourceSatoshis: 260_000,
+      sourceLockingScript: new P2PKH().lock(Utils.toArray('e7'.repeat(20), 'hex')).toHex()
+    }
+  ],
+  outputs: [
+    {
+      satoshis: 250_000,
+      spendable: true,
+      customInstructions: JSON.stringify({ v: 1, type: 'PQC', generation: 1, index: 0, createdAt: 1 }),
+      lockingScript: 'ab'.repeat(64),
+      outputIndex: 0,
+      basket: 'admin vault pqc'
+    },
+    {
+      satoshis: 1,
+      spendable: true,
+      lockingScript: new P2PKH().lock(Utils.toArray('e8'.repeat(20), 'hex')).toHex(),
+      outputIndex: 1,
+      basket: ''
+    }
+  ]
+})
+
 /** A v7 vault-deposit action as listActions reports it: [vault, marker,
  * descriptor, optional change] — the shape isValidHeldVaultDeposit's v7
  * branch (XR-006/INT-03) must recognize instead of wedging every subsequent
@@ -4148,6 +4182,83 @@ describe('two-phase key removal reconciliation', () => {
     vaultStore.configureScope({ identityKey: SCOPE_IDENTITY, chain: 'test' })
     expect((await vaultStore.getMeta())!.pendingRemoval).toMatchObject({ key: KEY_C, state: 'prepared' })
   }, 90_000)
+
+  it.each(['nosend', 'unsigned'] as const)(
+    'finalizes the removal while a Post-quantum deposit is held (%s)',
+    async status => {
+      const old = await beginRemoval()
+      await relockVault(wallet, ADMIN, 'Remove C', 'A-1', { revokePubkey: KEY_C.pubkey })
+      const replacementOutput = wallet.createAction.mock.calls.find(
+        ([args]) => args.outputs?.[0]?.basket === VAULT_BASKET
+      )![0].outputs[0]
+      serveVaultOutputs([fixtureFromVaultOutput(replacementOutput)])
+      serveHistory([historyAction(replacementOutput, old, 'unproven'), heldPqcDepositAction(status)])
+
+      await expect(finalizeVaultKeyRemoval(wallet, ADMIN)).resolves.toBe(true)
+      expect((await vaultStore.getMeta())!.pendingRemoval).toBeUndefined()
+      expect(wallet.abortAction).not.toHaveBeenCalled()
+    },
+    90_000
+  )
+})
+
+// ── Post-quantum Vault isolation ─────────────────────────────────────────
+
+describe('a held Post-quantum deposit does not block R1Comb', () => {
+  const serveHeld = (held: object) =>
+    wallet.listActions.mockImplementation(async (args: any) => ({
+      actions: args.labels?.includes(toolboxSdk.specOpFailedActions) ? [] : [held]
+    }))
+
+  it.each(['nosend', 'unsigned'] as const)('deposits (%s)', async status => {
+    await seedMeta()
+    serveHeld(heldPqcDepositAction(status))
+    await expect(depositToVault(wallet, ADMIN, 250_000)).resolves.toMatchObject({ txid: expect.any(String) })
+    expect(wallet.abortAction).not.toHaveBeenCalled()
+  })
+
+  it.each(['nosend', 'unsigned'] as const)(
+    're-locks (%s)',
+    async status => {
+      await seedVault([vaultFixture(500_000, [PUB_A, PUB_B])])
+      serveHeld(heldPqcDepositAction(status))
+      await expect(relockVault(wallet, ADMIN, 'Re-lock vault', 'A-1')).resolves.toMatchObject({
+        txid: expect.any(String)
+      })
+      expect(wallet.abortAction).not.toHaveBeenCalled()
+    },
+    60_000
+  )
+
+  it.each(['nosend', 'unsigned'] as const)('disables (%s)', async status => {
+    await seedMeta()
+    serveHeld(heldPqcDepositAction(status))
+    const clear = jest.fn(async (_token?: unknown) => {})
+    await expect(disableVaultWhenSafe(wallet, ADMIN, clear)).resolves.toBe(true)
+    expect(clear).toHaveBeenCalled()
+    expect(wallet.abortAction).not.toHaveBeenCalled()
+  })
+
+  it('still blocks an action labelled vault-pqc that touches an R1C source', async () => {
+    await seedMeta()
+    const { salt } = fixtureSalt(903)
+    serveHeld({
+      ...heldPqcDepositAction('nosend'),
+      inputs: [
+        {
+          sourceOutpoint: `${'a3'.repeat(32)}.0`,
+          sourceSatoshis: 250_000,
+          sourceLockingScript: buildLock({
+            commitments: [KEY_A, KEY_B].map(key => commitment(key.pubkey, salt)),
+            saltHex64: salt
+          }).toHex()
+        }
+      ]
+    })
+    const clear = jest.fn(async (_token?: unknown) => {})
+    await expect(disableVaultWhenSafe(wallet, ADMIN, clear)).rejects.toMatchObject({ code: 'action-pending' })
+    expect(clear).not.toHaveBeenCalled()
+  })
 })
 
 // ── coverage / removal / balance ─────────────────────────────────────────

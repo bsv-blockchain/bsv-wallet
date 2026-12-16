@@ -100,7 +100,7 @@ describe('tearing a wallet down stops its tick', () => {
    * The three real teardowns (rebuild, network switch, logout), told apart from
    * the build's own failure path by the vault-scope reset that follows them.
    */
-  const teardowns = clears.filter(at => source.slice(at, at + 300).includes('vaultStore.clearScope()'))
+  const teardowns = clears.filter(at => source.slice(at, at + 300).includes('clearVaultScopes()'))
 
   it('every teardown path clears the runtime — rebuild, network/profile switch and logout', () => {
     // Rebuild, network switch and profile switch share teardownBuiltWallet;
