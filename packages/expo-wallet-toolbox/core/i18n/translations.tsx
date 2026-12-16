@@ -100,6 +100,37 @@ try {
 const resources = {
   en: {
     translation: {
+      // A paymail recipient (useRecipientInput, UniversalSend). From BSV Wallet's own catalog.
+      paymail_checking: 'Checking this address…',
+      paymail_unreachable_address: 'Couldn’t reach this address. Check your connection.',
+      paymail_unsecured: 'This address isn’t on a secured domain, so the wallet can’t pay it.',
+      paymail_no_capabilities: 'This address can’t receive from this wallet.',
+      paymail_not_sent_fallback: 'Not sent. Try again.',
+      paymail_maybe_sent_generic: 'This payment may have been sent. Open it in Activity to check. Don’t pay again.',
+      paymail_maybe_sent_unclear:
+        'Their wallet didn’t answer clearly, so it may have been sent. The wallet keeps trying. Open it in Activity to retry or cancel. Don’t pay again.',
+      paymail_not_sent_send_all_unsupported: 'Pick an amount. This address can’t take “send all”.',
+      paymail_not_sent_invalid_paymail: 'That address isn’t valid. Check it and try again.',
+      paymail_not_sent_unreachable: 'Couldn’t reach their wallet. Nothing was sent.',
+      paymail_not_sent_refused: 'Their wallet turned the payment down. Nothing was sent.',
+      paymail_not_sent_invalid_destination: 'Their wallet gave bad payment details. Nothing was sent.',
+      paymail_not_sent_mint_failed: 'The payment couldn’t be made. Nothing was sent.',
+      paymail_not_sent_invalid_amount: 'Enter a valid amount.',
+      paymail_not_sent_recipient_refused: 'Their wallet refused the payment. Your money is unlocked.',
+      paymail_maybe_sent_already_delivered:
+        'Their wallet already has this payment, so it can’t be cancelled. The wallet is finishing it.',
+      paymail_maybe_sent_abort_failed:
+        'Their wallet refused the payment, but your money isn’t unlocked yet. The wallet keeps trying. Open it in Activity to retry or cancel.',
+      paymail_sent_note: 'Sent to their wallet. They have it now.',
+      paymail_broadcast_pending_note: 'Their wallet has it. The wallet is still telling the network.',
+      paymail_pending_row:
+        'A payment to this address may already be on its way. Open it in Activity to retry or cancel. Don’t pay again.',
+      paymail_earlier_payments_check: 'Couldn’t check your earlier payments. Nothing was sent. Try again.',
+      paymail_no_tokens: 'Tokens can’t be sent to this address. Send BSV instead.',
+      paymail_try_again: 'Try again',
+      paymail_pay_this_address: 'Pay this address',
+      paymail_arrives: 'Arrives',
+      paymail_arrives_accepted: 'As soon as their wallet accepts it',
       token_balances_header: 'Balances',
       wallet_coin_switcher: 'Choose which coin to show',
       wallet_activity_empty_asset: 'No {{ticker}} activity yet',
@@ -353,7 +384,8 @@ const resources = {
       vault_card_progress: '{{percent}}% checked',
       vault_card_skip: 'Skip the check',
       vault_card_skipped_title: 'Check skipped',
-      vault_card_skipped_body: 'The blockchain was not checked. If this key opens a vault, its funds are lost for good when you reset it.',
+      vault_card_skipped_body:
+        'The blockchain was not checked. If this key opens a vault, its funds are lost for good when you reset it.',
       vault_card_check: 'Check the blockchain',
       vault_card_reason: 'Reason: {{reason}}',
       vault_card_loss_ack: 'Any funds in a vault that uses this key are lost for good if you reset it.',
@@ -1377,6 +1409,35 @@ const resources = {
   },
   zh: {
     translation: {
+      // A paymail recipient (useRecipientInput, UniversalSend). From BSV Wallet's own catalog.
+      paymail_checking: '正在检查此地址…',
+      paymail_unreachable_address: '无法连接此地址。请检查网络连接。',
+      paymail_unsecured: '此地址不在安全域名上，因此钱包无法向其付款。',
+      paymail_no_capabilities: '此地址无法接收来自此钱包的付款。',
+      paymail_not_sent_fallback: '未发送。请重试。',
+      paymail_maybe_sent_generic: '这笔付款可能已经发出。请在活动中打开查看。不要重复支付。',
+      paymail_maybe_sent_unclear:
+        '对方的钱包没有给出明确答复，所以这笔付款可能已经发出。钱包会继续尝试。请在活动中打开它以重试或取消。不要重复支付。',
+      paymail_not_sent_send_all_unsupported: '请选择金额。此地址不支持“全部发送”。',
+      paymail_not_sent_invalid_paymail: '该地址无效。请检查后重试。',
+      paymail_not_sent_unreachable: '无法连接对方的钱包。没有发送任何内容。',
+      paymail_not_sent_refused: '对方的钱包拒绝了这笔付款。没有发送任何内容。',
+      paymail_not_sent_invalid_destination: '对方的钱包提供了错误的付款信息。没有发送任何内容。',
+      paymail_not_sent_mint_failed: '无法生成这笔付款。没有发送任何内容。',
+      paymail_not_sent_invalid_amount: '请输入有效金额。',
+      paymail_not_sent_recipient_refused: '对方的钱包拒绝了这笔付款。你的资金已解锁。',
+      paymail_maybe_sent_already_delivered: '对方的钱包已经收到这笔付款，因此无法取消。钱包正在完成它。',
+      paymail_maybe_sent_abort_failed:
+        '对方的钱包拒绝了这笔付款，但你的资金尚未解锁。钱包会继续尝试。请在活动中打开它以重试或取消。',
+      paymail_sent_note: '已发送到对方的钱包。对方现在已收到。',
+      paymail_broadcast_pending_note: '对方的钱包已收到。钱包仍在通知网络。',
+      paymail_pending_row: '向此地址的一笔付款可能已在途中。请在活动中打开它以重试或取消。不要重复支付。',
+      paymail_earlier_payments_check: '无法检查你之前的付款。没有发送任何内容。请重试。',
+      paymail_no_tokens: '无法向此地址发送代币。请改为发送 BSV。',
+      paymail_try_again: '重试',
+      paymail_pay_this_address: '向此地址付款',
+      paymail_arrives: '到账时间',
+      paymail_arrives_accepted: '对方钱包接受后立即到账',
       token_balances_header: '余额',
       wallet_coin_switcher: '选择要显示的币种',
       wallet_activity_empty_asset: '暂无 {{ticker}} 活动',
@@ -2550,6 +2611,38 @@ const resources = {
   },
   hi: {
     translation: {
+      // A paymail recipient (useRecipientInput, UniversalSend). From BSV Wallet's own catalog.
+      paymail_checking: 'इस पते की जाँच हो रही है…',
+      paymail_unreachable_address: 'इस पते तक नहीं पहुँचा जा सका। अपना कनेक्शन जाँचें।',
+      paymail_unsecured: 'यह पता सुरक्षित डोमेन पर नहीं है, इसलिए वॉलेट इसे भुगतान नहीं कर सकता।',
+      paymail_no_capabilities: 'यह पता इस वॉलेट से कुछ प्राप्त नहीं कर सकता।',
+      paymail_not_sent_fallback: 'नहीं भेजा गया। फिर कोशिश करें।',
+      paymail_maybe_sent_generic:
+        'यह भुगतान भेजा जा चुका हो सकता है। जाँचने के लिए इसे गतिविधि में खोलें। दोबारा भुगतान न करें।',
+      paymail_maybe_sent_unclear:
+        'उनके वॉलेट ने साफ़ जवाब नहीं दिया, इसलिए यह भेजा जा चुका हो सकता है। वॉलेट कोशिश करता रहता है। फिर कोशिश या रद्द करने के लिए इसे गतिविधि में खोलें। दोबारा भुगतान न करें।',
+      paymail_not_sent_send_all_unsupported: 'कोई राशि चुनें। यह पता “सब भेजें” स्वीकार नहीं करता।',
+      paymail_not_sent_invalid_paymail: 'वह पता मान्य नहीं है। उसे जाँचें और फिर कोशिश करें।',
+      paymail_not_sent_unreachable: 'उनके वॉलेट तक नहीं पहुँचा जा सका। कुछ नहीं भेजा गया।',
+      paymail_not_sent_refused: 'उनके वॉलेट ने भुगतान ठुकरा दिया। कुछ नहीं भेजा गया।',
+      paymail_not_sent_invalid_destination: 'उनके वॉलेट ने भुगतान का गलत विवरण दिया। कुछ नहीं भेजा गया।',
+      paymail_not_sent_mint_failed: 'भुगतान नहीं बन सका। कुछ नहीं भेजा गया।',
+      paymail_not_sent_invalid_amount: 'मान्य राशि दर्ज करें।',
+      paymail_not_sent_recipient_refused: 'उनके वॉलेट ने भुगतान अस्वीकार कर दिया। आपका पैसा अनलॉक है।',
+      paymail_maybe_sent_already_delivered:
+        'उनके वॉलेट के पास यह भुगतान पहले से है, इसलिए इसे रद्द नहीं किया जा सकता। वॉलेट इसे पूरा कर रहा है।',
+      paymail_maybe_sent_abort_failed:
+        'उनके वॉलेट ने भुगतान अस्वीकार कर दिया, पर आपका पैसा अभी अनलॉक नहीं हुआ है। वॉलेट कोशिश करता रहता है। फिर कोशिश या रद्द करने के लिए इसे गतिविधि में खोलें।',
+      paymail_sent_note: 'उनके वॉलेट में भेज दिया गया। अब यह उनके पास है।',
+      paymail_broadcast_pending_note: 'यह उनके वॉलेट में है। वॉलेट अभी नेटवर्क को बता रहा है।',
+      paymail_pending_row:
+        'इस पते को भुगतान शायद पहले से रास्ते में है। फिर कोशिश या रद्द करने के लिए इसे गतिविधि में खोलें। दोबारा भुगतान न करें।',
+      paymail_earlier_payments_check: 'आपके पिछले भुगतान जाँचे नहीं जा सके। कुछ नहीं भेजा गया। फिर कोशिश करें।',
+      paymail_no_tokens: 'टोकन इस पते पर नहीं भेजे जा सकते। इसके बजाय BSV भेजें।',
+      paymail_try_again: 'पुनः प्रयास करें',
+      paymail_pay_this_address: 'इस पते को भुगतान करें',
+      paymail_arrives: 'पहुँचता है',
+      paymail_arrives_accepted: 'उनके वॉलेट के स्वीकार करते ही',
       token_balances_header: 'शेष राशि',
       wallet_coin_switcher: 'दिखाने के लिए सिक्का चुनें',
       wallet_activity_empty_asset: 'अभी तक कोई {{ticker}} गतिविधि नहीं',
@@ -2813,7 +2906,8 @@ const resources = {
       vault_card_progress: '{{percent}}% जाँचा गया',
       vault_card_skip: 'जाँच छोड़ें',
       vault_card_skipped_title: 'जाँच छोड़ी गई',
-      vault_card_skipped_body: 'ब्लॉकचेन की जाँच नहीं हुई। यदि यह कुंजी किसी वॉल्ट को खोलती है, तो रीसेट करने पर उसकी राशि हमेशा के लिए खो जाएगी।',
+      vault_card_skipped_body:
+        'ब्लॉकचेन की जाँच नहीं हुई। यदि यह कुंजी किसी वॉल्ट को खोलती है, तो रीसेट करने पर उसकी राशि हमेशा के लिए खो जाएगी।',
       vault_card_check: 'ब्लॉकचेन जाँचें',
       vault_card_reason: 'कारण: {{reason}}',
       vault_card_loss_ack:
@@ -3815,6 +3909,39 @@ const resources = {
   },
   es: {
     translation: {
+      // A paymail recipient (useRecipientInput, UniversalSend). From BSV Wallet's own catalog.
+      paymail_checking: 'Comprobando esta dirección…',
+      paymail_unreachable_address: 'No se pudo contactar con esta dirección. Revisa tu conexión.',
+      paymail_unsecured: 'Esta dirección no está en un dominio seguro, así que la billetera no puede pagarla.',
+      paymail_no_capabilities: 'Esta dirección no puede recibir de esta billetera.',
+      paymail_not_sent_fallback: 'No se envió. Inténtalo de nuevo.',
+      paymail_maybe_sent_generic:
+        'Es posible que este pago se haya enviado. Ábrelo en Actividad para comprobarlo. No vuelvas a pagar.',
+      paymail_maybe_sent_unclear:
+        'Su billetera no respondió con claridad, así que puede que se haya enviado. La billetera sigue intentándolo. Ábrelo en Actividad para reintentar o cancelar. No vuelvas a pagar.',
+      paymail_not_sent_send_all_unsupported: 'Elige un importe. Esta dirección no admite “enviar todo”.',
+      paymail_not_sent_invalid_paymail: 'Esa dirección no es válida. Revísala e inténtalo de nuevo.',
+      paymail_not_sent_unreachable: 'No se pudo contactar con su billetera. No se envió nada.',
+      paymail_not_sent_refused: 'Su billetera rechazó el pago. No se envió nada.',
+      paymail_not_sent_invalid_destination: 'Su billetera dio datos de pago incorrectos. No se envió nada.',
+      paymail_not_sent_mint_failed: 'No se pudo crear el pago. No se envió nada.',
+      paymail_not_sent_invalid_amount: 'Introduce un importe válido.',
+      paymail_not_sent_recipient_refused: 'Su billetera rechazó el pago. Tu dinero está desbloqueado.',
+      paymail_maybe_sent_already_delivered:
+        'Su billetera ya tiene este pago, así que no se puede cancelar. La billetera lo está terminando.',
+      paymail_maybe_sent_abort_failed:
+        'Su billetera rechazó el pago, pero tu dinero aún no está desbloqueado. La billetera sigue intentándolo. Ábrelo en Actividad para reintentar o cancelar.',
+      paymail_sent_note: 'Enviado a su billetera. Ya lo tiene.',
+      paymail_broadcast_pending_note: 'Su billetera lo tiene. La billetera aún lo está comunicando a la red.',
+      paymail_pending_row:
+        'Es posible que ya haya un pago a esta dirección en camino. Ábrelo en Actividad para reintentar o cancelar. No vuelvas a pagar.',
+      paymail_earlier_payments_check:
+        'No se pudieron comprobar tus pagos anteriores. No se envió nada. Inténtalo de nuevo.',
+      paymail_no_tokens: 'No se pueden enviar tokens a esta dirección. Envía BSV.',
+      paymail_try_again: 'Reintentar',
+      paymail_pay_this_address: 'Pagar a esta dirección',
+      paymail_arrives: 'Llega',
+      paymail_arrives_accepted: 'En cuanto su billetera lo acepte',
       token_balances_header: 'Saldos',
       wallet_coin_switcher: 'Elige qué moneda mostrar',
       wallet_activity_empty_asset: 'Aún no hay actividad en {{ticker}}',
@@ -4077,7 +4204,8 @@ const resources = {
       vault_card_progress: '{{percent}}% comprobado',
       vault_card_skip: 'Omitir la comprobación',
       vault_card_skipped_title: 'Comprobación omitida',
-      vault_card_skipped_body: 'No se comprobó la blockchain. Si esta llave abre una caja fuerte, sus fondos se pierden para siempre al restablecerla.',
+      vault_card_skipped_body:
+        'No se comprobó la blockchain. Si esta llave abre una caja fuerte, sus fondos se pierden para siempre al restablecerla.',
       vault_card_check: 'Comprobar la blockchain',
       vault_card_reason: 'Motivo: {{reason}}',
       vault_card_loss_ack:
@@ -5097,6 +5225,40 @@ const resources = {
   },
   fr: {
     translation: {
+      // A paymail recipient (useRecipientInput, UniversalSend). From BSV Wallet's own catalog.
+      paymail_checking: 'Vérification de cette adresse…',
+      paymail_unreachable_address: 'Impossible de joindre cette adresse. Vérifiez votre connexion.',
+      paymail_unsecured: 'Cette adresse n’est pas sur un domaine sécurisé : le portefeuille ne peut donc pas la payer.',
+      paymail_no_capabilities: 'Cette adresse ne peut pas recevoir depuis ce portefeuille.',
+      paymail_not_sent_fallback: 'Non envoyé. Réessayez.',
+      paymail_maybe_sent_generic:
+        'Ce paiement a peut-être été envoyé. Ouvrez-le dans Activité pour vérifier. Ne payez pas à nouveau.',
+      paymail_maybe_sent_unclear:
+        'Son portefeuille n’a pas répondu clairement : le paiement a peut-être été envoyé. Le portefeuille continue d’essayer. Ouvrez-le dans Activité pour réessayer ou annuler. Ne payez pas à nouveau.',
+      paymail_not_sent_send_all_unsupported: 'Choisissez un montant. Cette adresse n’accepte pas « tout envoyer ».',
+      paymail_not_sent_invalid_paymail: 'Cette adresse n’est pas valide. Vérifiez-la et réessayez.',
+      paymail_not_sent_unreachable: 'Impossible de joindre son portefeuille. Rien n’a été envoyé.',
+      paymail_not_sent_refused: 'Son portefeuille a rejeté le paiement. Rien n’a été envoyé.',
+      paymail_not_sent_invalid_destination:
+        'Son portefeuille a fourni des informations de paiement incorrectes. Rien n’a été envoyé.',
+      paymail_not_sent_mint_failed: 'Le paiement n’a pas pu être effectué. Rien n’a été envoyé.',
+      paymail_not_sent_invalid_amount: 'Saisissez un montant valide.',
+      paymail_not_sent_recipient_refused: 'Son portefeuille a refusé le paiement. Votre argent est déverrouillé.',
+      paymail_maybe_sent_already_delivered:
+        'Son portefeuille a déjà ce paiement : il ne peut donc pas être annulé. Le portefeuille est en train de le finaliser.',
+      paymail_maybe_sent_abort_failed:
+        'Son portefeuille a refusé le paiement, mais votre argent n’est pas encore déverrouillé. Le portefeuille continue d’essayer. Ouvrez-le dans Activité pour réessayer ou annuler.',
+      paymail_sent_note: 'Envoyé à son portefeuille. Il l’a maintenant.',
+      paymail_broadcast_pending_note: 'Son portefeuille l’a reçu. Le portefeuille informe encore le réseau.',
+      paymail_pending_row:
+        'Un paiement vers cette adresse est peut-être déjà en route. Ouvrez-le dans Activité pour réessayer ou annuler. Ne payez pas à nouveau.',
+      paymail_earlier_payments_check:
+        'Impossible de vérifier vos paiements précédents. Rien n’a été envoyé. Réessayez.',
+      paymail_no_tokens: 'Les jetons ne peuvent pas être envoyés à cette adresse. Envoyez plutôt des BSV.',
+      paymail_try_again: 'Réessayer',
+      paymail_pay_this_address: 'Payer cette adresse',
+      paymail_arrives: 'Arrive',
+      paymail_arrives_accepted: 'Dès que son portefeuille l’accepte',
       token_balances_header: 'Soldes',
       wallet_coin_switcher: 'Choisir la monnaie à afficher',
       wallet_activity_empty_asset: 'Aucune activité {{ticker}} pour l’instant',
@@ -5368,7 +5530,8 @@ const resources = {
       vault_card_progress: '{{percent}} % vérifié',
       vault_card_skip: 'Passer la vérification',
       vault_card_skipped_title: 'Vérification ignorée',
-      vault_card_skipped_body: 'La blockchain n’a pas été vérifiée. Si cette clé ouvre un coffre, ses fonds sont perdus pour toujours si vous la réinitialisez.',
+      vault_card_skipped_body:
+        'La blockchain n’a pas été vérifiée. Si cette clé ouvre un coffre, ses fonds sont perdus pour toujours si vous la réinitialisez.',
       vault_card_check: 'Vérifier la blockchain',
       vault_card_reason: 'Raison : {{reason}}',
       vault_card_loss_ack:
@@ -6401,6 +6564,36 @@ const resources = {
   },
   ar: {
     translation: {
+      // A paymail recipient (useRecipientInput, UniversalSend). From BSV Wallet's own catalog.
+      paymail_checking: 'جارٍ فحص هذا العنوان…',
+      paymail_unreachable_address: 'تعذّر الوصول إلى هذا العنوان. تحقق من اتصالك.',
+      paymail_unsecured: 'هذا العنوان ليس على نطاق مؤمَّن، لذا لا تستطيع المحفظة الدفع إليه.',
+      paymail_no_capabilities: 'لا يمكن لهذا العنوان الاستلام من هذه المحفظة.',
+      paymail_not_sent_fallback: 'لم تُرسل. حاول مرة أخرى.',
+      paymail_maybe_sent_generic: 'ربما أُرسلت هذه الدفعة. افتحها في النشاط للتحقق. لا تدفع مرة أخرى.',
+      paymail_maybe_sent_unclear:
+        'لم تجب محفظتهم بوضوح، لذا ربما أُرسلت. تواصل المحفظة المحاولة. افتحها في النشاط لإعادة المحاولة أو الإلغاء. لا تدفع مرة أخرى.',
+      paymail_not_sent_send_all_unsupported: 'اختر مبلغًا. لا يقبل هذا العنوان «إرسال الكل».',
+      paymail_not_sent_invalid_paymail: 'هذا العنوان غير صالح. تحقق منه وحاول مرة أخرى.',
+      paymail_not_sent_unreachable: 'تعذّر الوصول إلى محفظتهم. لم يُرسل شيء.',
+      paymail_not_sent_refused: 'رفضت محفظتهم الدفعة. لم يُرسل شيء.',
+      paymail_not_sent_invalid_destination: 'قدّمت محفظتهم تفاصيل دفع غير صالحة. لم يُرسل شيء.',
+      paymail_not_sent_mint_failed: 'تعذّر إنشاء الدفعة. لم يُرسل شيء.',
+      paymail_not_sent_invalid_amount: 'أدخل مبلغًا صالحًا.',
+      paymail_not_sent_recipient_refused: 'رفضت محفظتهم الدفعة. أموالك مفتوحة.',
+      paymail_maybe_sent_already_delivered: 'محفظتهم لديها هذه الدفعة بالفعل، لذا لا يمكن إلغاؤها. المحفظة تُنهيها.',
+      paymail_maybe_sent_abort_failed:
+        'رفضت محفظتهم الدفعة، لكن أموالك لم تُفتح بعد. تواصل المحفظة المحاولة. افتحها في النشاط لإعادة المحاولة أو الإلغاء.',
+      paymail_sent_note: 'أُرسلت إلى محفظتهم. أصبحت لديهم الآن.',
+      paymail_broadcast_pending_note: 'محفظتهم استلمتها. المحفظة لا تزال تُبلغ الشبكة.',
+      paymail_pending_row:
+        'ربما توجد دفعة إلى هذا العنوان في الطريق بالفعل. افتحها في النشاط لإعادة المحاولة أو الإلغاء. لا تدفع مرة أخرى.',
+      paymail_earlier_payments_check: 'تعذّر فحص دفعاتك السابقة. لم يُرسل شيء. حاول مرة أخرى.',
+      paymail_no_tokens: 'لا يمكن إرسال الرموز إلى هذا العنوان. أرسل BSV بدلًا من ذلك.',
+      paymail_try_again: 'إعادة المحاولة',
+      paymail_pay_this_address: 'الدفع إلى هذا العنوان',
+      paymail_arrives: 'الوصول',
+      paymail_arrives_accepted: 'بمجرد أن تقبلها محفظتهم',
       token_balances_header: 'الأرصدة',
       wallet_coin_switcher: 'اختر العملة المعروضة',
       wallet_activity_empty_asset: 'لا يوجد نشاط {{ticker}} بعد',
@@ -6645,7 +6838,8 @@ const resources = {
       vault_card_progress: 'تم فحص {{percent}}%',
       vault_card_skip: 'تخطي الفحص',
       vault_card_skipped_title: 'تم تخطي الفحص',
-      vault_card_skipped_body: 'لم يتم فحص البلوكتشين. إذا كان هذا المفتاح يفتح خزنة، فستضيع أموالها نهائيًا عند إعادة تعيينه.',
+      vault_card_skipped_body:
+        'لم يتم فحص البلوكتشين. إذا كان هذا المفتاح يفتح خزنة، فستضيع أموالها نهائيًا عند إعادة تعيينه.',
       vault_card_check: 'فحص البلوكتشين',
       vault_card_reason: 'السبب: {{reason}}',
       vault_card_loss_ack: 'ستضيع إلى الأبد أي أموال في خزنة تستخدم هذا المفتاح إذا أعدت ضبطه.',
@@ -7613,6 +7807,39 @@ const resources = {
   },
   pt: {
     translation: {
+      // A paymail recipient (useRecipientInput, UniversalSend). From BSV Wallet's own catalog.
+      paymail_checking: 'Verificando este endereço…',
+      paymail_unreachable_address: 'Não foi possível contatar este endereço. Verifique sua conexão.',
+      paymail_unsecured: 'Este endereço não está em um domínio seguro, então a carteira não pode pagá-lo.',
+      paymail_no_capabilities: 'Este endereço não pode receber desta carteira.',
+      paymail_not_sent_fallback: 'Não enviado. Tente de novo.',
+      paymail_maybe_sent_generic:
+        'Este pagamento pode ter sido enviado. Abra-o na Atividade para conferir. Não pague de novo.',
+      paymail_maybe_sent_unclear:
+        'A carteira dela não respondeu com clareza, então o pagamento pode ter sido enviado. A carteira continua tentando. Abra-o na Atividade para tentar de novo ou cancelar. Não pague de novo.',
+      paymail_not_sent_send_all_unsupported: 'Escolha um valor. Este endereço não aceita “enviar tudo”.',
+      paymail_not_sent_invalid_paymail: 'Esse endereço não é válido. Confira e tente de novo.',
+      paymail_not_sent_unreachable: 'Não foi possível contatar a carteira dela. Nada foi enviado.',
+      paymail_not_sent_refused: 'A carteira dela recusou o pagamento. Nada foi enviado.',
+      paymail_not_sent_invalid_destination: 'A carteira dela enviou dados de pagamento inválidos. Nada foi enviado.',
+      paymail_not_sent_mint_failed: 'Não foi possível fazer o pagamento. Nada foi enviado.',
+      paymail_not_sent_invalid_amount: 'Digite um valor válido.',
+      paymail_not_sent_recipient_refused: 'A carteira dela recusou o pagamento. Seu dinheiro foi liberado.',
+      paymail_maybe_sent_already_delivered:
+        'A carteira dela já tem este pagamento, então ele não pode ser cancelado. A carteira está concluindo.',
+      paymail_maybe_sent_abort_failed:
+        'A carteira dela recusou o pagamento, mas o seu dinheiro ainda não foi liberado. A carteira continua tentando. Abra-o na Atividade para tentar de novo ou cancelar.',
+      paymail_sent_note: 'Enviado à carteira dela. Ela já o tem.',
+      paymail_broadcast_pending_note: 'A carteira dela o tem. A carteira ainda está avisando a rede.',
+      paymail_pending_row:
+        'Um pagamento para este endereço pode já estar a caminho. Abra-o na Atividade para tentar de novo ou cancelar. Não pague de novo.',
+      paymail_earlier_payments_check:
+        'Não foi possível verificar seus pagamentos anteriores. Nada foi enviado. Tente de novo.',
+      paymail_no_tokens: 'Tokens não podem ser enviados a este endereço. Envie BSV.',
+      paymail_try_again: 'Tentar novamente',
+      paymail_pay_this_address: 'Pagar este endereço',
+      paymail_arrives: 'Chega',
+      paymail_arrives_accepted: 'Assim que a carteira dela o aceitar',
       token_balances_header: 'Saldos',
       wallet_coin_switcher: 'Escolha qual moeda mostrar',
       wallet_activity_empty_asset: 'Ainda sem atividade em {{ticker}}',
@@ -7877,7 +8104,8 @@ const resources = {
       vault_card_progress: '{{percent}}% verificado',
       vault_card_skip: 'Pular a verificação',
       vault_card_skipped_title: 'Verificação pulada',
-      vault_card_skipped_body: 'A blockchain não foi verificada. Se esta chave abre um cofre, os fundos dele serão perdidos para sempre ao redefini-la.',
+      vault_card_skipped_body:
+        'A blockchain não foi verificada. Se esta chave abre um cofre, os fundos dele serão perdidos para sempre ao redefini-la.',
       vault_card_check: 'Verificar a blockchain',
       vault_card_reason: 'Motivo: {{reason}}',
       vault_card_loss_ack: 'Se repuser esta chave, qualquer fundo num cofre que a use será perdido para sempre.',
@@ -8894,6 +9122,38 @@ const resources = {
   },
   bn: {
     translation: {
+      // A paymail recipient (useRecipientInput, UniversalSend). From BSV Wallet's own catalog.
+      paymail_checking: 'এই ঠিকানা দেখা হচ্ছে…',
+      paymail_unreachable_address: 'এই ঠিকানায় পৌঁছানো যায়নি। আপনার সংযোগ দেখুন।',
+      paymail_unsecured: 'এই ঠিকানা কোনো সুরক্ষিত ডোমেনে নেই, তাই ওয়ালেট এতে পেমেন্ট করতে পারে না।',
+      paymail_no_capabilities: 'এই ঠিকানা এই ওয়ালেট থেকে কিছু গ্রহণ করতে পারে না।',
+      paymail_not_sent_fallback: 'পাঠানো হয়নি। আবার চেষ্টা করুন।',
+      paymail_maybe_sent_generic:
+        'এই পেমেন্ট হয়তো পাঠানো হয়ে গেছে। দেখতে কার্যকলাপে এটি খুলুন। আবার পেমেন্ট করবেন না।',
+      paymail_maybe_sent_unclear:
+        'তাদের ওয়ালেট স্পষ্ট সাড়া দেয়নি, তাই এটি হয়তো পাঠানো হয়ে গেছে। ওয়ালেট চেষ্টা চালিয়ে যাচ্ছে। আবার চেষ্টা বা বাতিল করতে কার্যকলাপে এটি খুলুন। আবার পেমেন্ট করবেন না।',
+      paymail_not_sent_send_all_unsupported: 'একটি পরিমাণ বাছুন। এই ঠিকানা “সব পাঠান” নিতে পারে না।',
+      paymail_not_sent_invalid_paymail: 'এই ঠিকানাটি সঠিক নয়। দেখে আবার চেষ্টা করুন।',
+      paymail_not_sent_unreachable: 'তাদের ওয়ালেটে পৌঁছানো যায়নি। কিছুই পাঠানো হয়নি।',
+      paymail_not_sent_refused: 'তাদের ওয়ালেট পেমেন্টটি ফিরিয়ে দিয়েছে। কিছুই পাঠানো হয়নি।',
+      paymail_not_sent_invalid_destination: 'তাদের ওয়ালেট ভুল পেমেন্টের তথ্য দিয়েছে। কিছুই পাঠানো হয়নি।',
+      paymail_not_sent_mint_failed: 'পেমেন্ট করা যায়নি। কিছুই পাঠানো হয়নি।',
+      paymail_not_sent_invalid_amount: 'একটি সঠিক পরিমাণ লিখুন।',
+      paymail_not_sent_recipient_refused: 'তাদের ওয়ালেট পেমেন্টটি প্রত্যাখ্যান করেছে। আপনার টাকা আনলক হয়েছে।',
+      paymail_maybe_sent_already_delivered:
+        'তাদের ওয়ালেটে এই পেমেন্ট ইতিমধ্যে আছে, তাই এটি বাতিল করা যাবে না। ওয়ালেট এটি সম্পন্ন করছে।',
+      paymail_maybe_sent_abort_failed:
+        'তাদের ওয়ালেট পেমেন্টটি প্রত্যাখ্যান করেছে, কিন্তু আপনার টাকা এখনও আনলক হয়নি। ওয়ালেট চেষ্টা চালিয়ে যাচ্ছে। আবার চেষ্টা বা বাতিল করতে কার্যকলাপে এটি খুলুন।',
+      paymail_sent_note: 'তাদের ওয়ালেটে পাঠানো হয়েছে। এখন এটি তাদের কাছে।',
+      paymail_broadcast_pending_note: 'তাদের ওয়ালেটে এটি আছে। ওয়ালেট এখনও নেটওয়ার্ককে জানাচ্ছে।',
+      paymail_pending_row:
+        'এই ঠিকানায় একটি পেমেন্ট হয়তো ইতিমধ্যে পথে আছে। আবার চেষ্টা বা বাতিল করতে কার্যকলাপে এটি খুলুন। আবার পেমেন্ট করবেন না।',
+      paymail_earlier_payments_check: 'আপনার আগের পেমেন্টগুলো যাচাই করা যায়নি। কিছুই পাঠানো হয়নি। আবার চেষ্টা করুন।',
+      paymail_no_tokens: 'এই ঠিকানায় টোকেন পাঠানো যায় না। বরং BSV পাঠান।',
+      paymail_try_again: 'আবার চেষ্টা করুন',
+      paymail_pay_this_address: 'এই ঠিকানায় পরিশোধ করুন',
+      paymail_arrives: 'পৌঁছাবে',
+      paymail_arrives_accepted: 'তাদের ওয়ালেট গ্রহণ করামাত্র',
       token_balances_header: 'ব্যালেন্স',
       wallet_coin_switcher: 'কোন কয়েন দেখাবেন তা বেছে নিন',
       wallet_activity_empty_asset: 'এখনও কোনো {{ticker}} কার্যকলাপ নেই',
@@ -9157,7 +9417,8 @@ const resources = {
       vault_card_progress: '{{percent}}% যাচাই হয়েছে',
       vault_card_skip: 'যাচাই বাদ দিন',
       vault_card_skipped_title: 'যাচাই বাদ দেওয়া হয়েছে',
-      vault_card_skipped_body: 'ব্লকচেইন যাচাই করা হয়নি। এই কী কোনো ভল্ট খুললে, রিসেট করলে তার অর্থ চিরতরে হারিয়ে যাবে।',
+      vault_card_skipped_body:
+        'ব্লকচেইন যাচাই করা হয়নি। এই কী কোনো ভল্ট খুললে, রিসেট করলে তার অর্থ চিরতরে হারিয়ে যাবে।',
       vault_card_check: 'ব্লকচেইন যাচাই করুন',
       vault_card_reason: 'কারণ: {{reason}}',
       vault_card_loss_ack: 'রিসেট করলে এই কী ব্যবহার করা ভল্টের সব ফান্ড চিরতরে হারিয়ে যাবে।',
@@ -10148,6 +10409,39 @@ const resources = {
   },
   ru: {
     translation: {
+      // A paymail recipient (useRecipientInput, UniversalSend). From BSV Wallet's own catalog.
+      paymail_checking: 'Проверяем этот адрес…',
+      paymail_unreachable_address: 'Не удалось связаться с этим адресом. Проверьте соединение.',
+      paymail_unsecured: 'Этот адрес не на защищённом домене, поэтому кошелёк не может заплатить на него.',
+      paymail_no_capabilities: 'Этот адрес не может получать платежи из этого кошелька.',
+      paymail_not_sent_fallback: 'Не отправлено. Попробуйте снова.',
+      paymail_maybe_sent_generic:
+        'Возможно, этот платёж был отправлен. Откройте его в «Активности», чтобы проверить. Не платите повторно.',
+      paymail_maybe_sent_unclear:
+        'Их кошелёк ответил неясно, поэтому платёж мог быть отправлен. Кошелёк продолжает попытки. Откройте его в «Активности», чтобы повторить или отменить. Не платите повторно.',
+      paymail_not_sent_send_all_unsupported: 'Выберите сумму. Этот адрес не принимает «отправить всё».',
+      paymail_not_sent_invalid_paymail: 'Этот адрес недействителен. Проверьте его и попробуйте снова.',
+      paymail_not_sent_unreachable: 'Не удалось связаться с их кошельком. Ничего не отправлено.',
+      paymail_not_sent_refused: 'Их кошелёк отклонил платёж. Ничего не отправлено.',
+      paymail_not_sent_invalid_destination: 'Их кошелёк прислал неверные платёжные данные. Ничего не отправлено.',
+      paymail_not_sent_mint_failed: 'Не удалось создать платёж. Ничего не отправлено.',
+      paymail_not_sent_invalid_amount: 'Введите корректную сумму.',
+      paymail_not_sent_recipient_refused: 'Их кошелёк отклонил платёж. Ваши деньги разблокированы.',
+      paymail_maybe_sent_already_delivered:
+        'В их кошельке этот платёж уже есть, поэтому его нельзя отменить. Кошелёк завершает его.',
+      paymail_maybe_sent_abort_failed:
+        'Их кошелёк отклонил платёж, но ваши деньги пока не разблокированы. Кошелёк продолжает попытки. Откройте платёж в «Активности», чтобы повторить или отменить.',
+      paymail_sent_note: 'Отправлено в их кошелёк. Теперь платёж у них.',
+      paymail_broadcast_pending_note: 'Он у них в кошельке. Кошелёк ещё сообщает о нём сети.',
+      paymail_pending_row:
+        'Платёж на этот адрес, возможно, уже в пути. Откройте его в «Активности», чтобы повторить или отменить. Не платите повторно.',
+      paymail_earlier_payments_check:
+        'Не удалось проверить ваши прежние платежи. Ничего не отправлено. Попробуйте снова.',
+      paymail_no_tokens: 'Токены нельзя отправить на этот адрес. Отправьте BSV.',
+      paymail_try_again: 'Повторить',
+      paymail_pay_this_address: 'Заплатить на этот адрес',
+      paymail_arrives: 'Поступит',
+      paymail_arrives_accepted: 'Как только их кошелёк примет его',
       token_balances_header: 'Балансы',
       wallet_coin_switcher: 'Выберите, какую монету показывать',
       wallet_activity_empty_asset: 'Пока нет операций в {{ticker}}',
@@ -10414,7 +10708,8 @@ const resources = {
       vault_card_progress: 'Проверено {{percent}}%',
       vault_card_skip: 'Пропустить проверку',
       vault_card_skipped_title: 'Проверка пропущена',
-      vault_card_skipped_body: 'Блокчейн не проверен. Если этот ключ открывает хранилище, его средства будут потеряны навсегда после сброса.',
+      vault_card_skipped_body:
+        'Блокчейн не проверен. Если этот ключ открывает хранилище, его средства будут потеряны навсегда после сброса.',
       vault_card_check: 'Проверить блокчейн',
       vault_card_reason: 'Причина: {{reason}}',
       vault_card_loss_ack:
@@ -11425,6 +11720,40 @@ const resources = {
   },
   id: {
     translation: {
+      // A paymail recipient (useRecipientInput, UniversalSend). From BSV Wallet's own catalog.
+      paymail_checking: 'Memeriksa alamat ini…',
+      paymail_unreachable_address: 'Tidak dapat menjangkau alamat ini. Periksa koneksi Anda.',
+      paymail_unsecured: 'Alamat ini tidak berada di domain yang aman, sehingga dompet tidak dapat membayarnya.',
+      paymail_no_capabilities: 'Alamat ini tidak dapat menerima dari dompet ini.',
+      paymail_not_sent_fallback: 'Tidak terkirim. Coba lagi.',
+      paymail_maybe_sent_generic:
+        'Pembayaran ini mungkin sudah terkirim. Buka di Aktivitas untuk memeriksa. Jangan bayar lagi.',
+      paymail_maybe_sent_unclear:
+        'Dompet mereka tidak menjawab dengan jelas, jadi mungkin sudah terkirim. Dompet terus mencoba. Buka di Aktivitas untuk mencoba lagi atau membatalkan. Jangan bayar lagi.',
+      paymail_not_sent_send_all_unsupported: 'Pilih jumlah. Alamat ini tidak dapat menerima “kirim semua”.',
+      paymail_not_sent_invalid_paymail: 'Alamat itu tidak valid. Periksa dan coba lagi.',
+      paymail_not_sent_unreachable: 'Tidak dapat menjangkau dompet mereka. Tidak ada yang terkirim.',
+      paymail_not_sent_refused: 'Dompet mereka menolak pembayaran. Tidak ada yang terkirim.',
+      paymail_not_sent_invalid_destination:
+        'Dompet mereka memberi detail pembayaran yang salah. Tidak ada yang terkirim.',
+      paymail_not_sent_mint_failed: 'Pembayaran tidak dapat dilakukan. Tidak ada yang terkirim.',
+      paymail_not_sent_invalid_amount: 'Masukkan jumlah yang valid.',
+      paymail_not_sent_recipient_refused: 'Dompet mereka menolak pembayaran. Uang Anda sudah terbuka kuncinya.',
+      paymail_maybe_sent_already_delivered:
+        'Dompet mereka sudah memiliki pembayaran ini, jadi tidak dapat dibatalkan. Dompet sedang menyelesaikannya.',
+      paymail_maybe_sent_abort_failed:
+        'Dompet mereka menolak pembayaran, tetapi uang Anda belum terbuka kuncinya. Dompet terus mencoba. Buka di Aktivitas untuk mencoba lagi atau membatalkan.',
+      paymail_sent_note: 'Terkirim ke dompet mereka. Sekarang sudah milik mereka.',
+      paymail_broadcast_pending_note: 'Dompet mereka sudah menerimanya. Dompet masih memberi tahu jaringan.',
+      paymail_pending_row:
+        'Pembayaran ke alamat ini mungkin sudah dalam perjalanan. Buka di Aktivitas untuk mencoba lagi atau membatalkan. Jangan bayar lagi.',
+      paymail_earlier_payments_check:
+        'Pembayaran Anda sebelumnya tidak dapat diperiksa. Tidak ada yang terkirim. Coba lagi.',
+      paymail_no_tokens: 'Token tidak dapat dikirim ke alamat ini. Kirim BSV saja.',
+      paymail_try_again: 'Coba lagi',
+      paymail_pay_this_address: 'Bayar alamat ini',
+      paymail_arrives: 'Tiba',
+      paymail_arrives_accepted: 'Segera setelah dompet mereka menerimanya',
       token_balances_header: 'Saldo',
       wallet_coin_switcher: 'Pilih koin yang ditampilkan',
       wallet_activity_empty_asset: 'Belum ada aktivitas {{ticker}}',
@@ -11688,7 +12017,8 @@ const resources = {
       vault_card_progress: '{{percent}}% diperiksa',
       vault_card_skip: 'Lewati pemeriksaan',
       vault_card_skipped_title: 'Pemeriksaan dilewati',
-      vault_card_skipped_body: 'Blockchain tidak diperiksa. Jika kunci ini membuka brankas, dananya hilang selamanya saat kunci direset.',
+      vault_card_skipped_body:
+        'Blockchain tidak diperiksa. Jika kunci ini membuka brankas, dananya hilang selamanya saat kunci direset.',
       vault_card_check: 'Periksa blockchain',
       vault_card_reason: 'Alasan: {{reason}}',
       vault_card_loss_ack:
@@ -12704,6 +13034,40 @@ const resources = {
   },
   ja: {
     translation: {
+      // A paymail recipient (useRecipientInput, UniversalSend). From BSV Wallet's own catalog.
+      paymail_checking: 'このアドレスを確認中…',
+      paymail_unreachable_address: 'このアドレスに接続できませんでした。接続を確認してください。',
+      paymail_unsecured: 'このアドレスは保護されたドメイン上にないため、ウォレットから支払えません。',
+      paymail_no_capabilities: 'このアドレスはこのウォレットからの受け取りに対応していません。',
+      paymail_not_sent_fallback: '送信されていません。もう一度お試しください。',
+      paymail_maybe_sent_generic:
+        'この支払いはすでに送信された可能性があります。アクティビティで開いて確認してください。もう一度支払わないでください。',
+      paymail_maybe_sent_unclear:
+        '相手のウォレットから明確な応答がなく、送信済みの可能性があります。ウォレットが再試行を続けます。アクティビティで開いて、再試行またはキャンセルしてください。もう一度支払わないでください。',
+      paymail_not_sent_send_all_unsupported: '金額を選んでください。このアドレスには「すべて送金」はできません。',
+      paymail_not_sent_invalid_paymail: 'そのアドレスは無効です。確認して、もう一度お試しください。',
+      paymail_not_sent_unreachable: '相手のウォレットに接続できませんでした。何も送信されていません。',
+      paymail_not_sent_refused: '相手のウォレットが支払いを断りました。何も送信されていません。',
+      paymail_not_sent_invalid_destination:
+        '相手のウォレットから不正な支払い情報が返されました。何も送信されていません。',
+      paymail_not_sent_mint_failed: '支払いを行えませんでした。何も送信されていません。',
+      paymail_not_sent_invalid_amount: '有効な金額を入力してください。',
+      paymail_not_sent_recipient_refused: '相手のウォレットが支払いを拒否しました。お金のロックは解除されました。',
+      paymail_maybe_sent_already_delivered:
+        '相手のウォレットにはすでにこの支払いがあるため、キャンセルできません。ウォレットが完了処理を行っています。',
+      paymail_maybe_sent_abort_failed:
+        '相手のウォレットが支払いを拒否しましたが、お金はまだロック解除されていません。ウォレットが再試行を続けます。アクティビティで開いて、再試行またはキャンセルしてください。',
+      paymail_sent_note: '相手のウォレットに送りました。相手に届いています。',
+      paymail_broadcast_pending_note: '相手のウォレットに届いています。ウォレットがネットワークにまだ通知中です。',
+      paymail_pending_row:
+        'このアドレスへの支払いはすでに送信中かもしれません。アクティビティで開いて、再試行またはキャンセルしてください。もう一度支払わないでください。',
+      paymail_earlier_payments_check:
+        '以前の支払いを確認できませんでした。何も送信されていません。もう一度お試しください。',
+      paymail_no_tokens: 'このアドレスにはトークンを送れません。代わりに BSV を送ってください。',
+      paymail_try_again: '再試行',
+      paymail_pay_this_address: 'このアドレスに支払う',
+      paymail_arrives: '着金',
+      paymail_arrives_accepted: '相手のウォレットが受け付け次第',
       token_balances_header: '残高',
       wallet_coin_switcher: '表示するコインを選択',
       wallet_activity_empty_asset: '{{ticker}} の履歴はまだありません',
@@ -12968,7 +13332,8 @@ const resources = {
       vault_card_progress: '{{percent}}% 確認済み',
       vault_card_skip: '確認をスキップ',
       vault_card_skipped_title: '確認をスキップしました',
-      vault_card_skipped_body: 'ブロックチェーンは確認されていません。この鍵で開く保管庫がある場合、リセットするとその資金は永久に失われます。',
+      vault_card_skipped_body:
+        'ブロックチェーンは確認されていません。この鍵で開く保管庫がある場合、リセットするとその資金は永久に失われます。',
       vault_card_check: 'ブロックチェーンを確認',
       vault_card_reason: '理由: {{reason}}',
       vault_card_loss_ack: 'この鍵を使う保管庫の資金は、リセットすると永久に失われます。',
@@ -13979,6 +14344,39 @@ const resources = {
   },
   pl: {
     translation: {
+      // A paymail recipient (useRecipientInput, UniversalSend). From BSV Wallet's own catalog.
+      paymail_checking: 'Sprawdzanie tego adresu…',
+      paymail_unreachable_address: 'Nie udało się połączyć z tym adresem. Sprawdź połączenie.',
+      paymail_unsecured: 'Ten adres nie jest w zabezpieczonej domenie, więc portfel nie może na niego zapłacić.',
+      paymail_no_capabilities: 'Ten adres nie może odbierać z tego portfela.',
+      paymail_not_sent_fallback: 'Nie wysłano. Spróbuj ponownie.',
+      paymail_maybe_sent_generic:
+        'Ta płatność mogła zostać wysłana. Otwórz ją w Aktywności, aby sprawdzić. Nie płać ponownie.',
+      paymail_maybe_sent_unclear:
+        'Ich portfel nie odpowiedział wyraźnie, więc płatność mogła zostać wysłana. Portfel próbuje dalej. Otwórz ją w Aktywności, aby ponowić lub anulować. Nie płać ponownie.',
+      paymail_not_sent_send_all_unsupported: 'Wybierz kwotę. Ten adres nie przyjmuje „wyślij wszystko”.',
+      paymail_not_sent_invalid_paymail: 'Ten adres jest nieprawidłowy. Sprawdź go i spróbuj ponownie.',
+      paymail_not_sent_unreachable: 'Nie udało się połączyć z ich portfelem. Nic nie wysłano.',
+      paymail_not_sent_refused: 'Ich portfel odrzucił płatność. Nic nie wysłano.',
+      paymail_not_sent_invalid_destination: 'Ich portfel podał błędne dane płatności. Nic nie wysłano.',
+      paymail_not_sent_mint_failed: 'Nie udało się wykonać płatności. Nic nie wysłano.',
+      paymail_not_sent_invalid_amount: 'Wpisz prawidłową kwotę.',
+      paymail_not_sent_recipient_refused: 'Ich portfel odrzucił płatność. Twoje pieniądze są odblokowane.',
+      paymail_maybe_sent_already_delivered:
+        'Ich portfel ma już tę płatność, więc nie można jej anulować. Portfel ją kończy.',
+      paymail_maybe_sent_abort_failed:
+        'Ich portfel odrzucił płatność, ale Twoje pieniądze nie są jeszcze odblokowane. Portfel próbuje dalej. Otwórz ją w Aktywności, aby ponowić lub anulować.',
+      paymail_sent_note: 'Wysłano do ich portfela. Już go mają.',
+      paymail_broadcast_pending_note: 'Ich portfel ją ma. Portfel wciąż informuje sieć.',
+      paymail_pending_row:
+        'Płatność na ten adres może już być w drodze. Otwórz ją w Aktywności, aby ponowić lub anulować. Nie płać ponownie.',
+      paymail_earlier_payments_check:
+        'Nie udało się sprawdzić Twoich wcześniejszych płatności. Nic nie wysłano. Spróbuj ponownie.',
+      paymail_no_tokens: 'Tokenów nie można wysłać na ten adres. Wyślij zamiast tego BSV.',
+      paymail_try_again: 'Spróbuj ponownie',
+      paymail_pay_this_address: 'Zapłać na ten adres',
+      paymail_arrives: 'Dociera',
+      paymail_arrives_accepted: 'Gdy tylko ich portfel ją przyjmie',
       token_balances_header: 'Salda',
       wallet_coin_switcher: 'Wybierz, którą monetę pokazać',
       wallet_activity_empty_asset: 'Brak aktywności {{ticker}}',
@@ -14248,7 +14646,8 @@ const resources = {
       vault_card_progress: 'Sprawdzono {{percent}}%',
       vault_card_skip: 'Pomiń sprawdzanie',
       vault_card_skipped_title: 'Pominięto sprawdzanie',
-      vault_card_skipped_body: 'Blockchain nie został sprawdzony. Jeśli ten klucz otwiera sejf, jego środki przepadną na zawsze po zresetowaniu klucza.',
+      vault_card_skipped_body:
+        'Blockchain nie został sprawdzony. Jeśli ten klucz otwiera sejf, jego środki przepadną na zawsze po zresetowaniu klucza.',
       vault_card_check: 'Sprawdź blockchain',
       vault_card_reason: 'Powód: {{reason}}',
       vault_card_loss_ack:
@@ -15277,6 +15676,41 @@ const resources = {
   },
   de: {
     translation: {
+      // A paymail recipient (useRecipientInput, UniversalSend). From BSV Wallet's own catalog.
+      paymail_checking: 'Diese Adresse wird geprüft…',
+      paymail_unreachable_address: 'Diese Adresse war nicht erreichbar. Prüfe deine Verbindung.',
+      paymail_unsecured:
+        'Diese Adresse liegt nicht auf einer gesicherten Domain, das Wallet kann sie daher nicht bezahlen.',
+      paymail_no_capabilities: 'Diese Adresse kann nichts von diesem Wallet empfangen.',
+      paymail_not_sent_fallback: 'Nicht gesendet. Versuch es erneut.',
+      paymail_maybe_sent_generic:
+        'Diese Zahlung wurde möglicherweise gesendet. Öffne sie unter Aktivität, um das zu prüfen. Zahle nicht noch einmal.',
+      paymail_maybe_sent_unclear:
+        'Ihr Wallet hat nicht eindeutig geantwortet, die Zahlung wurde daher möglicherweise gesendet. Das Wallet versucht es weiter. Öffne sie unter Aktivität, um es erneut zu versuchen oder abzubrechen. Zahle nicht noch einmal.',
+      paymail_not_sent_send_all_unsupported: 'Wähle einen Betrag. Diese Adresse kann „alles senden“ nicht annehmen.',
+      paymail_not_sent_invalid_paymail: 'Diese Adresse ist ungültig. Prüfe sie und versuch es erneut.',
+      paymail_not_sent_unreachable: 'Ihr Wallet war nicht erreichbar. Es wurde nichts gesendet.',
+      paymail_not_sent_refused: 'Ihr Wallet hat die Zahlung abgewiesen. Es wurde nichts gesendet.',
+      paymail_not_sent_invalid_destination:
+        'Ihr Wallet hat fehlerhafte Zahlungsangaben geliefert. Es wurde nichts gesendet.',
+      paymail_not_sent_mint_failed: 'Die Zahlung ließ sich nicht ausführen. Es wurde nichts gesendet.',
+      paymail_not_sent_invalid_amount: 'Gib einen gültigen Betrag ein.',
+      paymail_not_sent_recipient_refused: 'Ihr Wallet hat die Zahlung abgelehnt. Dein Geld ist freigegeben.',
+      paymail_maybe_sent_already_delivered:
+        'Ihr Wallet hat diese Zahlung schon, sie lässt sich daher nicht abbrechen. Das Wallet schließt sie ab.',
+      paymail_maybe_sent_abort_failed:
+        'Ihr Wallet hat die Zahlung abgelehnt, aber dein Geld ist noch nicht freigegeben. Das Wallet versucht es weiter. Öffne sie unter Aktivität, um es erneut zu versuchen oder abzubrechen.',
+      paymail_sent_note: 'An ihr Wallet gesendet. Sie hat es jetzt.',
+      paymail_broadcast_pending_note: 'Ihr Wallet hat sie. Das Wallet meldet es dem Netzwerk noch.',
+      paymail_pending_row:
+        'Eine Zahlung an diese Adresse ist möglicherweise schon unterwegs. Öffne sie unter Aktivität, um es erneut zu versuchen oder abzubrechen. Zahle nicht noch einmal.',
+      paymail_earlier_payments_check:
+        'Deine früheren Zahlungen ließen sich nicht prüfen. Es wurde nichts gesendet. Versuch es erneut.',
+      paymail_no_tokens: 'Tokens lassen sich nicht an diese Adresse senden. Sende stattdessen BSV.',
+      paymail_try_again: 'Erneut versuchen',
+      paymail_pay_this_address: 'Diese Adresse bezahlen',
+      paymail_arrives: 'Kommt an',
+      paymail_arrives_accepted: 'Sobald ihr Wallet sie annimmt',
       token_balances_header: 'Guthaben',
       wallet_coin_switcher: 'Wähle, welche Münze angezeigt wird',
       wallet_activity_empty_asset: 'Noch keine {{ticker}}-Aktivität',
@@ -15549,7 +15983,8 @@ const resources = {
       vault_card_progress: '{{percent}} % geprüft',
       vault_card_skip: 'Prüfung überspringen',
       vault_card_skipped_title: 'Prüfung übersprungen',
-      vault_card_skipped_body: 'Die Blockchain wurde nicht geprüft. Wenn dieser Schlüssel einen Tresor öffnet, ist dessen Guthaben beim Zurücksetzen endgültig verloren.',
+      vault_card_skipped_body:
+        'Die Blockchain wurde nicht geprüft. Wenn dieser Schlüssel einen Tresor öffnet, ist dessen Guthaben beim Zurücksetzen endgültig verloren.',
       vault_card_check: 'Blockchain prüfen',
       vault_card_reason: 'Grund: {{reason}}',
       vault_card_loss_ack:
@@ -16574,6 +17009,38 @@ const resources = {
   },
   is: {
     translation: {
+      // A paymail recipient (useRecipientInput, UniversalSend). From BSV Wallet's own catalog.
+      paymail_checking: 'Athuga þetta vistfang…',
+      paymail_unreachable_address: 'Ekki náðist í þetta vistfang. Athugaðu tenginguna.',
+      paymail_unsecured: 'Þetta vistfang er ekki á öruggu léni, svo veskið getur ekki greitt það.',
+      paymail_no_capabilities: 'Þetta vistfang getur ekki tekið við frá þessu veski.',
+      paymail_not_sent_fallback: 'Ekki sent. Reyndu aftur.',
+      paymail_maybe_sent_generic:
+        'Þessi greiðsla kann að hafa verið send. Opnaðu hana í Virkni til að athuga. Ekki greiða aftur.',
+      paymail_maybe_sent_unclear:
+        'Veski þeirra svaraði ekki skýrt, svo hún kann að hafa verið send. Veskið heldur áfram að reyna. Opnaðu hana í Virkni til að reyna aftur eða hætta við. Ekki greiða aftur.',
+      paymail_not_sent_send_all_unsupported: 'Veldu upphæð. Þetta vistfang tekur ekki við „senda allt“.',
+      paymail_not_sent_invalid_paymail: 'Þetta vistfang er ekki gilt. Athugaðu það og reyndu aftur.',
+      paymail_not_sent_unreachable: 'Ekki náðist í veski þeirra. Engu var sent.',
+      paymail_not_sent_refused: 'Veski þeirra hafnaði greiðslunni. Engu var sent.',
+      paymail_not_sent_invalid_destination: 'Veski þeirra gaf rangar greiðsluupplýsingar. Engu var sent.',
+      paymail_not_sent_mint_failed: 'Ekki tókst að gera greiðsluna. Engu var sent.',
+      paymail_not_sent_invalid_amount: 'Sláðu inn gilda upphæð.',
+      paymail_not_sent_recipient_refused: 'Veski þeirra hafnaði greiðslunni. Peningarnir þínir eru ólæstir.',
+      paymail_maybe_sent_already_delivered:
+        'Veski þeirra hefur þegar þessa greiðslu, svo ekki er hægt að hætta við hana. Veskið er að ljúka henni.',
+      paymail_maybe_sent_abort_failed:
+        'Veski þeirra hafnaði greiðslunni en peningarnir þínir eru ekki ólæstir enn. Veskið heldur áfram að reyna. Opnaðu hana í Virkni til að reyna aftur eða hætta við.',
+      paymail_sent_note: 'Sent í veski þeirra. Þau hafa hana núna.',
+      paymail_broadcast_pending_note: 'Veski þeirra hefur hana. Veskið er enn að láta netið vita.',
+      paymail_pending_row:
+        'Greiðsla á þetta vistfang kann þegar að vera á leiðinni. Opnaðu hana í Virkni til að reyna aftur eða hætta við. Ekki greiða aftur.',
+      paymail_earlier_payments_check: 'Ekki tókst að athuga fyrri greiðslur þínar. Engu var sent. Reyndu aftur.',
+      paymail_no_tokens: 'Ekki er hægt að senda tákn á þetta vistfang. Sendu BSV í staðinn.',
+      paymail_try_again: 'Reyna aftur',
+      paymail_pay_this_address: 'Greiða þetta vistfang',
+      paymail_arrives: 'Berst',
+      paymail_arrives_accepted: 'Um leið og veski þeirra tekur við',
       token_balances_header: 'Innistæður',
       wallet_coin_switcher: 'Veldu hvaða mynt á að sýna',
       wallet_activity_empty_asset: 'Engin {{ticker}}-virkni enn',
@@ -16827,7 +17294,8 @@ const resources = {
       vault_card_progress: '{{percent}}% athugað',
       vault_card_skip: 'Sleppa athuguninni',
       vault_card_skipped_title: 'Athugun sleppt',
-      vault_card_skipped_body: 'Blokkarkeðjan var ekki athuguð. Ef þessi lykill opnar öryggishólf glatast féð í því fyrir fullt og allt þegar þú endurstillir hann.',
+      vault_card_skipped_body:
+        'Blokkarkeðjan var ekki athuguð. Ef þessi lykill opnar öryggishólf glatast féð í því fyrir fullt og allt þegar þú endurstillir hann.',
       vault_card_check: 'Athuga blokkarkeðjuna',
       vault_card_reason: 'Ástæða: {{reason}}',
       vault_card_loss_ack:
@@ -17188,7 +17656,8 @@ const resources = {
       message_box_saved: 'Þjónn skilaboðakassa vistaður',
       message_box_removed: 'Þjónn skilaboðakassa fjarlægður',
       message_box_off: 'Af',
-      message_box_off_hint: 'Ekkert var sent. Til að greiða einhverjum sem er ekki á netinu skaltu ljúka uppsetningu í Stillingar › Ítarlegt.',
+      message_box_off_hint:
+        'Ekkert var sent. Til að greiða einhverjum sem er ekki á netinu skaltu ljúka uppsetningu í Stillingar › Ítarlegt.',
       enter_valid_url: 'Sláðu inn gilt vistfang',
       checking_connection: 'Athuga tengingu…',
       connection_failed: 'Tenging mistókst',
@@ -17713,7 +18182,8 @@ const resources = {
       direct_pay_status_error_body: 'Ekki er hægt að taka við beinum greiðslum núna.',
       direct_pay_fallback_offline:
         '{{name}} er ekki á netinu. Greiðslan berst næst þegar veskið er opnað. Ekkert hefur verið eytt enn.',
-      direct_pay_fallback_link_failed: 'Ekki náðist beint samband við {{name}}. Greiðslan berst næst þegar veskið er opnað. Ekkert hefur verið eytt enn.',
+      direct_pay_fallback_link_failed:
+        'Ekki náðist beint samband við {{name}}. Greiðslan berst næst þegar veskið er opnað. Ekkert hefur verið eytt enn.',
       direct_pay_fallback_too_large:
         'Þessi greiðsla er of stór til að afhenda beint. Hún berst næst þegar {{name}} opnar veskið. Ekkert hefur verið eytt enn.',
       direct_pay_failed_offline:
@@ -17725,7 +18195,8 @@ const resources = {
       direct_pay_failed_maybe_sent:
         'Greiðslan til {{name}} kann þegar að hafa verið send. Skoðaðu Virkni áður en þú greiðir aftur.',
       direct_pay_failed_not_sent: 'Ekki tókst að senda greiðsluna. Ekkert var eytt.',
-      direct_pay_failed_no_message_box: 'Til að greiða auðkenni veskis skaltu ljúka uppsetningu í Stillingar › Ítarlegt.',
+      direct_pay_failed_no_message_box:
+        'Til að greiða auðkenni veskis skaltu ljúka uppsetningu í Stillingar › Ítarlegt.',
       direct_pay_fallback_title: 'Senda samt?',
       direct_pay_fallback_send: 'Senda í skilaboðakassann',
       direct_pay_fallback_host: 'Skilaboðakassi þeirra: {{host}}',
