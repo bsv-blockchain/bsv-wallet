@@ -54,7 +54,7 @@ describe('backup encryption key path', () => {
   })
 
   it('stays clear of the BIP43 purposes and legacy roots other wallets use', () => {
-    const top = Number(profilePaths(0).backup.split('/')[1].replace("'", ''))
+    const top = Number(profilePaths(0).backup.split('/')[1].replaceAll("'", ''))
     for (const used of [0, 1, 2, 44, 45, 48, 49, 84, 86, 1852]) expect(top).not.toBe(used)
   })
 

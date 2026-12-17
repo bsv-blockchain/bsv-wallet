@@ -327,7 +327,7 @@ describe('RemoteSyncReader reliability and scheduling', () => {
 describe('RemoteSyncReader seals', () => {
   /** Chunks encrypted for real via the same wallet, the last one optionally sealed. */
   async function logWith(
-    w: ReturnType<typeof deriveBackupWallet>,
+    w: ReturnType<typeof testEncryptionKey>,
     chunkTxids: string[],
     seal: { generation: number; initialChunkCount: number } | null
   ): Promise<{ blobs: number[][]; entries: LogEntry[] }> {
