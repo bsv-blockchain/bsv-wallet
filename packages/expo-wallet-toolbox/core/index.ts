@@ -6,7 +6,8 @@ export {
   validateMnemonic,
   deriveProfileKeys,
   hdFromMnemonic,
-  profilePaths
+  profilePaths,
+  BACKUP_KEY_PURPOSE
 } from './mnemonicWallet'
 export {
   PROFILES_STORAGE_KEY,
@@ -438,6 +439,7 @@ export * from './backup/constants'
 export * from './backup/cursor'
 export * from './backup/derive'
 export * from './backup/deviceId'
+export * from './backup/encryptionKey'
 export * from './backup/erase'
 export * from './backup/preference'
 export * from './backup/push'

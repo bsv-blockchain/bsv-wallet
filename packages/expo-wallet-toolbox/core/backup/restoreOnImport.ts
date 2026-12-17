@@ -38,16 +38,22 @@ import { applyAppData, mergeAppData } from './appData'
 import { applyContacts } from './contactsBackup'
 import type { ContactsDb } from '../contacts/contactsStore'
 import { BackupClient } from './client'
-import type { AppDataSnapshot } from './codec'
+import { BackupKeyMismatchError, type AppDataSnapshot } from './codec'
 import type { BackupChain } from './constants'
-import { deriveBackupWallet } from './derive'
+import { deriveBackupEncryptionKey } from './encryptionKey'
 import { listBackups, pickTarget, restoreFromBackup } from './restore'
 
 export interface RestoreOnImportDeps {
   /** A fresh, migrated storage provider to replay into. */
   storage: StorageExpoSQLite
-  /** The wallet's m/0'/0' key — derives both the backup identity and the decryption key. */
+  /** The wallet's m/0'/n' key. Derives the backup identity (the server account) only. */
   primaryKey: number[]
+  /**
+   * The profile's 32-byte m/1651209584'/n' key (ProfileKeys.backupKey), which derives the
+   * decryption key. Undefined for a wallet with no seed (restored from a WIF or legacy
+   * shares): such a wallet has no backup, and the server is never asked.
+   */
+  backupKey: number[] | undefined
   /** The network being imported. Selects which per-network backup account to consult. */
   chain: BackupChain
   /** The wallet's real identity key, for the local user record. Never sent. */
@@ -86,7 +92,7 @@ export interface RestoreOnImportResult {
   /** The primary device's own replayed generation. */
   generation?: number
   /** Why nothing was replayed. Absent when `restored` is true. */
-  reason?: 'not-configured' | 'no-backup'
+  reason?: 'not-configured' | 'no-backup' | 'no-seed' | 'other-key'
   /**
    * True only when EVERY device replayed had a newest entry carrying a seal proving it
    * complete — see restore.ts's RestoreResult and P1-backup-incomplete-generation. False if
@@ -96,6 +102,12 @@ export interface RestoreOnImportResult {
 }
 
 export async function restoreOnImport(deps: RestoreOnImportDeps): Promise<RestoreOnImportResult> {
+  // Checked before any request: without the seed there is no decryption key, so there is
+  // nothing this wallet could replay, and nothing to ask the server about.
+  const backupKey = deps.backupKey
+  if (backupKey == null) {
+    return { restored: false, chunks: 0, reason: 'no-seed' }
+  }
   const client =
     deps.client ?? (hasUrl(deps.baseUrl) ? new BackupClient(deps.baseUrl!, deps.primaryKey, deps.chain) : null)
   if (client == null) {
@@ -117,13 +129,26 @@ export async function restoreOnImport(deps: RestoreOnImportDeps): Promise<Restor
   // generation is preferred over a newer one still mid-rotation. This PRIMARY target is
   // still what deviceId/generation on the result below describe, so a single-device
   // manifest — the overwhelming common case — restores exactly as before.
-  const wallet = deriveBackupWallet(deps.primaryKey, deps.chain)
+  const key = deriveBackupEncryptionKey(backupKey, deps.chain)
   const settings = await deps.storage.makeAvailable()
-  const primary = await pickTarget(devices, client, wallet, deps.chain, settings, undefined, undefined, deps.onActivity)
+  let primary: Awaited<ReturnType<typeof pickTarget>>
+  try {
+    primary = await pickTarget(devices, client, key, deps.chain, settings, undefined, undefined, deps.onActivity)
+  } catch (e) {
+    // Every generation on the server was written under another key: logs from before the
+    // backup key left the primary key. Nothing here can read them, so the import goes on
+    // with an empty history, as for a wallet that was never backed up.
+    if (e instanceof BackupKeyMismatchError) {
+      console.warn('[backup] no generation decrypts under this backup key; continuing without history')
+      return { restored: false, chunks: 0, reason: 'other-key' }
+    }
+    throw e
+  }
 
   const primaryResult = await restoreFromBackup({
     storage: deps.storage,
     primaryKey: deps.primaryKey,
+    backupKey,
     chain: deps.chain,
     identityKey: deps.identityKey,
     client,
@@ -152,10 +177,22 @@ export async function restoreOnImport(deps: RestoreOnImportDeps): Promise<Restor
   // rather than blindly taking its newest generation.
   const otherDeviceIds = [...new Set(devices.map(d => d.deviceId))].filter(id => id !== primary.deviceId)
   for (const deviceId of otherDeviceIds) {
-    const target = await pickTarget(devices, client, wallet, deps.chain, settings, deviceId, undefined, deps.onActivity)
+    let target: Awaited<ReturnType<typeof pickTarget>>
+    try {
+      target = await pickTarget(devices, client, key, deps.chain, settings, deviceId, undefined, deps.onActivity)
+    } catch (e) {
+      // This device holds only generations under another key (it has not pushed since the
+      // backup key moved). Its log cannot be read; the other devices still restore.
+      if (e instanceof BackupKeyMismatchError) {
+        console.warn(`[backup] skipping device ${deviceId}: its log is under another key`)
+        continue
+      }
+      throw e
+    }
     const result = await restoreFromBackup({
       storage: deps.storage,
       primaryKey: deps.primaryKey,
+      backupKey,
       chain: deps.chain,
       identityKey: deps.identityKey,
       client,

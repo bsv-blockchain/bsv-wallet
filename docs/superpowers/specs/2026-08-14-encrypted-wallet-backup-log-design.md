@@ -67,18 +67,84 @@ default flips and the expected coverage drops sharply.
 
 ## Decisions
 
-| Decision                  | Choice                                                        | Rationale                                                              |
-| ------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Transport of DB state     | Toolbox `SyncChunk` deltas                                    | Incremental and chunked by construction                                |
-| Server role               | Opaque append-only blob log                                   | Not a storage provider; cannot read anything                           |
-| Encryption                | `wallet.encrypt`, `counterparty: 'self'`                      | Verified: server decrypt fails                                         |
-| Server identity of a user | The authenticated AuthFetch key, which is a derived pseudonym | No user-supplied identity field anywhere                               |
-| Server language/stack     | Go, `go-sdk` + `go-bsv-middleware`, chi                       | House convention                                                       |
-| Blob persistence          | Postgres `bytea` behind a `BlobStore` interface               | Transactional generation swaps; S3 seam preserved                      |
-| Retention                 | Keep 2 generations, never idle-expire                         | Deleting an idle backup destroys exactly the user who lost their phone |
-| Deployment                | Single instance, `SessionManager` seam for later              | Backup traffic is tiny and latency-insensitive                         |
-| Client SDK                | `@bsv/sdk` 2.4.0 only, no 2.1.9 path                          | Raw binary upload; 2.1.9's AuthFetch cannot send it                    |
-| Payments                  | Free for v1; paid variant under review                        | See open questions                                                     |
+| Decision                  | Choice                                                                      | Rationale                                                              |
+| ------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Transport of DB state     | Toolbox `SyncChunk` deltas                                                  | Incremental and chunked by construction                                |
+| Server role               | Opaque append-only blob log                                                 | Not a storage provider; cannot read anything                           |
+| Encryption                | AES-256-GCM, key = HKDF over seed path `m/1651209584'/n'` (rev. 2026-12-17) | Server cannot decrypt; nor can anyone who recovers the primary key     |
+| Server identity of a user | The authenticated AuthFetch key, which is a derived pseudonym               | No user-supplied identity field anywhere                               |
+| Server language/stack     | Go, `go-sdk` + `go-bsv-middleware`, chi                                     | House convention                                                       |
+| Blob persistence          | Postgres `bytea` behind a `BlobStore` interface                             | Transactional generation swaps; S3 seam preserved                      |
+| Retention                 | Keep 2 generations, never idle-expire                                       | Deleting an idle backup destroys exactly the user who lost their phone |
+| Deployment                | Single instance, `SessionManager` seam for later                            | Backup traffic is tiny and latency-insensitive                         |
+| Client SDK                | `@bsv/sdk` 2.4.0 only, no 2.1.9 path                                        | Raw binary upload; 2.1.9's AuthFetch cannot send it                    |
+| Payments                  | Free for v1; paid variant under review                                      | See open questions                                                     |
+
+---
+
+## Revision 2026-12-17: the encryption key leaves the primary key
+
+**Problem.** The original design derived one key from the primary key (`m/0'/n'`) and used
+it both to authenticate and to encrypt. The primary key's public half is the identity key,
+which the wallet publishes everywhere. If the discrete log of that public key ever falls
+(a quantum computer, or a future break), the attacker gets the primary key, then the
+backup key, then the backup contents. The backup holds the metadata (change suffixes,
+BRC-29 derivation data) that locates the user's funds.
+
+**Change.** Encryption now uses its own key, which no public key leads to:
+
+```
+mnemonic ─ BIP39 PBKDF2 ─> seed ─ BIP32 ─> m
+  m/0'/n'            primary key ─ BRC-42 ─> backup AUTH key (server pseudonym)   unchanged
+  m/1'/n'            privileged key                                               unchanged
+  m/1651209584'/n'   backup key ─ HKDF-SHA256 ─> AES-256-GCM key                   NEW
+                       salt = "bsv wallet backup log"
+                       info = "aes-256-gcm key v1 <chain>"
+```
+
+- `1651209584` is the ASCII tag `bkup` (`0x626b7570`). No wallet standard derives under it,
+  unlike `0'`, `1'` or the BIP43 purposes, so loading the phrase into another wallet does
+  not expose a public key on this branch.
+- A hardened BIP32 child is HMAC-SHA512 over the parent's private key. The primary key, the
+  privileged key and every public key are siblings or cousins, not ancestors, so none of
+  them reaches it. Only the seed does.
+- HKDF output goes straight to AES-256-GCM (`SymmetricKey`). No elliptic-curve operation
+  sits on the encryption path, and no public key of this branch is ever computed for use.
+- The auth key does not change: the server account is still the BRC-42 pseudonym from the
+  primary key. An attacker who breaks the identity key can reach the account and download
+  ciphertext, but cannot read it.
+- The ciphertext layout (`IV(32) || ct || tag(16)`) does not change.
+
+**Rollout.** The push cursor's `formatVersion` goes from 2 to 3. A cursor at any other
+version starts a new generation (a full snapshot) on its next push, so no generation mixes
+keys. Generations written before this change do not decrypt under the new key, and restore
+does not try the old key (owner decision: no fallback path). Restore skips a generation
+whose blobs fail the AES-GCM tag after the digest check (`BackupKeyMismatchError`), and an
+import with nothing readable continues with an empty history (owner decision).
+
+**Old-key deletion.** Old-key generations stay readable to anyone who breaks the identity
+key, so the client deletes them (owner decision), with these safeguards:
+
+1. The upgrade rotation jumps two generation numbers. The server refuses to delete a
+   device's two highest numbers (`generation > newest - 2`), and it accepts gaps, so every
+   older generation is deletable as soon as the new one exists.
+2. Nothing is deleted until the new generation's whole initial snapshot is uploaded and the
+   server's manifest head for it matches the cursor's sequence and SHA-256.
+3. A generation is deleted only if its first blob passes the size and digest checks and
+   then fails with `BackupKeyMismatchError`. A readable or damaged generation stays.
+4. Only this device's own generations are deleted. Another device's log holds history
+   that this device's snapshot does not have.
+
+A device that never runs the new code keeps its old-key logs until it does, or until the
+account is erased.
+
+**Key-only wallets.** A wallet restored from a WIF or legacy (pre-entropy) shares has the
+primary key but no seed, so it has no backup key. Such a wallet neither pushes nor restores
+a remote backup (owner decision). Entropy shares restore the seed and are not affected.
+
+Code: `core/backup/encryptionKey.ts`, `profilePaths` in `core/mnemonicWallet.ts`.
+The sections below describe the original design; where they say the backup is encrypted
+with `wallet.encrypt` from the primary key, this revision replaces them.
 
 ---
 

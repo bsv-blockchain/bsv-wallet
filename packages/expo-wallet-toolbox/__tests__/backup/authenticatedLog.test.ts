@@ -1,11 +1,10 @@
 import { Hash, PrivateKey, Utils } from '@bsv/sdk'
 import { decodeEntry, emptyChunk, encodeChunk } from '../../core/backup/codec'
-import { deriveBackupWallet } from '../../core/backup/derive'
 import { pickTarget, restoreFromBackup } from '../../core/backup/restore'
 import { RemoteSyncReader } from '../../core/backup/RemoteSyncReader'
-import { BACKUP_PROTOCOL, backupKeyId } from '../../core/backup/constants'
+import { testBackupKey, testEncryptionKey } from './testBackupKey'
 
-const wallet = deriveBackupWallet(new PrivateKey(21).toArray('be', 32), 'main')
+const key = testEncryptionKey(new PrivateKey(21).toArray('be', 32), 'main')
 const DEVICE = 'd'.repeat(32)
 const digest = (bytes: number[]) => Utils.toHex(Hash.sha256(bytes))
 const settings = { storageIdentityKey: 'local' } as any
@@ -32,7 +31,7 @@ function backend(blobs: number[][]) {
 }
 
 function reader(blobs: number[][], device = DEVICE, generation = 1) {
-  return new RemoteSyncReader(backend(blobs) as any, wallet, 'main', device, generation, settings)
+  return new RemoteSyncReader(backend(blobs) as any, key, 'main', device, generation, settings)
 }
 
 async function boundLog(length = 3) {
@@ -40,7 +39,7 @@ async function boundLog(length = 3) {
   for (let i = 0; i < length; i++) {
     blobs.push(
       await encodeChunk(
-        wallet,
+        key,
         chunk(String(i)),
         'main',
         i
@@ -88,12 +87,12 @@ it('verifies an unchanged ordered log and preserves its latest snapshot on repea
     for (let i = 0; i < 3; i++) expect((await valid.getSyncChunk(args)).provenTxs?.[0].txid).toBe(String(i))
     expect(valid.appData?.localpayPending).toBe('[2]')
   }
-  expect((await decodeEntry(wallet, blobs[1], 'main')).position).toMatchObject({ deviceId: DEVICE, seq: 2 })
+  expect((await decodeEntry(key, blobs[1], 'main')).position).toMatchObject({ deviceId: DEVICE, seq: 2 })
 })
 
 it('does not mark legacy count-only seals verified or apply their reorderable snapshots', async () => {
   const blob = await encodeChunk(
-    wallet,
+    key,
     chunk('legacy'),
     'main',
     { generation: 1, initialChunkCount: 1 },
@@ -106,13 +105,13 @@ it('does not mark legacy count-only seals verified or apply their reorderable sn
 })
 
 it('rejects an authenticated seal whose ordered snapshot head differs from the actual prefix', async () => {
-  const first = await encodeChunk(wallet, chunk('0'), 'main', undefined, undefined, {
+  const first = await encodeChunk(key, chunk('0'), 'main', undefined, undefined, {
     deviceId: DEVICE,
     generation: 1,
     seq: 1
   })
   const last = await encodeChunk(
-    wallet,
+    key,
     chunk('1'),
     'main',
     {
@@ -152,6 +151,7 @@ it('does not apply any recovery chunk when a later authenticated position is mov
       storage: storage as any,
       client: client as any,
       primaryKey: new PrivateKey(21).toArray('be', 32),
+      backupKey: testBackupKey(new PrivateKey(21).toArray('be', 32)),
       chain: 'main',
       identityKey: 'user'
     })
@@ -169,18 +169,18 @@ it.each([
   { deviceId: DEVICE, generation: 1, seq: 2 },
   { deviceId: DEVICE, generation: 1, seq: 2, prevSha256: 'invalid' }
 ])('rejects malformed authenticated position %j', async position => {
-  const bytes = await encodeChunk(wallet, chunk('invalid'), 'main', undefined, undefined, position)
-  await expect(decodeEntry(wallet, bytes, 'main')).rejects.toThrow(/position is malformed/)
+  const bytes = await encodeChunk(key, chunk('invalid'), 'main', undefined, undefined, position)
+  await expect(decodeEntry(key, bytes, 'main')).rejects.toThrow(/position is malformed/)
 })
 
 it('rejects a missing position in a versioned envelope', async () => {
-  const bytes = await encodeChunk(wallet, chunk('invalid'), 'main', undefined, undefined, {} as any)
-  await expect(decodeEntry(wallet, bytes, 'main')).rejects.toThrow(/position is malformed/)
+  const bytes = await encodeChunk(key, chunk('invalid'), 'main', undefined, undefined, {} as any)
+  await expect(decodeEntry(key, bytes, 'main')).rejects.toThrow(/position is malformed/)
 })
 
 it('rejects a generation that changes from authenticated entries to legacy entries', async () => {
   const first = (await boundLog())[0]
-  const legacy = await encodeChunk(wallet, chunk('legacy'), 'main')
+  const legacy = await encodeChunk(key, chunk('legacy'), 'main')
   const mixed = reader([first, legacy])
   expect(await mixed.verifiedComplete()).toBe(false)
   await expect(mixed.getSyncChunk(args)).rejects.toThrow(/mixes legacy and authenticated positions/)
@@ -196,23 +196,19 @@ it('does not claim a complete initial snapshot until an authenticated seal exist
 it.each([{ version: 3 }, { version: 2, position: null }])(
   'rejects unsupported or incomplete versioned envelopes (%j)',
   async fields => {
-    const { ciphertext } = await wallet.encrypt({
-      plaintext: Utils.toArray(
-        JSON.stringify({ chain: 'main', chunk: emptyChunk('a', 'b', 'user'), ...fields }),
-        'utf8'
-      ),
-      protocolID: BACKUP_PROTOCOL,
-      keyID: backupKeyId('main'),
-      counterparty: 'self'
-    })
-    await expect(decodeEntry(wallet, ciphertext, 'main')).rejects.toThrow(/version|position is malformed/)
+    const { ciphertext } = {
+      ciphertext: key.encrypt(
+        Utils.toArray(JSON.stringify({ chain: 'main', chunk: emptyChunk('a', 'b', 'user'), ...fields }), 'utf8')
+      ) as number[]
+    }
+    await expect(decodeEntry(key, ciphertext, 'main')).rejects.toThrow(/version|position is malformed/)
   }
 )
 
 it('handles an empty generation as unverified recovery without fetching blobs', async () => {
   const client = backend([])
   const blob = jest.spyOn(client, 'blob')
-  const empty = new RemoteSyncReader(client as any, wallet, 'main', DEVICE, 1, settings)
+  const empty = new RemoteSyncReader(client as any, key, 'main', DEVICE, 1, settings)
   expect(empty.length).toBe(0)
   expect(await empty.verifiedComplete()).toBe(false)
   expect((await empty.getSyncChunk(args)).provenTxs).toEqual([])
@@ -243,7 +239,7 @@ it.each([undefined, 1])(
       const selected = await pickTarget(
         [{ deviceId: DEVICE, generation: 1, headSeq: blobs.length, updatedAt: '2026-01-01' }] as any,
         client as any,
-        wallet,
+        key,
         'main',
         settings,
         DEVICE,

@@ -6,10 +6,10 @@
  * toolbox at all. `WalletStorageManager.syncFromReader` drives this exactly as it would
  * drive a live remote storage provider.
  */
-import { Hash, Utils, type CompletedProtoWallet } from '@bsv/sdk'
+import { Hash, Utils, type SymmetricKey } from '@bsv/sdk'
 import type { TableSettings } from '@bsv/wallet-toolbox-mobile'
 import type { BackupClient, LogEntry } from './client'
-import { decodeEntry, emptyChunk, type AppDataSnapshot, type DecodedEntry } from './codec'
+import { BackupKeyMismatchError, decodeEntry, emptyChunk, type AppDataSnapshot, type DecodedEntry } from './codec'
 import { MAX_INDEX_ENTRIES, type BackupChain } from './constants'
 import type { RequestSyncChunkArgs, SyncChunk } from '../toolboxTypes'
 
@@ -37,6 +37,7 @@ export class RemoteSyncReader {
   private decodedCache: { seq: number; decoded: DecodedEntry } | null = null
   private verifiedCompletePromise: Promise<boolean> | null = null
   private authenticationPromise: Promise<boolean> | null = null
+  private otherKey = false
   private authenticatedLog = false
   /** The most recent (i.e. furthest along in replay order) appData snapshot seen on any
    * entry so far — see the `appData` getter below. */
@@ -44,7 +45,7 @@ export class RemoteSyncReader {
 
   constructor(
     private readonly client: BackupClient,
-    private readonly wallet: CompletedProtoWallet,
+    private readonly key: SymmetricKey,
     private readonly chain: BackupChain,
     private readonly deviceId: string,
     private readonly generation: number,
@@ -113,7 +114,7 @@ export class RemoteSyncReader {
     if (digest !== entry.sha256) {
       throw new BackupChainError(`backup blob at sequence ${entry.seq} does not match the index's recorded digest`)
     }
-    const decoded = await decodeEntry(this.wallet, Array.from(ciphertext), this.chain)
+    const decoded = await decodeEntry(this.key, Array.from(ciphertext), this.chain)
     const position = decoded.position
     if (
       position &&
@@ -214,11 +215,20 @@ export class RemoteSyncReader {
     try {
       if (!(await this.authenticateLog())) return false
       return this.decodedCache?.decoded.seal != null
-    } catch {
+    } catch (error) {
       // Ranking may skip a corrupt candidate. Its cached authentication failure
       // is still rethrown before replay if the legacy fallback selects it.
+      if (error instanceof BackupKeyMismatchError) this.otherKey = true
       return false
     }
+  }
+
+  /**
+   * True once verifiedComplete found this generation's first entry encrypted under another
+   * key (see BackupKeyMismatchError). pickTarget leaves such a generation out.
+   */
+  get writtenUnderOtherKey(): boolean {
+    return this.otherKey
   }
 
   private authenticateLog(): Promise<boolean> {

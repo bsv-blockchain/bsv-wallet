@@ -14,10 +14,10 @@
  * The server stores opaque bytes and never parses a payload, so this format is a purely
  * client-internal choice with no interop constraint.
  */
-import type { CompletedProtoWallet } from '@bsv/sdk'
+import type { SymmetricKey } from '@bsv/sdk'
 import { Utils } from '@bsv/sdk'
 import { parseJsonRpc, stringifyJsonRpc } from '@bsv/wallet-toolbox-mobile'
-import { BACKUP_PROTOCOL, backupKeyId, type BackupChain } from './constants'
+import type { BackupChain } from './constants'
 import type { SyncChunk } from '../toolboxTypes'
 
 /**
@@ -205,18 +205,33 @@ export type DecodedEntry = {
 }
 
 /**
+ * The AES-GCM tag did not verify under this wallet's backup key.
+ *
+ * The reader checks each blob's digest against the index before it decrypts, so bytes that
+ * reach here are the bytes the writer uploaded: a failure means they were encrypted under
+ * another key. In practice that is a generation written before the backup key moved off the
+ * primary key (cursor format 2 and earlier). Restore skips such generations rather than
+ * failing; every other decode error still stops it.
+ */
+export class BackupKeyMismatchError extends Error {
+  constructor(message = "backup entry does not decrypt under this wallet's backup key") {
+    super(message)
+    this.name = 'BackupKeyMismatchError'
+  }
+}
+
+/**
  * Serialise and encrypt a sync chunk. Production writers supply `position`,
  * selecting v2 and binding the device, generation, sequence and predecessor
  * digest inside the AEAD envelope. Omitting it retains legacy codec support;
  * legacy entries can recover entities but cannot authenticate recovery snapshots.
  *
- * `counterparty: 'self'` is the entire zero-knowledge property. With 'self' the symmetric
- * key comes from the wallet's own key material and nobody else can derive it; naming the
- * server as counterparty instead would let the server decrypt via ECDH. One enum value
- * decides it.
+ * `key` is the AES-256-GCM key from deriveBackupEncryptionKey (encryptionKey.ts): HKDF
+ * over the seed's own m/1651209584'/n' branch. Nothing the server holds, and nothing that
+ * a public key leads to, can derive it — that is the entire zero-knowledge property.
  *
- * The chain enters twice, deliberately. The keyID folds it into the encryption key, so a
- * blob written on one network cannot decrypt on another at all. The plaintext also carries
+ * The chain enters twice, deliberately. The HKDF info folds it into the encryption key, so
+ * a blob written on one network cannot decrypt on another at all. The plaintext also carries
  * a `chain` label, which decodeChunk asserts — belt and braces so that even a future
  * derivation mistake that collapsed the keys back together could not cross-restore.
  *
@@ -234,7 +249,7 @@ export type DecodedEntry = {
  * make a live restore stop early and silently drop whatever was appended after it.
  */
 export async function encodeChunk(
-  wallet: CompletedProtoWallet,
+  key: SymmetricKey,
   chunk: SyncChunk,
   chain: BackupChain,
   seal?: BackupSeal,
@@ -245,13 +260,7 @@ export async function encodeChunk(
     { version: position ? 2 : undefined, chain, chunk: packBytes(chunk), seal, appData, position },
     true
   )
-  const { ciphertext } = await wallet.encrypt({
-    plaintext: Utils.toArray(json, 'utf8'),
-    protocolID: BACKUP_PROTOCOL,
-    keyID: backupKeyId(chain),
-    counterparty: 'self'
-  })
-  return ciphertext
+  return key.encrypt(Utils.toArray(json, 'utf8')) as number[]
 }
 
 /**
@@ -264,17 +273,13 @@ export async function encodeChunk(
  * — decodes unchanged: `envelope.seal`/`envelope.appData` is `undefined`, so each is omitted
  * from the result exactly as it always was.
  */
-export async function decodeEntry(
-  wallet: CompletedProtoWallet,
-  ciphertext: number[],
-  chain: BackupChain
-): Promise<DecodedEntry> {
-  const { plaintext } = await wallet.decrypt({
-    ciphertext,
-    protocolID: BACKUP_PROTOCOL,
-    keyID: backupKeyId(chain),
-    counterparty: 'self'
-  })
+export async function decodeEntry(key: SymmetricKey, ciphertext: number[], chain: BackupChain): Promise<DecodedEntry> {
+  let plaintext: number[]
+  try {
+    plaintext = key.decrypt(ciphertext) as number[]
+  } catch {
+    throw new BackupKeyMismatchError()
+  }
   const envelope = parseJsonRpc(Utils.toUTF8(plaintext), true) as {
     version?: unknown
     position?: unknown
@@ -390,12 +395,8 @@ function decodeAppData(raw: unknown): AppDataSnapshot | undefined {
  * so it can also read a chunk's seal, but this stays exported with its original signature
  * and behaviour so existing callers (and the codec round-trip tests) are unaffected.
  */
-export async function decodeChunk(
-  wallet: CompletedProtoWallet,
-  ciphertext: number[],
-  chain: BackupChain
-): Promise<SyncChunk> {
-  const decoded = await decodeEntry(wallet, ciphertext, chain)
+export async function decodeChunk(key: SymmetricKey, ciphertext: number[], chain: BackupChain): Promise<SyncChunk> {
+  const decoded = await decodeEntry(key, ciphertext, chain)
   return decoded.chunk
 }
 

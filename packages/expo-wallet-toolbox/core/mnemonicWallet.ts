@@ -18,6 +18,11 @@ export interface ProfileKeys {
   privilegedKey: PrivateKey // Derived key at m/1'/n' for the privileged key manager
   primaryKey: number[] // Derived key at m/0'/n' for wallet
   identityKey: string // Public key hex of the primary key
+  /**
+   * Derived key at m/1651209584'/n', exactly 32 bytes: the root of the backup log's
+   * encryption key (see backup/encryptionKey.ts). Never use or publish its public key.
+   */
+  backupKey: number[]
 }
 
 export interface MnemonicWalletResult extends ProfileKeys {
@@ -25,16 +30,25 @@ export interface MnemonicWalletResult extends ProfileKeys {
 }
 
 /**
- * The two hardened paths profile `n` derives from the shared seed. Every profile
- * is a separate wallet (its own identity, storage, backup account) yet one
- * mnemonic backs them all up. The privileged key sits on its own branch so no
- * profile ever shares key material with another, and none uses the BIP32 master.
+ * Top-level hardened index of the backup encryption branch: the ASCII bytes 'bkup' read
+ * as a 31-bit number (0x626b7570). Chosen so no wallet standard or other chain's wallet
+ * derives under it — unlike 0', 1' or the BIP43 purposes (44', 49', 84', 86'…), whose
+ * public keys a user may expose by loading the same phrase elsewhere. FROZEN.
  */
-export function profilePaths(n: number): { primary: string; privileged: string } {
+export const BACKUP_KEY_PURPOSE = 1651209584
+
+/**
+ * The three hardened paths profile `n` derives from the shared seed. Every profile
+ * is a separate wallet (its own identity, storage, backup account) yet one
+ * mnemonic backs them all up. Each key sits on its own top-level branch so no
+ * profile ever shares key material with another, none uses the BIP32 master, and
+ * the backup encryption key is unreachable from the primary key or its identity key.
+ */
+export function profilePaths(n: number): { primary: string; privileged: string; backup: string } {
   if (!Number.isInteger(n) || n < 0 || n >= 2 ** 31) {
     throw new Error(`Invalid profile index: ${n}`)
   }
-  return { primary: `m/0'/${n}'`, privileged: `m/1'/${n}'` }
+  return { primary: `m/0'/${n}'`, privileged: `m/1'/${n}'`, backup: `m/${BACKUP_KEY_PURPOSE}'/${n}'` }
 }
 
 /** BIP39 seed → BIP32 root. The expensive step (PBKDF2): build once, derive many profiles. */
@@ -49,7 +63,8 @@ export function deriveProfileKeys(hdKey: HD, n: number): ProfileKeys {
   return {
     privilegedKey: hdKey.derive(paths.privileged).privKey,
     primaryKey: primary.toArray(),
-    identityKey: primary.toPublicKey().toString()
+    identityKey: primary.toPublicKey().toString(),
+    backupKey: hdKey.derive(paths.backup).privKey.toArray('be', 32)
   }
 }
 

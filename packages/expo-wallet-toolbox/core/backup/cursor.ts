@@ -50,9 +50,26 @@ export const ENTITY_TO_CHUNK_ARRAY: Record<EntityName, string> = {
   provenTxReq: 'provenTxReqs'
 }
 
+/**
+ * The log format this build writes. A cursor at any other version rotates to a new
+ * generation before its next push, so one generation never mixes formats.
+ *
+ *  - undefined: legacy logs without authenticated positions.
+ *  - 2: authenticated positions, encrypted under the BRC-42 key from the primary key.
+ *  - 3: authenticated positions, encrypted under the AES key from m/1651209584'/n'
+ *    (encryptionKey.ts). Blobs of older generations do not decrypt under this key.
+ */
+export const CURSOR_FORMAT_VERSION = 3
+
 export interface PushCursor {
-  /** Undefined on legacy logs, which must rotate before writing authenticated positions. */
-  formatVersion?: 2
+  /** The format of the generation this cursor writes; see CURSOR_FORMAT_VERSION. */
+  formatVersion?: number
+  /**
+   * True while this device's older generations on the server may hold blobs under an
+   * older key. Set when the cursor rotates out of an older format, or resyncs after a lost
+   * cursor; cleared once pushOnce has deleted every such generation (pruneLegacyGenerations).
+   */
+  legacyPrune?: boolean
   /** Authenticated initial snapshot commitment, fixed when the first window closes. */
   initialHeadSha256?: string
   /** ISO timestamp; only records updated at or after this are considered. */
@@ -92,7 +109,7 @@ export interface PushCursor {
 
 export function freshCursor(generation = 1): PushCursor {
   return {
-    formatVersion: 2,
+    formatVersion: CURSOR_FORMAT_VERSION,
     initialHeadSha256: undefined,
     since: undefined,
     offsets: zeroOffsets(),
@@ -126,6 +143,7 @@ export async function loadCursor(chain: BackupChain, pseudonym: string, deviceId
     const parsed = JSON.parse(raw) as Partial<PushCursor>
     return {
       formatVersion: parsed.formatVersion,
+      legacyPrune: parsed.legacyPrune === true ? true : undefined,
       initialHeadSha256: parsed.initialHeadSha256,
       since: parsed.since,
       // Merge over a zeroed base so a cursor written by an older build, before a new

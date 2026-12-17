@@ -907,6 +907,11 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
   // the monitor is torn down, and the keys are consumed by the build that reads them.
   const profilePushRef = useRef<ProfilePush | undefined>(undefined)
   const pushOtherProfileKeysRef = useRef<PushProfileKey[]>([])
+  // The open profile's m/1651209584'/n' key, the root of its backup encryption key (see
+  // backup/encryptionKey.ts). Handed from buildWalletFromMnemonic to the build the same way
+  // as the push keys above, because the wallet manager calls buildWallet with the primary
+  // key only. Undefined for a wallet with no seed: that wallet does not back up at all.
+  const backupKeyRef = useRef<number[] | undefined>(undefined)
   // Reaches the public switch (with its cover) from the build, which is defined first.
   const switchProfileRef = useRef<((n: number) => Promise<void>) | null>(null)
   // This build's MessageBox credit pass: the very function the CreditInbox
@@ -1595,6 +1600,9 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
       // by buildWalletFromMnemonic, and a later build must not inherit them.
       const pushOtherProfileKeys = pushOtherProfileKeysRef.current
       pushOtherProfileKeysRef.current = []
+      // Taken now for the same reason: set for THIS build, never inherited by a later one.
+      const backupKey = backupKeyRef.current
+      backupKeyRef.current = undefined
       try {
         logWithTimestamp(F, 'Building wallet')
         const newManagers = {} as any
@@ -1894,6 +1902,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
               const restored = await restoreOnImport({
                 storage: phoneStorage,
                 primaryKey,
+                backupKey,
                 chain: chainStr,
                 identityKey,
                 baseUrl: getBackupUrl(),
@@ -2492,12 +2501,15 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
             //
             // Reads chunks straight from phoneStorage rather than through
             // WalletStorageManager, whose sync lock would block all storage access.
-            if (getBackupUrl() !== '') {
+            // A wallet with no seed (restored from a WIF or legacy shares) has no backup
+            // encryption key, so it does not push: see backupKeyRef.
+            if (getBackupUrl() !== '' && backupKey != null) {
               monitor.addTask(
                 new TaskBackupPush(monitor, async () => {
                   return await pushOnce({
                     storage: phoneStorage!,
                     primaryKey,
+                    backupKey,
                     chain: backupChain,
                     identityKey: keyDeriver.identityKey,
                     baseUrl: getBackupUrl(),
@@ -2965,7 +2977,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
 
         let profileIndex = getActiveProfileIndex()
         const __tRecoverStart = performance.now()
-        let { privilegedKey, primaryKey, identityKey } = recoverMnemonicWallet(mnemonic, '', profileIndex)
+        let { privilegedKey, primaryKey, identityKey, backupKey } = recoverMnemonicWallet(mnemonic, '', profileIndex)
         // The profile store belongs to one seed. A seed installed without Delete
         // Wallet (a replacing import, a lost-key reset) must not inherit another
         // seed's profiles: if profile 0 is recorded under a different identity,
@@ -2978,7 +2990,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
             await resetProfiles()
             if (profileIndex !== 0) {
               profileIndex = 0
-              ;({ privilegedKey, primaryKey, identityKey } = recoverMnemonicWallet(mnemonic, '', 0))
+              ;({ privilegedKey, primaryKey, identityKey, backupKey } = recoverMnemonicWallet(mnemonic, '', 0))
             }
           }
         }
@@ -3043,6 +3055,9 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
           }
         }
 
+        // Set with the push keys, before the keys go in, for the same reason.
+        backupKeyRef.current = backupKey
+
         // Provide the primary key and privileged key manager to authenticate the wallet
         await swm.providePrimaryKey(primaryKey)
 
@@ -3079,6 +3094,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
         restoreIntentRef.current = false
         reviewImportedCoinsRef.current = false
         pushOtherProfileKeysRef.current = []
+        backupKeyRef.current = undefined
         walletBuildingRef.current = false
         setWalletBuilding(false)
         console.error('[WalletContext] Error building mnemonic wallet:', error)
@@ -3128,6 +3144,9 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
 
         // A single wallet: the open profile is the only identity to register for push.
         pushOtherProfileKeysRef.current = []
+        // No seed, so no m/1651209584'/n' key: this wallet neither pushes nor restores a
+        // backup. The primary key alone must never decrypt one (see backup/encryptionKey.ts).
+        backupKeyRef.current = undefined
 
         // Same arming point as the mnemonic path — see the comment there.
         // An automatic build has no options: preserve the request armed by
@@ -3189,6 +3208,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
     pushSyncRef.current = undefined
     profilePushRef.current = undefined
     pushOtherProfileKeysRef.current = []
+    backupKeyRef.current = undefined
     creditInboxPassRef.current = undefined
 
     // Stop any running monitor and let its current pass drain before the
@@ -4050,6 +4070,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
       pushSyncRef.current = undefined
       profilePushRef.current = undefined
       pushOtherProfileKeysRef.current = []
+      backupKeyRef.current = undefined
       creditInboxPassRef.current = undefined
       if (ledgerBumpTimerRef.current) {
         clearTimeout(ledgerBumpTimerRef.current)
@@ -4111,6 +4132,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
       const profilePush = profilePushRef.current
       profilePushRef.current = undefined
       pushOtherProfileKeysRef.current = []
+      backupKeyRef.current = undefined
       creditInboxPassRef.current = undefined
       // The phone must stop being woken for identities this wallet no longer has:
       // withdraw every profile's registration, started now while the build's

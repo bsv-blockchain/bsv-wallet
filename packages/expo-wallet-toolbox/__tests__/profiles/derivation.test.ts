@@ -11,8 +11,8 @@ const at = (path: string) => hd.derive(path).privKey
 
 describe('profile derivation', () => {
   test('paths', () => {
-    expect(profilePaths(0)).toEqual({ primary: "m/0'/0'", privileged: "m/1'/0'" })
-    expect(profilePaths(3)).toEqual({ primary: "m/0'/3'", privileged: "m/1'/3'" })
+    expect(profilePaths(0)).toEqual({ primary: "m/0'/0'", privileged: "m/1'/0'", backup: "m/1651209584'/0'" })
+    expect(profilePaths(3)).toEqual({ primary: "m/0'/3'", privileged: "m/1'/3'", backup: "m/1651209584'/3'" })
   })
 
   test("profile 0 identity is m/0'/0', privileged m/1'/0'", () => {

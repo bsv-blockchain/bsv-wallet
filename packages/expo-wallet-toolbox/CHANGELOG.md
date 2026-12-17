@@ -4,6 +4,15 @@
 
 Native change: `react-native-yubikey` adds slot arguments to five Nitro methods, adds a `pin` argument to `generateVaultKey` and `protectManagementKey`, and keeps the PIV management key on the YubiKey behind the PIN. Hosts rebuild the iOS and Android apps.
 
+### Changed
+
+- **The backup log has its own encryption key.** Before, one BRC-42 key from the primary key (`m/0'/n'`) authenticated to the backup server and also encrypted the log. A party who recovered the primary key from the public identity key could read the log. The AES-256-GCM key now comes from a new hardened seed path, `m/1651209584'/n'` (the ASCII tag `bkup`), through HKDF-SHA256 with salt `bsv wallet backup log` and info `aes-256-gcm key v1 <chain>`. No public key leads to this key, only the seed. The server account (the auth pseudonym) does not change. The path, salt and info are frozen.
+  - **Breaking API.** `PushDeps` and `RestoreDeps` take `backupKey: number[]` (32 bytes). `RestoreOnImportDeps` takes `backupKey: number[] | undefined`. `encodeChunk`, `decodeEntry`, `decodeChunk`, `pickTarget` and `RemoteSyncReader` take a `SymmetricKey` in place of a `CompletedProtoWallet`. `ProfileKeys` has `backupKey`, and `profilePaths(n)` has `backup`. New exports in `core/backup/encryptionKey`: `deriveBackupEncryptionKey`, `hkdfSha256`, `backupEncryptionInfo` and `BACKUP_ENCRYPTION_HKDF_SALT`.
+  - **Existing logs.** The push cursor's format goes to 3. A device with a format-2 cursor starts a new generation two numbers up (the server keeps a device's two highest generation numbers) and sets `legacyPrune`. Older generations do not decrypt under the new key, and restore does not try the old key.
+  - **Old-key logs are deleted.** `pushOnce` deletes this device's old-key generations with `pruneGeneration`, but only after the new generation's whole initial snapshot is uploaded and the server's manifest head matches the cursor (sequence and SHA-256). A generation goes only if its first blob passes the size and digest checks and then fails with `BackupKeyMismatchError`. Other devices' logs are not touched. A failure is logged and retried on a later pass. New export: `pruneLegacyGenerations`.
+  - **Restore skips old-key logs.** `decodeEntry` throws `BackupKeyMismatchError` when the AES-GCM tag fails. `pickTarget` leaves such generations out, and `restoreOnImport` skips a device that has only those. If no generation decrypts, `restoreOnImport` returns `reason: 'other-key'` and the import continues with no history. Digest, position and format errors still stop the import.
+  - **Wallets with no seed do not back up.** A wallet built from a WIF or legacy (pre-entropy) shares has no backup key. It does not push, and `restoreOnImport` returns `reason: 'no-seed'` with no request to the server.
+
 ### Added
 
 - **One YubiKey can hold Vault keys for more than one vault.** `enrollKey({ slot })` accepts the retired slots `0x82`–`0x95`. Omit `slot` and enrollment uses the first empty retired slot, which is `0x82` on a new card. The PIN that `getPin` returns picks the path:

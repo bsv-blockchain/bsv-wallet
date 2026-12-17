@@ -34,7 +34,6 @@ import { DatabaseSync } from 'node:sqlite'
 import { CompletedProtoWallet, PrivateKey, Utils } from '@bsv/sdk'
 import { p256 } from '@noble/curves/nist.js'
 import { decodeChunk, emptyChunk, encodeChunk } from '../../core/backup/codec'
-import { deriveBackupWallet } from '../../core/backup/derive'
 import { createTables } from '../../core/storage/schema/createTables'
 import { StorageExpoSQLite } from '../../core/storage/StorageExpoSQLite'
 import {
@@ -49,6 +48,7 @@ import {
   type VaultInstructionsV7
 } from '../../core/services/vault/r1comb'
 import type { SyncChunk } from '../../core/toolboxTypes'
+import { testEncryptionKey } from '../backup/testBackupKey'
 
 const KEY = new PrivateKey(7).toArray('be', 32)
 const NOW = '2026-09-10T00:00:00.000Z'
@@ -120,7 +120,7 @@ function adapt(db: DatabaseSync) {
 
 describe('vault salts survive backup encode/decode', () => {
   it('decodeVaultInstructions(customInstructions) deep-equals the original after an encrypted round trip', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const base = emptyChunk('from', 'to', 'user') as unknown as Record<string, unknown>
     base.outputs = [
       {
@@ -206,7 +206,7 @@ describe('vault salts survive a database file copy and reopen (import)', () => {
  */
 describe('vault v7 records carry no salt at rest (INT-10)', () => {
   it('decodeVaultInstructions(customInstructions) deep-equals the original v7 record after an encrypted round trip, with no salt field at any hop', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const base = emptyChunk('from', 'to', 'user') as unknown as Record<string, unknown>
     const encoded = encodeVaultInstructionsV7(VAULT_V7)
     expect(JSON.parse(encoded)).not.toHaveProperty('salt')
