@@ -1,9 +1,9 @@
 import { Hash, PrivateKey, Utils } from '@bsv/sdk'
 import { StorageExpoSQLite } from '../../core/storage/StorageExpoSQLite'
 import { encodeChunk, emptyChunk } from '../../core/backup/codec'
-import { deriveBackupWallet } from '../../core/backup/derive'
 import { restoreOnImport } from '../../core/backup/restoreOnImport'
 import type { SyncChunk } from '../../core/toolboxTypes'
+import { testBackupKey, testEncryptionKey } from './testBackupKey'
 
 // Exercise real SQLite SQL plus the installed toolbox's merge and proof
 // completion methods; only the native connection is replaced for Jest.
@@ -120,7 +120,7 @@ afterEach(async () => {
 })
 
 async function clientFor(chunks: SyncChunk[]): Promise<any> {
-  const wallet = deriveBackupWallet(PRIMARY, 'main')
+  const wallet = testEncryptionKey(PRIMARY, 'main')
   const blobs = await Promise.all(chunks.map(chunk => encodeChunk(wallet, chunk, 'main')))
   return {
     manifest: jest.fn().mockResolvedValue([
@@ -149,6 +149,7 @@ function restore(client: any, validateRestoredCoins?: () => Promise<void>) {
     storage,
     client,
     primaryKey: PRIMARY,
+    backupKey: testBackupKey(PRIMARY),
     identityKey: IDENTITY,
     chain: 'main',
     validateRestoredCoins

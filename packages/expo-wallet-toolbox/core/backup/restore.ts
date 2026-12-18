@@ -1,23 +1,26 @@
 /**
  * Restore orchestration.
  *
- * Given nothing but a recovered seed (or the primary key from printed shares), rebuild the
- * wallet database from the encrypted log.
+ * Given nothing but a recovered seed, rebuild the wallet database from the encrypted log.
+ * The seed gives two keys: the primary key, which authenticates as the server account, and
+ * the m/1651209584'/n' key, which decrypts. A primary key alone cannot restore.
  */
-import type { CompletedProtoWallet } from '@bsv/sdk'
+import type { SymmetricKey } from '@bsv/sdk'
 import type { TableSettings } from '@bsv/wallet-toolbox-mobile'
 import type { StorageExpoSQLite } from '../storage/StorageExpoSQLite'
-import type { AppDataSnapshot } from './codec'
+import { BackupKeyMismatchError, type AppDataSnapshot } from './codec'
 import { BackupClient, type DeviceSummary } from './client'
 import type { BackupChain } from './constants'
-import { deriveBackupWallet } from './derive'
+import { deriveBackupEncryptionKey } from './encryptionKey'
 import { RemoteSyncReader } from './RemoteSyncReader'
 
 export interface RestoreDeps {
   /** A fresh, migrated storage provider to replay into. */
   storage: StorageExpoSQLite
-  /** The wallet's m/0'/0' key, from the mnemonic or from recovery shares. */
+  /** The wallet's m/0'/n' key. Authenticates as the server account only. */
   primaryKey: number[]
+  /** The profile's 32-byte m/1651209584'/n' key (ProfileKeys.backupKey). Decrypts the log. */
+  backupKey: number[]
   /** The network being restored. Selects the per-network pseudonym and decryption key. */
   chain: BackupChain
   /** The wallet's real identity key, for the local user record. */
@@ -92,7 +95,7 @@ export async function listBackups(deps: {
  */
 export async function restoreFromBackup(deps: RestoreDeps): Promise<RestoreResult> {
   const client = resolveClient(deps)
-  const wallet = deriveBackupWallet(deps.primaryKey, deps.chain)
+  const key = deriveBackupEncryptionKey(deps.backupKey, deps.chain)
 
   const devices = deps.manifest ?? (await client.manifest())
   if (devices.length === 0) {
@@ -103,7 +106,7 @@ export async function restoreFromBackup(deps: RestoreDeps): Promise<RestoreResul
   const chosen = await pickTarget(
     devices,
     client,
-    wallet,
+    key,
     deps.chain,
     settings,
     deps.deviceId,
@@ -247,7 +250,7 @@ export interface PickedTarget {
 export async function pickTarget(
   devices: DeviceSummary[],
   client: BackupClient,
-  wallet: CompletedProtoWallet,
+  key: SymmetricKey,
   chain: BackupChain,
   settings: TableSettings,
   deviceId?: string,
@@ -261,7 +264,7 @@ export async function pickTarget(
   }
 
   const readerFor = (d: DeviceSummary): RemoteSyncReader =>
-    new RemoteSyncReader(client, wallet, chain, d.deviceId, d.generation, settings, d.headSeq, onActivity)
+    new RemoteSyncReader(client, key, chain, d.deviceId, d.generation, settings, d.headSeq, onActivity)
 
   if (generation != null) {
     const exact = candidates.find(d => d.generation === generation)
@@ -277,6 +280,7 @@ export async function pickTarget(
   // even if it belongs to a slightly less recently updated device.
   const sorted = [...candidates].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
 
+  const otherKey = new Set<DeviceSummary>()
   for (const candidate of sorted) {
     const reader = readerFor(candidate)
     let verified: boolean
@@ -289,13 +293,23 @@ export async function pickTarget(
     }
     onActivity?.()
     if (verified) return { deviceId: candidate.deviceId, generation: candidate.generation, verified: true, reader }
+    if (reader.writtenUnderOtherKey) otherKey.add(candidate)
+  }
+
+  // A generation encrypted under another key (one written before the backup key left the
+  // primary key) can never replay here, so the fallback below never picks one. When no
+  // candidate is left, say so with the same error class, so the caller can tell "nothing
+  // this key can read" apart from a corrupt or forked log.
+  const readable = candidates.filter(d => !otherKey.has(d))
+  if (readable.length === 0) {
+    throw new BackupKeyMismatchError("no backup generation decrypts under this wallet's backup key")
   }
 
   // Nothing in the manifest is marked complete: fall back to today's heuristic (most
   // recently written device, then its newest generation) so a fully legacy manifest still
   // restores exactly as before — just now saying honestly that it could not be verified.
-  const newest = candidates.reduce((best, d) => (d.updatedAt > best.updatedAt ? d : best))
-  const newestGeneration = candidates
+  const newest = readable.reduce((best, d) => (d.updatedAt > best.updatedAt ? d : best))
+  const newestGeneration = readable
     .filter(d => d.deviceId === newest.deviceId)
     .reduce((best, d) => (d.generation > best.generation ? d : best))
 

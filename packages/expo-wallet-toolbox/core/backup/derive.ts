@@ -1,28 +1,24 @@
 /**
  * Backup identity derivation.
  *
- * One derived key serves two purposes: it signs every auth proof, so the server
- * only ever sees a pseudonym rather than the wallet's real identity key; and it is the
- * encryption key, used with counterparty 'self' so the server cannot decrypt what it
- * stores. Both properties are chosen by the client — the server is merely unable to help.
+ * The derived key here signs every auth proof, so the server only ever sees a pseudonym
+ * rather than the wallet's real identity key. It does NOT encrypt: the log's encryption
+ * key comes from a separate hardened branch of the seed (encryptionKey.ts), so an attacker
+ * who recovers the primary key from its public identity key reaches this pseudonym, but
+ * not the backup contents.
  *
  * The chain is part of the derivation (via the keyID), so each network gets an unrelated
- * pseudonym and an unrelated encryption key. That is the network-separation property:
- * a testnet wallet cannot list, download, or decrypt mainnet backups, and vice versa.
+ * pseudonym: a testnet wallet cannot list or download mainnet backups, and vice versa.
  */
 import { CompletedProtoWallet, KeyDeriver, PrivateKey } from '@bsv/sdk'
 import { BACKUP_PROTOCOL, backupKeyId, type BackupChain } from './constants'
 
 /**
- * Derive the backup-only wallet from the wallet's primary key (m/0'/0') and the network.
+ * Derive the backup auth wallet from the wallet's primary key (m/0'/n') and the network.
  *
- * primaryKey, NOT rootKey. A wallet restored from printed backup shares recovers only the
- * m/0'/0' WIF and has no rootKey at all, so deriving from rootKey would leave exactly that
- * cohort unable to decrypt their own backups — the cohort this feature most helps.
- *
- * Using a dedicated wallet rather than the app's main one also keeps blob encryption clear
- * of WalletPermissionsManager, so it can never raise a protocol-permission prompt or a
- * spending-authorisation gate.
+ * Used only to sign the per-request auth proofs (BackupClient). A dedicated wallet rather
+ * than the app's main one keeps those proofs clear of WalletPermissionsManager, so they can
+ * never raise a protocol-permission prompt or a spending-authorisation gate.
  */
 export function deriveBackupWallet(primaryKey: number[], chain: BackupChain): CompletedProtoWallet {
   return new CompletedProtoWallet(deriveBackupKey(primaryKey, chain))

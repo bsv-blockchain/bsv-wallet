@@ -54,6 +54,7 @@ import { FRAME_VERSION, type PaymentFrame } from '../../core/localpay/codec'
 import { getOutboxEntries } from '../../core/peerpay/outbox'
 import { getIssuedDates, recordIssuedDate } from '../../core/pay/receiveHistory'
 import type { SyncChunk } from '../../core/toolboxTypes'
+import { testBackupKey } from './testBackupKey'
 
 const PRIMARY = new PrivateKey(41).toArray('be', 32)
 const IDENTITY = '02' + 'cd'.repeat(32)
@@ -188,6 +189,7 @@ async function runIsolatedActivityScenario(
   const deps: PushDeps = {
     storage: pushingStorage as any,
     primaryKey: PRIMARY,
+    backupKey: testBackupKey(PRIMARY),
     chain: 'main',
     identityKey: IDENTITY,
     client: server,
@@ -211,6 +213,7 @@ async function runIsolatedActivityScenario(
   const result = await restoreOnImport({
     storage: restoredStorage,
     primaryKey: PRIMARY,
+    backupKey: testBackupKey(PRIMARY),
     chain: 'main',
     identityKey: IDENTITY,
     client: server

@@ -68,7 +68,7 @@ jest.mock('../../core/mnemonicWallet', () => ({
   recoverMnemonicWallet: () => {
     const { PrivateKey } = jest.requireActual('@bsv/sdk')
     const key = new PrivateKey(21)
-    return { privilegedKey: key, primaryKey: key.toArray('be', 32) }
+    return { privilegedKey: key, primaryKey: key.toArray('be', 32), backupKey: new Array(32).fill(0x62) }
   }
 }))
 jest.mock('../../core/services/exchangeRate', () => ({ getExchangeRate: async () => 50 }))
@@ -297,6 +297,24 @@ it('XR-017: review follow-up — never deletes/unregisters a database that preda
   expect(mockUnregisterDb).not.toHaveBeenCalled()
   expect(mockDeleteDatabaseAsync).not.toHaveBeenCalled()
   expect(mockRegisteredDbs).toEqual([preExisting])
+})
+
+it("hands the restore the seed's backup key, and a recovered key none", async () => {
+  // The backup is encrypted under m/1651209584'/n', which only a seed gives. A missed
+  // hand-off would fail silently (no restore, no push), so assert it at the boundary.
+  await renderProvider()
+  mockBuildMode = 'real'
+  mockRegisteredDbs = []
+
+  await act(async () => wallet.buildWalletFromMnemonic('synthetic test key', { restoreFromBackup: true }))
+  expect(mockRestore).toHaveBeenCalledTimes(1)
+  const fromSeed = mockRestore.mock.calls[0][0]
+  expect(fromSeed.backupKey).toEqual(new Array(32).fill(0x62))
+  expect(fromSeed.backupKey).not.toEqual(fromSeed.primaryKey)
+
+  await act(async () => wallet.buildWalletFromRecoveredKey(new PrivateKey(21).toWif(), { restoreFromBackup: true }))
+  expect(mockRestore).toHaveBeenCalledTimes(2)
+  expect(mockRestore.mock.calls[1][0].backupKey).toBeUndefined()
 })
 
 it('getWalletBuilt() is a ref-backed read that reflects walletBuilt after a build', async () => {

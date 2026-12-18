@@ -7,9 +7,8 @@ import {
   encodeChunk,
   isEmptyChunk
 } from '../../core/backup/codec'
-import { BACKUP_PROTOCOL, backupKeyId } from '../../core/backup/constants'
-import { deriveBackupWallet } from '../../core/backup/derive'
 import type { SyncChunk } from '../../core/toolboxTypes'
+import { testEncryptionKey } from './testBackupKey'
 
 const KEY = new PrivateKey(7).toArray('be', 32)
 
@@ -34,7 +33,7 @@ function chunkWithBinary(): SyncChunk {
 
 describe('backup chunk codec', () => {
   it('round-trips binary fields byte-exactly', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const decoded = await decodeChunk(w, await encodeChunk(w, chunkWithBinary(), 'main'), 'main')
 
     expect(decoded.provenTxs?.[0].rawTx).toEqual(ALL_BYTES)
@@ -44,7 +43,7 @@ describe('backup chunk codec', () => {
   it('returns binary fields as number[], not Uint8Array', async () => {
     // The toolbox's processSyncChunk expects number[]; handing it a typed array would
     // fail deep inside storage rather than here.
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const decoded = await decodeChunk(w, await encodeChunk(w, chunkWithBinary(), 'main'), 'main')
 
     expect(Array.isArray(decoded.provenTxs?.[0].rawTx)).toBe(true)
@@ -56,7 +55,7 @@ describe('backup chunk codec', () => {
     // entities call .getTime() on these columns (EntityProvenTxReq.mergeExisting
     // crashed the real on-device restore on a string), so decode must revive
     // them. Other string fields must stay strings.
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const base = emptyChunk('from', 'to', 'user') as unknown as Record<string, unknown>
     base.provenTxReqs = [
       {
@@ -87,7 +86,7 @@ describe('backup chunk codec', () => {
     // against ~1.37 as base64. On a realistically sized transaction the payload should
     // therefore land near half the naive size; 0.7 leaves room for the JSON envelope and
     // the 48-byte AES-GCM overhead without making the test meaningless.
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const chunk = emptyChunk('a', 'b', 'c') as unknown as Record<string, unknown>
     const rawTx = Array.from({ length: 2048 }, (_, i) => i % 256)
     chunk.provenTxs = [{ provenTxId: 1, txid: 'ab', height: 1, index: 0, rawTx, merklePath: rawTx }]
@@ -101,7 +100,7 @@ describe('backup chunk codec', () => {
   it('preserves all twelve entity arrays', async () => {
     // The toolbox's consumer loops forever on an undefined entity array rather than
     // treating it as empty, so every one must survive the round trip.
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const decoded = (await decodeChunk(
       w,
       await encodeChunk(w, chunkWithBinary(), 'main'),
@@ -114,7 +113,7 @@ describe('backup chunk codec', () => {
   })
 
   it('leaves short numeric arrays untouched in value', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const chunk = emptyChunk('a', 'b', 'c') as unknown as Record<string, unknown>
     chunk.outputs = [{ outputId: 1, tags: [1, 2, 3], vout: 0 }]
 
@@ -128,7 +127,7 @@ describe('backup chunk codec', () => {
 
   it('round-trips a long non-byte numeric array unchanged', async () => {
     // Values above 255 must not be mistaken for bytes.
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const big = Array.from({ length: 64 }, (_, i) => 1000 + i)
     const chunk = emptyChunk('a', 'b', 'c') as unknown as Record<string, unknown>
     chunk.outputs = [{ heights: big }]
@@ -143,7 +142,7 @@ describe('backup chunk codec', () => {
 
   it('round-trips a byte-like id array losslessly', async () => {
     // A long array of small integers is packed as bytes; it must come back identical.
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const ids = Array.from({ length: 100 }, (_, i) => i % 200)
     const chunk = emptyChunk('a', 'b', 'c') as unknown as Record<string, unknown>
     chunk.outputs = [{ ids }]
@@ -157,8 +156,8 @@ describe('backup chunk codec', () => {
   })
 
   it('produces ciphertext another wallet cannot read', async () => {
-    const mine = deriveBackupWallet(KEY, 'main')
-    const theirs = deriveBackupWallet(new PrivateKey(8).toArray('be', 32), 'main')
+    const mine = testEncryptionKey(KEY, 'main')
+    const theirs = testEncryptionKey(new PrivateKey(8).toArray('be', 32), 'main')
 
     await expect(decodeChunk(theirs, await encodeChunk(mine, chunkWithBinary(), 'main'), 'main')).rejects.toThrow()
   })
@@ -167,8 +166,8 @@ describe('backup chunk codec', () => {
     // The network-separation property at the codec level: a blob written on mainnet must
     // not decrypt for the same seed operating on testnet. The keyID folds the chain into
     // the derivation, so this fails at decryption, before any label is even consulted.
-    const main = deriveBackupWallet(KEY, 'main')
-    const test = deriveBackupWallet(KEY, 'test')
+    const main = testEncryptionKey(KEY, 'main')
+    const test = testEncryptionKey(KEY, 'test')
 
     await expect(decodeChunk(test, await encodeChunk(main, chunkWithBinary(), 'main'), 'test')).rejects.toThrow()
   })
@@ -178,23 +177,18 @@ describe('backup chunk codec', () => {
     // derivations back onto one key, the label inside the plaintext still stops a
     // cross-network restore. Forge that exact scenario: a payload labeled 'test',
     // encrypted under the MAIN keyID, presented to a 'main' decode.
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const forged = {
       chain: 'test',
       chunk: emptyChunk('a', 'b', 'c')
     }
-    const { ciphertext } = await w.encrypt({
-      plaintext: Utils.toArray(JSON.stringify(forged), 'utf8'),
-      protocolID: BACKUP_PROTOCOL,
-      keyID: backupKeyId('main'),
-      counterparty: 'self'
-    })
+    const { ciphertext } = { ciphertext: w.encrypt(Utils.toArray(JSON.stringify(forged), 'utf8')) as number[] }
 
     await expect(decodeChunk(w, ciphertext, 'main')).rejects.toThrow(/chain/)
   })
 
   it('does not leak plaintext into the ciphertext', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const ct = await encodeChunk(w, chunkWithBinary(), 'main')
 
     expect(Buffer.from(ct).toString('utf8')).not.toContain('deadbeefcafe')
@@ -209,7 +203,7 @@ describe('backup chunk codec', () => {
 
 describe('backup chunk seals', () => {
   it('round-trips a chunk with a seal, in the same envelope', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const seal = { generation: 3, initialChunkCount: 17 }
     const ciphertext = await encodeChunk(w, chunkWithBinary(), 'main', seal)
 
@@ -221,7 +215,7 @@ describe('backup chunk seals', () => {
   })
 
   it('decodes a chunk with no seal exactly as decodeChunk always has, with seal undefined', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const ciphertext = await encodeChunk(w, chunkWithBinary(), 'main')
 
     const decoded = await decodeEntry(w, ciphertext, 'main')
@@ -235,7 +229,7 @@ describe('backup chunk seals', () => {
   it('old-format ciphertext (no seal field at all) decodes unchanged', async () => {
     // Simulates a blob written before sealing existed: the {chain, chunk} envelope with no
     // third field. decodeEntry must not choke on its absence.
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const ciphertext = await encodeChunk(w, chunkWithBinary(), 'main', undefined)
 
     const decoded = await decodeEntry(w, ciphertext, 'main')
@@ -244,15 +238,10 @@ describe('backup chunk seals', () => {
   })
 
   it('rejects a malformed seal', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     // emptyChunk carries no binary fields, so it needs no packing to forge by hand.
     const forged = { chain: 'main', chunk: emptyChunk('a', 'b', 'c'), seal: { generation: 'x' } }
-    const { ciphertext } = await w.encrypt({
-      plaintext: Utils.toArray(JSON.stringify(forged), 'utf8'),
-      protocolID: BACKUP_PROTOCOL,
-      keyID: backupKeyId('main'),
-      counterparty: 'self'
-    })
+    const { ciphertext } = { ciphertext: w.encrypt(Utils.toArray(JSON.stringify(forged), 'utf8')) as number[] }
 
     await expect(decodeEntry(w, ciphertext, 'main')).rejects.toThrow(/seal is malformed/)
   })
@@ -266,7 +255,7 @@ describe('XR-011: backup chunk appData', () => {
   }
 
   it('round-trips the contacts in appData, encrypted with the rest', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const withContacts = {
       ...appData,
       contacts:
@@ -278,7 +267,7 @@ describe('XR-011: backup chunk appData', () => {
   })
 
   it('round-trips the wallet look in appData, and refuses one that is not a string', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const withLook = { ...appData, walletLook: '{"avatarPortrait":"whale"}' }
     const ciphertext = await encodeChunk(w, chunkWithBinary(), 'main', undefined, withLook)
     const decoded = await decodeEntry(w, ciphertext, 'main')
@@ -288,7 +277,7 @@ describe('XR-011: backup chunk appData', () => {
   })
 
   it('round-trips appData in the same envelope as the chunk', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const ciphertext = await encodeChunk(w, chunkWithBinary(), 'main', undefined, appData)
 
     const decoded = await decodeEntry(w, ciphertext, 'main')
@@ -299,7 +288,7 @@ describe('XR-011: backup chunk appData', () => {
   })
 
   it('round-trips appData alongside a seal, in the same envelope as both', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const seal = { generation: 3, initialChunkCount: 17 }
     const ciphertext = await encodeChunk(w, chunkWithBinary(), 'main', seal, appData)
 
@@ -313,7 +302,7 @@ describe('XR-011: backup chunk appData', () => {
     // decodeChunk is the thin wrapper every reader used before appData existed (see its own
     // docs). A writer that now always includes appData must not change what decodeChunk
     // returns for existing callers/tests that only ever cared about the chunk.
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const ciphertext = await encodeChunk(w, chunkWithBinary(), 'main', undefined, appData)
 
     const viaDecodeChunk = await decodeChunk(w, ciphertext, 'main')
@@ -329,14 +318,14 @@ describe('XR-011: backup chunk appData', () => {
     // exercised directly in appData.test.ts). This test pins encodeChunk's half of that
     // contract: passing undefined must decode with appData omitted, exactly like a
     // pre-XR-011 blob.
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const withUndefined = await encodeChunk(w, chunkWithBinary(), 'main', undefined, undefined)
 
     expect((await decodeEntry(w, withUndefined, 'main')).appData).toBeUndefined()
   })
 
   it('old-format ciphertext (no appData field at all) decodes with appData undefined', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const ciphertext = await encodeChunk(w, chunkWithBinary(), 'main')
 
     const decoded = await decodeEntry(w, ciphertext, 'main')
@@ -345,33 +334,23 @@ describe('XR-011: backup chunk appData', () => {
   })
 
   it('rejects a malformed appData.localpayPending', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const forged = { chain: 'main', chunk: emptyChunk('a', 'b', 'c'), appData: { localpayPending: 123 } }
-    const { ciphertext } = await w.encrypt({
-      plaintext: Utils.toArray(JSON.stringify(forged), 'utf8'),
-      protocolID: BACKUP_PROTOCOL,
-      keyID: backupKeyId('main'),
-      counterparty: 'self'
-    })
+    const { ciphertext } = { ciphertext: w.encrypt(Utils.toArray(JSON.stringify(forged), 'utf8')) as number[] }
 
     await expect(decodeEntry(w, ciphertext, 'main')).rejects.toThrow(/appData\.localpayPending is malformed/)
   })
 
   it('rejects a malformed appData.receiveIssuedDates', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const forged = { chain: 'main', chunk: emptyChunk('a', 'b', 'c'), appData: { receiveIssuedDates: ['ok', 5] } }
-    const { ciphertext } = await w.encrypt({
-      plaintext: Utils.toArray(JSON.stringify(forged), 'utf8'),
-      protocolID: BACKUP_PROTOCOL,
-      keyID: backupKeyId('main'),
-      counterparty: 'self'
-    })
+    const { ciphertext } = { ciphertext: w.encrypt(Utils.toArray(JSON.stringify(forged), 'utf8')) as number[] }
 
     await expect(decodeEntry(w, ciphertext, 'main')).rejects.toThrow(/appData\.receiveIssuedDates is malformed/)
   })
 
   it('does not leak appData plaintext into the ciphertext', async () => {
-    const w = deriveBackupWallet(KEY, 'main')
+    const w = testEncryptionKey(KEY, 'main')
     const ct = await encodeChunk(w, chunkWithBinary(), 'main', undefined, appData)
 
     expect(Buffer.from(ct).toString('utf8')).not.toContain('localpayPending')

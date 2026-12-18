@@ -16,6 +16,10 @@ export const BACKUP_CHAINS: readonly BackupChain[] = APP_CHAINS
 /**
  * FROZEN. Do not change the protocol tuple or the keyID scheme, ever.
  *
+ * These derive the backup AUTH key (the server account's pseudonym) from the primary key;
+ * see derive.ts. They do not derive the encryption key, which has its own frozen path,
+ * salt and info string in encryptionKey.ts.
+ *
  * Restore has nothing but the user's seed to work from, so these must not vary by install,
  * device, build, or randomness. Changing them orphans every backup ever written, with no
  * error surfaced to anyone — the pseudonym simply becomes a different account holding no
@@ -30,12 +34,13 @@ export const BACKUP_CHAINS: readonly BackupChain[] = APP_CHAINS
 export const BACKUP_PROTOCOL: WalletProtocol = [2, 'wallet backup log']
 
 /**
- * Per-network keyID.
+ * Per-network keyID for the auth key.
  *
  * Folding the chain into the derivation is what makes cross-network restore impossible
  * rather than merely filtered: one seed lands on three unrelated pseudonyms (three server
- * accounts, so a testnet wallet's manifest never even lists mainnet blobs) and three
- * unrelated encryption keys (so a mainnet blob would not decrypt on testnet regardless).
+ * accounts, so a testnet wallet's manifest never even lists mainnet blobs). The encryption
+ * key folds the chain in separately (backupEncryptionInfo), so a mainnet blob would not
+ * decrypt on testnet regardless.
  */
 export function backupKeyId(chain: BackupChain): string {
   return `1 ${chain}`
