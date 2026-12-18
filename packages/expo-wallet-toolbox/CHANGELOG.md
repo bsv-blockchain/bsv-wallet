@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
-Native change: `react-native-yubikey` adds slot arguments to five Nitro methods, adds a `pin` argument to `generateVaultKey` and `protectManagementKey`, and keeps the PIV management key on the YubiKey behind the PIN. Hosts rebuild the iOS and Android apps.
+1.1.0 was never published, so 2.0.0 is the first release to carry its changes: read both sections. 2.0.0 is a major version because the backup API changed (see **Changed**). Raise the host's `@bsv/templates` to `^2.4.0`.
+
+Native change: `react-native-yubikey` adds five Nitro methods for the YubiKey OTP application (`otpSlotState`, `beginOtpEnrollment`, `writeOtpEnrollment`, `endOtpEnrollment`, `otpChallenge`), adds slot arguments to five Nitro methods, adds a `pin` argument to `generateVaultKey` and `protectManagementKey`, and keeps the PIV management key on the YubiKey behind the PIN. Hosts rebuild the iOS and Android apps.
 
 ### Changed
 
@@ -15,6 +17,7 @@ Native change: `react-native-yubikey` adds slot arguments to five Nitro methods,
 
 ### Added
 
+- **Post-quantum Vault.** A second vault type locks coins with ECDSA plus a WOTS+ one-time signature, and its keys derive from the wallet root together with a YubiKey OTP HMAC response, so no secret is stored. It is off unless the host passes `vaultPqcEnabled: true` to `configureToolbox` as well as `vaultEnabled: true`, and `isVaultPqcAvailable(chain, profileIndex)` adds that switch to the `isVaultAvailable` rules (mainnet, profile 0). A configuration in E2E mode that turns it on is refused. New exports, all named `VaultPqc` or `VAULT_PQC_`: `setupVaultPqc`, `previewVaultPqcKey`, `depositToVaultPqc`, `resolveHeldVaultPqcDeposit`, `withdrawFromVaultPqc`, `resolveHeldVaultPqcWithdrawal`, `refillVaultPqcPool`, `scanVaultPqc`, `verifyRecoveredVaultPqc`, `forgetVaultPqcSetup`, `vaultPqcStoreReader`, `VAULT_PQC_ACTION_LABEL`, `VAULT_PQC_BASKET`, `VAULT_PQC_MIN_KEYS`, `VAULT_PQC_MAX_KEYS`, `VAULT_PQC_POOL_SIZE`, `VAULT_PQC_RECOVERY_GAP`, and their types.
 - **One YubiKey can hold Vault keys for more than one vault.** `enrollKey({ slot })` accepts the retired slots `0x82`–`0x95`. Omit `slot` and enrollment uses the first empty retired slot, which is `0x82` on a new card. The PIN that `getPin` returns picks the path:
   - **The factory PIN: a new YubiKey.** First-time setup changes the PIN, rotates the PUK and replaces the management key. The new management key is written to the card first, PIN-protected in `ykman`'s format (object `0x5FC109` holds `88 { 89 key }`, and object `0x5FFF00` gets flag `0x02`), and set as the management key second. It is no longer kept on the phone. A card with factory credentials but keys in its retired slots is refused with `slot-occupied`, as before this change, which opens the wizard's Replace/Reset page. A card with the factory PIN but a changed management key is refused with `mgmt-key-custom`.
   - **Any other PIN: a YubiKey already in use for a Vault.** Its PIN, PUK and management key do not change, and `requestPinChange` and `requestPukChange` are not called. Native verifies the PIN, reads the management key from the card, and writes the new key to the next empty slot. This works from any phone that knows the PIN. Every Vault key on one YubiKey shares that one PIN.
