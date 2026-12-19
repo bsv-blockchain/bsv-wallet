@@ -66,7 +66,7 @@ import {
   VAULT_PQC_KEY_PROTOCOL,
   VAULT_PQC_MARKER_PROTOCOL
 } from '../../core/services/vaultPqc/derive'
-import { PostQuantumWallet } from '../../core/services/vaultPqc/template'
+import { WotsPlusRfc8391 } from '../../core/services/vaultPqc/template'
 import { previewVaultPqcKey, setupVaultPqc, type VaultPqcSetupEvent } from '../../core/services/vaultPqc/setup'
 import { findHighestGeneration } from '../../core/services/vaultPqc/recovery'
 import { VaultError } from '../../core/services/vault/types'
@@ -109,9 +109,9 @@ async function walletLock(g: number, i: number, walletKey = wallet): Promise<Loc
     keyID: `${g}-${i}`,
     counterparty: 'self'
   })
-  const lock = new PostQuantumWallet().lock(
+  const lock = new WotsPlusRfc8391().lock(
     Hash.hash160(Utils.toArray(publicKey, 'hex') as number[]),
-    Array(20).fill(7)
+    Array(32).fill(7)
   )
   return LockingScript.fromBinary(lock.toBinary())
 }
@@ -199,7 +199,7 @@ describe('setupVaultPqc', () => {
       m.insertKey(serial)
       const salt = Utils.toHex(await deriveSalt(wallet, ADMIN, meta.vaultId, i))
       const mi = await m.otpChallenge(serial, salt)
-      const hash = Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(wotsKeysFromM(mi).publicKey))
+      const hash = Utils.toHex(WotsPlusRfc8391.wotsPublicKeyHash(wotsKeysFromM(mi).publicKey))
       expect(meta.pool[i]).toEqual({ index: i, wotsPublicKeyHash: hash })
     }
 
@@ -384,7 +384,7 @@ describe('setupVaultPqc', () => {
       keys: [{ serial: 'Z', nickname: 'other', enrolledAt: 1 }],
       check: 'ef'.repeat(40),
       nextIndex: 1,
-      pool: [{ index: 0, wotsPublicKeyHash: '00'.repeat(20) }]
+      pool: [{ index: 0, wotsPublicKeyHash: '00'.repeat(32) }]
     }
     const events: VaultPqcSetupEvent[] = []
     const next = presentNextKey(m, events)

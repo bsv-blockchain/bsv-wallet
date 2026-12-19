@@ -5,7 +5,7 @@
  */
 import { Hash, LockingScript, Utils } from '@bsv/sdk'
 import type { WalletInterface } from '@bsv/sdk'
-import { PostQuantumWallet, wotsPlusPublicKey } from './template'
+import { WotsPlusRfc8391, wotsPlusKeygen } from './template'
 
 export type PqcWallet = Pick<WalletInterface, 'createHmac' | 'getPublicKey' | 'createSignature'>
 
@@ -51,13 +51,27 @@ export function checkChallenge(vaultId: string): string {
   return Utils.toHex(Hash.sha256([...utf8('bsv vault pqc check'), ...hexBytes(vaultId)]))
 }
 
-/** WOTS+ seeds and public key from the 40-byte OTP response m_i (hex). */
-export function wotsKeysFromM(mHex: string): { seed: number[]; pubSeed: number[]; publicKey: number[] } {
+/**
+ * The one-time WOTS+ key (RFC 8391 WOTSP-SHA2_256) from the 40-byte OTP
+ * response m_i (hex). skSeed = SHA-256("bsv vault pqc wots seed" || m),
+ * pubSeed = SHA-256("bsv vault pqc wots pub seed" || m), at the default
+ * address (layer 0, tree 0, index 0: SPEC section 4.2 for a key outside an
+ * XMSS tree). `seed` is secret: callers zero it after use.
+ */
+export function wotsKeysFromM(mHex: string): {
+  seed: number[]
+  pubSeed: number[]
+  otsAddress: number[]
+  publicKey: number[]
+} {
   const m = hexBytes(mHex)
   const seed = Hash.sha256([...utf8('bsv vault pqc wots seed'), ...m])
   const pubSeed = Hash.sha256([...utf8('bsv vault pqc wots pub seed'), ...m])
-  const publicKey = Array.from(wotsPlusPublicKey(Uint8Array.from(seed), Uint8Array.from(pubSeed)))
-  return { seed, pubSeed, publicKey }
+  const key = wotsPlusKeygen(seed, pubSeed)
+  // keygen copies the seeds; keep its copies and zero the inputs so only the
+  // returned arrays hold the secret.
+  seed.fill(0)
+  return { seed: key.skSeed, pubSeed: key.pubSeed, otsAddress: key.otsAddress, publicKey: key.publicKey }
 }
 
 /** ECDSA key id: "<g>-<i>" so two generations never share a key for one index. */
@@ -78,9 +92,12 @@ export async function deriveEcdsaPublicKey(w: PqcWallet, admin: string, g: numbe
   return publicKey
 }
 
-/** lock_i = PostQuantumWallet.lock(hash160(ecdsaPk), hash160(wotsPk)). */
+/** lock_i = WotsPlusRfc8391.lock(HASH160(ecdsaPk), SHA-256(wotsPk)). */
 export function buildVaultPqcLock(ecdsaPublicKeyHex: string, wotsPublicKey: number[]): LockingScript {
-  const lock = new PostQuantumWallet().lock(Hash.hash160(hexBytes(ecdsaPublicKeyHex)), Hash.hash160(wotsPublicKey))
+  const lock = new WotsPlusRfc8391().lock(
+    Hash.hash160(hexBytes(ecdsaPublicKeyHex)),
+    WotsPlusRfc8391.wotsPublicKeyHash(wotsPublicKey)
+  )
   // Re-wrap with this package's @bsv/sdk: the template links its own SDK copy, whose class is not type-compatible.
   return LockingScript.fromBinary(lock.toBinary())
 }

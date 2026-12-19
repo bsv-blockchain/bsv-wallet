@@ -67,7 +67,7 @@ jest.mock('../../core/services/vaultPqc/template', () => {
 
 import { isVaultPqcAvailable } from '../../core/toolboxConfig'
 import * as SecureStore from 'expo-secure-store'
-import { Hash, LockingScript, P2PKH, PublicKey, Transaction, Utils } from '@bsv/sdk'
+import { Hash, LockingScript, P2PKH, PublicKey, Spend, Transaction, UnlockingScript, Utils } from '@bsv/sdk'
 import { setMockDriver } from '../../core/services/vault/driver'
 import { MockYubiKey } from '../../core/services/vault/mockYubiKey'
 import { R1C_VERIFY_FLAGS, verifyVaultInput } from '../../core/services/vault/r1comb'
@@ -86,7 +86,7 @@ import {
 } from '../../core/services/vaultPqc/derive'
 import { computeVaultPqcMetaTag, verifyVaultPqcMetaTag } from '../../core/services/vaultPqc/metaAuthority'
 import { vaultPqcStore, type VaultPqcMeta } from '../../core/services/vaultPqc/store'
-import { PostQuantumWallet, VAULT_PQC_UNLOCK_LEN, wotsPlusSign } from '../../core/services/vaultPqc/template'
+import { VAULT_PQC_UNLOCK_LEN, WotsPlusRfc8391, wotsPlusSign } from '../../core/services/vaultPqc/template'
 import {
   refillVaultPqcPool,
   resolveHeldVaultPqcWithdrawal,
@@ -115,7 +115,7 @@ async function mOf(i: number, serial = 'K1'): Promise<string> {
 }
 
 async function wotsHashOf(i: number): Promise<string> {
-  return Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(wotsKeysFromM(await mOf(i)).publicKey))
+  return Utils.toHex(WotsPlusRfc8391.wotsPublicKeyHash(wotsKeysFromM(await mOf(i)).publicKey))
 }
 
 /** A Vault whose check value and pool come from K1's real answers. K1 and K2
@@ -157,7 +157,7 @@ async function ecdsaPk(i: number): Promise<string> {
 }
 
 async function lockFor(i: number, wotsHashHex?: string): Promise<string> {
-  const lock = new PostQuantumWallet().lock(
+  const lock = new WotsPlusRfc8391().lock(
     Hash.hash160(Utils.toArray(await ecdsaPk(i), 'hex') as number[]),
     Utils.toArray(wotsHashHex ?? (await wotsHashOf(i)), 'hex') as number[]
   )
@@ -177,7 +177,7 @@ async function markerFor(i: number): Promise<string> {
 function expectEveryInputSpends(tx: Transaction): void {
   tx.inputs.forEach((input, inputIndex) => {
     const source = input.sourceTransaction!.outputs[input.sourceOutputIndex]
-    expect(PostQuantumWallet.isPostQuantumWallet(source.lockingScript as any)).toBe(true)
+    expect(WotsPlusRfc8391.isWotsPlusRfc8391(source.lockingScript as any)).toBe(true)
     expect(input.unlockingScript!.toBinary().length).toBeLessThanOrEqual(VAULT_PQC_UNLOCK_LEN)
     expect(
       verifyVaultInput({
@@ -340,7 +340,7 @@ describe('withdrawFromVaultPqc', () => {
     // another WOTS+ hash: the ECDSA half matches, the tap-time recompute does not.
     const token = vaultPqcStore.captureScopeToken()
     await vaultPqcStore.takePoolEntry(token, await currentMeta(), tagger)
-    const foreign = await plantOutput(1, await lockFor(1, '11'.repeat(20)), 150_000)
+    const foreign = await plantOutput(1, await lockFor(1, '11'.repeat(32)), 150_000)
     const createSignature = jest.spyOn(w, 'createSignature')
     const sign = jest.spyOn(w, 'signAction')
     const abort = jest.spyOn(w, 'abortAction')
@@ -661,7 +661,7 @@ describe('withdrawFromVaultPqc', () => {
   test('a larger foreign copy at the index of a real output: the first withdrawal sets it aside, the second spends the real one', async () => {
     await setupVault()
     const real = await depositToVaultPqc(w, ADMIN, 200_000)
-    const foreign = await plantOutput(0, await lockFor(0, 'ab'.repeat(20)), 500_000)
+    const foreign = await plantOutput(0, await lockFor(0, 'ab'.repeat(32)), 500_000)
     const createSignature = jest.spyOn(w, 'createSignature')
     const relinquish = jest.spyOn(w, 'relinquishOutput')
     yk.insertKey('K1')
@@ -686,7 +686,7 @@ describe('withdrawFromVaultPqc', () => {
   test('a foreign copy with an unauthenticated meta: refused, nothing relinquished', async () => {
     await setupVault()
     const real = await depositToVaultPqc(w, ADMIN, 200_000)
-    const foreign = await plantOutput(0, await lockFor(0, 'ab'.repeat(20)), 500_000)
+    const foreign = await plantOutput(0, await lockFor(0, 'ab'.repeat(32)), 500_000)
     await SecureStore.setItemAsync(`vault_pqc_meta_authority_tag_v1_test_${scope.identityKey}`, 'forged')
     const createSignature = jest.spyOn(w, 'createSignature')
     const relinquish = jest.spyOn(w, 'relinquishOutput')
@@ -1017,5 +1017,76 @@ describe('refillVaultPqcPool', () => {
       code: 'not-released'
     })
     expect(challenge).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * The withdrawal transaction the toolbox builds, run through the @bsv/sdk
+ * script interpreter. The source lock is checked against the
+ * script-templates wots-plus-rfc8391 SPEC (length, head bytes and template
+ * hash, computed here, not by the template library), so a toolbox that
+ * built any other script fails here even if its own lock and unlock agree.
+ */
+describe('withdrawal against the wots-plus-rfc8391 standard', () => {
+  // SPEC section 2.3: hash256 of bytes 0..2, 23..29 and 62..end.
+  const TEMPLATE_HASH = 'ac209e2592844c0a2892fbe028270b96f1f62f36081d85e921a0dff05bf6e769'
+
+  function spendInput(tx: Transaction, inputIndex: number, unlockingScript: UnlockingScript): boolean {
+    const input = tx.inputs[inputIndex]
+    const source = input.sourceTransaction!.outputs[input.sourceOutputIndex]
+    try {
+      return new Spend({
+        sourceTXID: input.sourceTransaction!.id('hex'),
+        sourceOutputIndex: input.sourceOutputIndex,
+        sourceSatoshis: source.satoshis!,
+        lockingScript: source.lockingScript,
+        transactionVersion: tx.version,
+        otherInputs: tx.inputs.filter((_, i) => i !== inputIndex),
+        outputs: tx.outputs,
+        unlockingScript,
+        inputIndex,
+        inputSequence: input.sequence ?? 0xffffffff,
+        lockTime: tx.lockTime
+      }).validate()
+    } catch {
+      return false
+    }
+  }
+
+  test('input 0 is a canonical lock, and the interpreter accepts it and rejects a tampered WOTS+ signature', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 250_000)
+    yk.insertKey('K1')
+
+    const result = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+
+    const tx = chain.tx(result.txid)!
+    const input = tx.inputs[0]
+    const lock = input.sourceTransaction!.outputs[input.sourceOutputIndex].lockingScript.toBinary()
+    expect(lock).toHaveLength(39_619)
+    expect(Utils.toHex(lock.slice(0, 3))).toBe('76a914')
+    expect(Utils.toHex(lock.slice(23, 30))).toBe('88787cad78a820')
+    const templateHash = Hash.hash256([...lock.slice(0, 3), ...lock.slice(23, 30), ...lock.slice(62)])
+    expect(Utils.toHex(templateHash)).toBe(TEMPLATE_HASH)
+    // ecdsaHash commits to the wallet's key for index 0.
+    expect(Utils.toHex(lock.slice(3, 23))).toBe(Utils.toHex(Hash.hash160(Utils.toArray(await ecdsaPk(0), 'hex'))))
+
+    // Unlock: push(wotsSig 2,144) push(wotsPk 104) push(ecdsaSig) push(ecdsaPk 33).
+    const unlock = input.unlockingScript!
+    const chunks = unlock.chunks.map(c => c.data ?? [])
+    expect(chunks.map(c => c.length).filter((_, k) => k !== 2)).toEqual([2144, 104, 33])
+    expect(unlock.toBinary().length).toBeLessThanOrEqual(2361)
+    const [wotsSig, wotsPk, ecdsaSig] = chunks
+    expect(ecdsaSig[ecdsaSig.length - 1]).toBe(0x41)
+    expect(Utils.toHex(Hash.sha256(wotsPk))).toBe(Utils.toHex(lock.slice(30, 62)))
+    expect(Utils.toHex(Hash.sha256(wotsPk))).toBe(await wotsHashOf(0))
+
+    expect(spendInput(tx, 0, UnlockingScript.fromBinary(unlock.toBinary()))).toBe(true)
+
+    const tampered = [...wotsSig]
+    tampered[100] ^= 0x01
+    const bad = new UnlockingScript().writeBin(tampered).writeBin(wotsPk).writeBin(ecdsaSig).writeBin(chunks[3])
+    expect(bad.toBinary()).toHaveLength(unlock.toBinary().length)
+    expect(spendInput(tx, 0, bad)).toBe(false)
   })
 })
