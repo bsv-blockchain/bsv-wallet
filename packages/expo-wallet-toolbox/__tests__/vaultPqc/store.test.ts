@@ -352,6 +352,17 @@ describe('isVaultPqcMeta', () => {
     expect(isVaultPqcMeta(makeMeta({ keys: six }))).toBe(false)
     expect(isVaultPqcMeta(makeMeta({ pool: [0, 0].map(i => ({ index: i, wotsPublicKeyHash: h64(i) })) }))).toBe(false)
   })
+  it('accepts only 32-byte (64-hex) WOTS+ public-key hashes', () => {
+    expect(isVaultPqcMeta(makeMeta())).toBe(true)
+    const pool = (hex: (i: number) => string) =>
+      makeMeta({ pool: [0, 1, 2].map(i => ({ index: i, wotsPublicKeyHash: hex(i) })) })
+    expect(isVaultPqcMeta(pool(i => `0${i}`.repeat(32)))).toBe(true)
+    // A record from the old PostQuantumWallet script (20-byte HASH160) does not load.
+    expect(isVaultPqcMeta(pool(i => `0${i}`.repeat(20)))).toBe(false)
+    expect(isVaultPqcMeta(pool(i => `0${i}`.repeat(31)))).toBe(false)
+    expect(isVaultPqcMeta(pool(i => `0${i}`.repeat(33)))).toBe(false)
+    expect(isVaultPqcMeta(pool(i => `A${i}`.repeat(32)))).toBe(false)
+  })
   it('rejects bad scalars', () => {
     expect(isVaultPqcMeta(makeMeta({ generation: 0 }))).toBe(false)
     expect(isVaultPqcMeta(makeMeta({ vaultId: 'zz' }))).toBe(false)
