@@ -9,10 +9,13 @@ any one enrolled YubiKey opens through its PIV slot `0x82`. P-256 is not
 quantum-safe. The owner wants a second Vault kind that is: an output that a
 quantum attacker cannot spend, even one who recovers an ECDSA key.
 
-The new kind uses the `PostQuantumWallet` script template
-(`@bsv/templates/PostQuantumWallet.ts`, ts-stack PR 1858). A spend needs an
-ECDSA signature from the phone wallet and a one-time WOTS+ signature over that
-ECDSA signature. The WOTS+ keys come from a secret that only the enrolled
+The new kind uses the canonical `wots-plus-rfc8391` script template
+(bsv-blockchain/script-templates, `templates/wots-plus-rfc8391/SPEC.md`),
+through `WotsPlusRfc8391` in `@bsv/templates/WotsPlusRfc8391.ts` (ts-stack
+PR 1970). It replaced the earlier `PostQuantumWallet` template (ts-stack PR
+1858, 19,636-byte lock) before release. A spend needs an ECDSA signature from
+the phone wallet and a one-time RFC 8391 WOTS+ (WOTSP-SHA2_256) signature over
+SHA-256 of that ECDSA signature. The WOTS+ keys come from a secret that only the enrolled
 YubiKeys hold.
 
 The user picks the kind at Vault setup. R1Comb stays as it is.
@@ -66,12 +69,14 @@ The user picks the kind at Vault setup. R1Comb stays as it is.
   secret is 320 bits.
 - **No public derivation.** A WOTS+ public key needs the secret, so deposits use
   a pool of public keys computed during a tap.
-- **Sizes.** Lock 19,636 bytes per output. Unlock at most 2,320 bytes per input.
+- **Sizes.** Lock 39,619 bytes per output. Unlock at most 2,361 bytes per input
+  (WOTS+ signature 2,144 bytes, WOTS+ public key 104 bytes).
 - **Gating.** The Vault is on in development and preview builds only
   (`vaultEnabled`), main chain, profile 0 (`isVaultAvailable`). The
   Post-quantum kind gets its own flag on top.
-- **Dependencies.** `@bsv/templates` 2.4.0 or later (after PR 1858 and the
-  version-packages release). The toolbox depends on `^2.2.0` today.
+- **Dependencies.** The `@bsv/templates` release that includes
+  `WotsPlusRfc8391` (ts-stack PR 1970). Until it is published the toolbox
+  links a local build of that PR.
 - **iPhone is a release gate (owner decision).** Setup, refill, spend and
   recovery must all work on an iPhone over NFC. If an iPhone cannot write the
   OTP slots and send challenges, through YubiKit or raw APDUs to the OTP
@@ -138,10 +143,12 @@ salt_i   = wallet.createHmac(protocolID [2, 'vault pqc salt'],
 m_i      = HMAC-SHA1(S1, salt_i) || HMAC-SHA1(S2, salt_i)           // YubiKey, 40 bytes
 seed_i   = SHA-256("bsv vault pqc wots seed" || m_i)                // secret
 pubSeed_i= SHA-256("bsv vault pqc wots pub seed" || m_i)            // public
-wotsPk_i = wotsPlusPublicKey(seed_i, pubSeed_i)                     // 64 bytes
+wotsPk_i = wotsPlusKeygen(seed_i, pubSeed_i).publicKey              // 104 bytes
+           // RFC 8391: pubSeed || otsAddress || ltreeAddress || leaf,
+           // layer 0, tree 0, index 0 (SPEC section 4.2)
 ecdsaPk_i= wallet.getPublicKey(protocolID [2, 'vault pqc'],
                                keyID "<g>-<i>", counterparty 'self')
-lock_i   = PostQuantumWallet.lock(hash160(ecdsaPk_i), hash160(wotsPk_i))
+lock_i   = WotsPlusRfc8391.lock(HASH160(ecdsaPk_i), SHA-256(wotsPk_i))  // 20 + 32 bytes
 ```
 
 - `seed_i` and `pubSeed_i` are independent one-way functions of `m_i`, so the
@@ -182,7 +189,8 @@ yubikit `YubiOtpSession`. The driver (`VaultDriver`, `driver.ts`) and the mock
   SecureStore with the same wallet-root integrity tag as `vault_meta_v6`.
   Fields: `vaultId`, `createdAt`, enrolled keys (serial, nickname, enrolledAt),
   `check`, `nextIndex`, and the pool: a list of
-  `{ index, wotsPublicKeyHash }`. Only public data.
+  `{ index, wotsPublicKeyHash }` (`wotsPublicKeyHash` = SHA-256 of the 104-byte
+  WOTS+ public key, 64 hex). Only public data.
 - **Basket** `admin vault pqc`. The `admin` prefix keeps it admin-reserved.
 - **Setup.** One session, in two phases (builder-check call):
   1. Tap every key and read `otpSlotState`. Refuse a key that is already in
@@ -247,8 +255,8 @@ yubikit `YubiOtpSession`. The driver (`VaultDriver`, `driver.ts`) and the mock
 ### One signature per WOTS+ key
 
 - Each output has a fresh index, so a fresh seed, WOTS+ key and ECDSA key.
-- `PostQuantumWallet.unlock()` binds one unlocker to one digest; the withdraw
-  flow signs each input once.
+- The withdraw flow signs each input once: the WOTS+ key of input `i` signs
+  `SHA-256(ecdsaSig_i)` (DER and the `0x41` sighash byte, RFC 6979 nonce).
 - Local `Spend` validation before broadcast stops an invalid transaction from
   ever being published.
 - Residual risk, accepted: if a broadcast fails after its signatures were
