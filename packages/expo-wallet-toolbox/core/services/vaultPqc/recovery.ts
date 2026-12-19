@@ -7,7 +7,7 @@
  * - scanVaultPqc needs no tap. For the highest generation with markers it
  *   scans i = 0, 1, … until `gap` consecutive indices have no marker history.
  *   At each marker it takes the output right before the marker (deposits and
- *   remainder re-locks are [vault, marker]), requires a PostQuantumWallet lock
+ *   remainder re-locks are [vault, marker]), requires a wots-plus-rfc8391 lock
  *   whose ECDSA half is the wallet's key for (g, i), and internalizes it into
  *   `admin vault pqc` when it is unspent, confirmed and at least
  *   VAULT_SCAN_MIN_SATS. The WOTS+ half cannot be checked without the key, so
@@ -67,7 +67,7 @@ import {
 } from './derive'
 import { vaultPqcStore, type VaultPqcMeta } from './store'
 import { withPqcTap, type PqcTapOptions } from './tap'
-import { PostQuantumWallet, VAULT_PQC_LOCK_LEN } from './template'
+import { VAULT_PQC_LOCK_LEN, WotsPlusRfc8391 } from './template'
 import {
   requirePqcReleased,
   requirePqcReleasedOrEnrolled,
@@ -299,9 +299,9 @@ async function inspectCandidate(
   try {
     if (bytes.length !== VAULT_PQC_LOCK_LEN) throw new Error('size')
     const view = Uint8Array.from(bytes)
-    if (!PostQuantumWallet.isPostQuantumWallet({ toUint8Array: () => view } as never)) throw new Error('template')
+    if (!WotsPlusRfc8391.isWotsPlusRfc8391({ toUint8Array: () => view } as never)) throw new Error('template')
     ecdsaHashHex = Utils.toHex(
-      Array.from(PostQuantumWallet.decode({ toUint8Array: () => view } as never).ecdsaPublicKeyHash)
+      Array.from(WotsPlusRfc8391.decode({ toUint8Array: () => view } as never).ecdsaPublicKeyHash)
     )
   } catch {
     return { kind: 'skip' }

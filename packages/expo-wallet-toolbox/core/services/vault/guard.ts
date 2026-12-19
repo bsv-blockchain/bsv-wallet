@@ -48,7 +48,7 @@ import {
   VAULT_PQC_SALT_PROTOCOL
 } from '../vaultPqc/derive'
 import { VAULT_PQC_META_PROTOCOL_ID } from '../vaultPqc/metaAuthority'
-import { PostQuantumWallet, VAULT_PQC_LOCK_LEN } from '../vaultPqc/template'
+import { VAULT_PQC_LOCK_LEN, WotsPlusRfc8391 } from '../vaultPqc/template'
 
 const VAULT_LABEL = 'vault'
 // An R1C locking script is about 45 KB before JS string/object overhead. Keep
@@ -464,7 +464,7 @@ export function isR1CLockingScript(lockingScript: unknown): boolean {
   }
 }
 
-/** A Post-quantum Vault lock: the PostQuantumWallet template with any two
+/** A Post-quantum Vault lock: the wots-plus-rfc8391 template with any two
  * commitments. Never throws; anything malformed is simply not a match. */
 export function isVaultPqcLockingScript(lockingScript: unknown): boolean {
   if (typeof lockingScript !== 'string') return false
@@ -473,7 +473,7 @@ export function isVaultPqcLockingScript(lockingScript: unknown): boolean {
   try {
     // The template only reads the script's bytes, so this package's @bsv/sdk
     // LockingScript satisfies it although the linked template has its own copy.
-    return PostQuantumWallet.isPostQuantumWallet(LockingScript.fromHex(normalized) as any)
+    return WotsPlusRfc8391.isWotsPlusRfc8391(LockingScript.fromHex(normalized) as any)
   } catch {
     return false
   }

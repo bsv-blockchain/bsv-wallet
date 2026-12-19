@@ -84,7 +84,7 @@ import { scanVaultPqc, verifyRecoveredVaultPqc } from '../../core/services/vault
 import { vaultPqcSerialRegistry } from '../../core/services/vaultPqc/serialRegistry'
 import { setupVaultPqc } from '../../core/services/vaultPqc/setup'
 import { vaultPqcStore, type VaultPqcMeta } from '../../core/services/vaultPqc/store'
-import { PostQuantumWallet } from '../../core/services/vaultPqc/template'
+import { WotsPlusRfc8391 } from '../../core/services/vaultPqc/template'
 import { withVaultMutation } from '../../core/services/vaultPqc/transferHelpers'
 import { refillVaultPqcPool, withdrawFromVaultPqc } from '../../core/services/vaultPqc/withdraw'
 
@@ -107,7 +107,7 @@ async function wotsHashOf(g: number, i: number): Promise<string> {
   const salt = Utils.toHex(await deriveSalt(w as any, ADMIN, await deriveVaultId(w as any, ADMIN, g), i))
   yk.insertKey('K1')
   const m = await yk.otpChallenge('K1', salt)
-  return Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(wotsKeysFromM(m).publicKey))
+  return Utils.toHex(WotsPlusRfc8391.wotsPublicKeyHash(wotsKeysFromM(m).publicKey))
 }
 
 /** A Vault of generation 1 with keys K1 and K2, as a setup stores it. */
@@ -424,7 +424,7 @@ describe('stuck states end in a working Vault after forget and recovery', () => 
     const real = await depositToVaultPqc(w, ADMIN, 200_000)
     // Anyone can pay a larger copy to index 0's published marker, with this
     // wallet's ECDSA half and another WOTS+ half. A scan takes it in.
-    const foreign = new PostQuantumWallet().lock(await ecdsaPkHash(0), Array(20).fill(9))
+    const foreign = new WotsPlusRfc8391().lock(await ecdsaPkHash(0), Array(32).fill(9))
     const copyTxid = chain.publish(
       new Transaction(
         1,

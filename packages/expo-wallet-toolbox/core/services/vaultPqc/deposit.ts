@@ -3,8 +3,9 @@
  * `admin vault pqc`, mirroring R1Comb's depositToVault (vault/transfers.ts).
  *
  * The deposit takes the lowest unused pool index i and locks the funds to
- * lock_i = PostQuantumWallet.lock(hash160(ecdsaPk_i), wotsPublicKeyHash_i),
- * where ecdsaPk_i comes from the wallet and the WOTS+ public-key hash from the
+ * lock_i = WotsPlusRfc8391.lock(HASH160(ecdsaPk_i), wotsPublicKeyHash_i),
+ * where ecdsaPk_i comes from the wallet and the WOTS+ public-key hash (SHA-256
+ * of the 104-byte RFC 8391 WOTS+ public key) from the
  * authenticated pool entry. No key tap is needed. A 1-sat P2PKH marker for
  * (chain, generation, index) follows the vault output so recovery can find it.
  *
@@ -32,7 +33,7 @@ import { deriveEcdsaPublicKey, type PqcWallet } from './derive'
 import { computeVaultPqcMetaTag, verifyVaultPqcMetaTag, type VaultPqcHmacWallet } from './metaAuthority'
 import { deriveVaultPqcMarkerScript } from './recovery'
 import { vaultPqcStore, type VaultPqcMeta, type VaultPqcPoolEntry } from './store'
-import { PostQuantumWallet, VAULT_PQC_LOCK_LEN } from './template'
+import { VAULT_PQC_LOCK_LEN, WotsPlusRfc8391 } from './template'
 import {
   BROADCAST_ACTION_STATUSES,
   PENDING_ACTION_STATUSES,
@@ -103,7 +104,7 @@ export async function buildVaultPqcPoolLock(
   entry: VaultPqcPoolEntry
 ): Promise<LockingScript> {
   const ecdsaPk = await deriveEcdsaPublicKey(w, admin, generation, entry.index)
-  const lock = new PostQuantumWallet().lock(
+  const lock = new WotsPlusRfc8391().lock(
     Hash.hash160(Utils.toArray(ecdsaPk, 'hex') as number[]),
     Utils.toArray(entry.wotsPublicKeyHash, 'hex') as number[]
   )
@@ -203,7 +204,7 @@ async function heldPqcDepositEntry(
   let entry: VaultPqcPoolEntry
   try {
     const bytes = Uint8Array.from(Utils.toArray(vault.lockingScript, 'hex') as number[])
-    const decoded = PostQuantumWallet.decode({ toUint8Array: () => bytes } as never)
+    const decoded = WotsPlusRfc8391.decode({ toUint8Array: () => bytes } as never)
     entry = { index, wotsPublicKeyHash: Utils.toHex(Array.from(decoded.wotsPublicKeyHash)) }
     const rebuilt = await buildVaultPqcPoolLock(w, admin, meta.generation, entry)
     if (rebuilt.toHex() !== vault.lockingScript.toLowerCase()) return null
