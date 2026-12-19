@@ -256,7 +256,9 @@ yubikit `YubiOtpSession`. The driver (`VaultDriver`, `driver.ts`) and the mock
 
 - Each output has a fresh index, so a fresh seed, WOTS+ key and ECDSA key.
 - The withdraw flow signs each input once: the WOTS+ key of input `i` signs
-  `SHA-256(ecdsaSig_i)` (DER and the `0x41` sighash byte, RFC 6979 nonce).
+  `SHA-256(ecdsaSig_i)` (DER and the `0x41` sighash byte). SPEC section 7
+  requires a deterministic ECDSA signer, so that signing the same transaction
+  again gives the same message.
 - Local `Spend` validation before broadcast stops an invalid transaction from
   ever being published.
 - Residual risk, accepted: if a broadcast fails after its signatures were
