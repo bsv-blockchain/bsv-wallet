@@ -127,6 +127,54 @@ describe('checks that report a state rather than a failure', () => {
     expect(statusOf(off, 'backup')).toBe('attention')
   })
 
+  // A wallet with no seed (WIF or legacy shares) has no backup key since 2.0.0, so it never
+  // backs up. The step does not apply: no attention, and no claim that a backup exists.
+  it('marks the backup of a wallet with no seed as not applicable, which keeps the all-clear', async () => {
+    const r = await runWalletCheck(
+      { ...healthy, checkBackup: async () => ({ enabled: true, uploaded: false, supported: false }) },
+      () => {}
+    )
+    expect(statusOf(r, 'backup')).toBe('not_applicable')
+    expect(r.allOk).toBe(true)
+    expect(r.allClear).toBe(true)
+  })
+
+  it('never calls a no-seed backup ok, even when a cursor from before 2.0.0 says uploaded', async () => {
+    const r = await runWalletCheck(
+      { ...healthy, checkBackup: async () => ({ enabled: true, uploaded: true, supported: false }) },
+      () => {}
+    )
+    expect(statusOf(r, 'backup')).toBe('not_applicable')
+  })
+
+  it('reads an absent or true `supported` as before', async () => {
+    const absent = await runWalletCheck(
+      { ...healthy, checkBackup: async () => ({ enabled: true, uploaded: false }) },
+      () => {}
+    )
+    expect(statusOf(absent, 'backup')).toBe('attention')
+    const yes = await runWalletCheck(
+      { ...healthy, checkBackup: async () => ({ enabled: true, uploaded: true, supported: true }) },
+      () => {}
+    )
+    expect(statusOf(yes, 'backup')).toBe('ok')
+  })
+
+  it('a not-applicable step alone does not make an all-clear', async () => {
+    const skipAll = {
+      isSkipped: (id: string) => id !== 'backup',
+      whenSkipped: () => new Promise<void>(() => {})
+    }
+    const r = await runWalletCheck(
+      { ...healthy, checkBackup: async () => ({ enabled: true, uploaded: false, supported: false }) },
+      () => {},
+      undefined,
+      skipAll as never
+    )
+    expect(statusOf(r, 'backup')).toBe('not_applicable')
+    expect(r.allClear).toBe(false)
+  })
+
   it('marks an unwritten recovery phrase as attention', async () => {
     const r = await runWalletCheck({ ...healthy, checkPhraseBackup: async () => ({ backedUp: false }) }, () => {})
     expect(statusOf(r, 'phrase_backup')).toBe('attention')

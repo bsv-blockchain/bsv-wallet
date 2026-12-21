@@ -39,6 +39,9 @@ jest.mock('../../core/pay/rails/address', () => ({
 jest.mock('../../core/services/vault/backupAttestation', () => ({ backupAttestation: { get: jest.fn() } }))
 jest.mock('../../core/backup/status', () => ({ getBackupUploadState: jest.fn() }))
 
+// What useWallet() says about the built wallet's seed; read lazily by the mock below.
+let mockHasSeed: boolean | null = null
+
 jest.mock('@bsv/expo-wallet-toolbox', () => {
   const tokens = jest.requireActual('../../core/theme/tokens')
   const wallet = {
@@ -47,6 +50,9 @@ jest.mock('@bsv/expo-wallet-toolbox', () => {
     storage: null,
     selectedNetwork: 'test',
     getBackupPseudonym: () => null,
+    get hasSeed() {
+      return mockHasSeed
+    },
     checkUtxoSpendability: jest.fn(),
     releaseStuckReservations: jest.fn(),
     runMonitorTask: jest.fn(),
@@ -75,6 +81,7 @@ jest.mock('react-native-safe-area-context', () => ({
 }))
 
 import { WalletCheckScreen } from '../../ui/screens/WalletCheckScreen'
+import { getBackupUploadState } from '../../core/backup/status'
 
 function healthy(over: Partial<WalletCheckPorts> = {}): WalletCheckPorts {
   return {
@@ -108,6 +115,42 @@ describe('WalletCheckScreen', () => {
 
     await waitFor(() => expect(screen.getByText('wallet_check_attention')).toBeTruthy())
     expect(screen.queryByText('wallet_check_ok')).toBeNull()
+  })
+
+  test('a wallet with no seed: the backup row says why it does not apply, and the verdict stays clear', async () => {
+    const screen = render(
+      <WalletCheckScreen
+        ports={healthy({ checkBackup: async () => ({ enabled: true, uploaded: false, supported: false }) })}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText('wallet_check_ok')).toBeTruthy())
+    expect(screen.getByText('wallet_check_not_applicable')).toBeTruthy()
+    expect(screen.getByText('wallet_check_backup_no_seed')).toBeTruthy()
+    expect(screen.queryByText('wallet_check_attention')).toBeNull()
+  })
+
+  test("the screen's own ports read hasSeed: false as a backup that does not apply", async () => {
+    mockHasSeed = false
+    // A cursor from before 2.0.0 can still say uploaded; it must not win.
+    ;(getBackupUploadState as jest.Mock).mockResolvedValue({ enabled: true, uploaded: true })
+    try {
+      const screen = render(<WalletCheckScreen />)
+
+      expect(await screen.findByText('wallet_check_backup_no_seed')).toBeTruthy()
+      expect(screen.getByText('wallet_check_not_applicable')).toBeTruthy()
+      expect(getBackupUploadState).toHaveBeenCalled()
+    } finally {
+      mockHasSeed = null
+    }
+  })
+
+  test('a wallet with a seed shows no reason under the backup row', async () => {
+    const screen = render(<WalletCheckScreen ports={healthy()} />)
+
+    await waitFor(() => expect(screen.getByText('wallet_check_ok')).toBeTruthy())
+    expect(screen.queryByText('wallet_check_backup_no_seed')).toBeNull()
+    expect(screen.queryByText('wallet_check_not_applicable')).toBeNull()
   })
 
   test('skip abandons the step that is holding the list', async () => {

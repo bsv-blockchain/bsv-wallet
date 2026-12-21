@@ -14,15 +14,27 @@
  * before it has ever pushed anything (XR-009). The pseudonym is derived from the primary
  * key but is not itself secret — it is exactly what the backup server sees as this
  * wallet's account — so passing it here still keeps the primary key itself out of the UI.
+ *
+ * Only a cursor at CURSOR_FORMAT_VERSION counts. A cursor of an older format describes a
+ * log encrypted under an older key, which restore does not try (2.0.0): it is not a backup
+ * this wallet can restore. Such a cursor rotates on the next push, and the first chunk of
+ * the new generation makes `uploaded` true again.
+ *
+ * A wallet with no seed never pushes, so for it this answer means nothing; the caller
+ * reads `hasSeed` from WalletContext for that (see runWalletCheck's `supported`).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { cursorKeyPrefix, type BackupChain } from './constants'
+import { CURSOR_FORMAT_VERSION } from './cursor'
 import { isBackupPushEnabled } from './preference'
 
 export type BackupUploadState = {
   /** The user has not opted out. */
   enabled: boolean
-  /** At least one chunk has been appended for some generation, under this identity. */
+  /**
+   * At least one chunk has been appended for some generation, under this identity, in the
+   * current log format.
+   */
   uploaded: boolean
 }
 
@@ -41,8 +53,8 @@ export async function getBackupUploadState(
       uploaded = entries.some(([, raw]) => {
         if (!raw) return false
         try {
-          const parsed = JSON.parse(raw) as { seq?: unknown }
-          return typeof parsed.seq === 'number' && parsed.seq > 0
+          const parsed = JSON.parse(raw) as { seq?: unknown; formatVersion?: unknown }
+          return parsed.formatVersion === CURSOR_FORMAT_VERSION && typeof parsed.seq === 'number' && parsed.seq > 0
         } catch {
           return false
         }

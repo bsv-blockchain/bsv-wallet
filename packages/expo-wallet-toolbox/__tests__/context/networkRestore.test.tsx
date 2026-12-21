@@ -324,7 +324,7 @@ describe('an imported wallet switching network', () => {
     await switchNetwork('test')
 
     expect(restores().map(([chain]) => chain)).toEqual(['main', 'test'])
-    expect(wallet.getBackupRestore().phase).toBe('no-backup')
+    expect(wallet.getBackupRestore()).toMatchObject({ phase: 'no-backup', reason: 'no-backup' })
     expect(wallet.walletBuilt).toBe(true)
     expect(wallet.selectedNetwork).toBe('test')
 
@@ -333,6 +333,20 @@ describe('an imported wallet switching network', () => {
     await switchNetwork('test')
     expect(restores().map(([chain]) => chain)).toEqual(['main', 'test'])
   })
+
+  // The phase stays 'no-backup' (a success that builds an empty wallet); `reason` tells a host
+  // which case it is, so an old-key log is not shown as no backup at all.
+  it.each(['other-key', 'no-seed', 'not-configured'] as const)(
+    "a restore that replays nothing keeps phase 'no-backup' and gives reason %s",
+    async reason => {
+      await importSeed('main')
+      mockRestore.mockResolvedValue({ restored: false, chunks: 0, reason })
+      await switchNetwork('test')
+
+      expect(wallet.getBackupRestore()).toEqual({ phase: 'no-backup', chunks: 0, total: 0, reason })
+      expect(wallet.walletBuilt).toBe(true)
+    }
+  )
 
   it('a failed restore discards the new database, returns to the previous network, says so, and retries next time', async () => {
     await importSeed('main')
@@ -695,6 +709,26 @@ describe('a build that fails with no fallback of its own', () => {
     expect(wallet.walletBuilt).toBe(false)
     expect(onToast).toHaveBeenCalledTimes(1)
     expect(onToast).toHaveBeenCalledWith('Failed to build wallet: disk I/O error', { type: 'error' })
+  })
+})
+
+// Wallet Check reads `hasSeed` to call the backup not applicable for a wallet with no seed.
+describe('hasSeed', () => {
+  it('is null before a build and true once a recovery-phrase wallet is built', async () => {
+    await renderProvider()
+    expect(wallet.hasSeed).toBeNull()
+    await act(async () => wallet.buildWalletFromMnemonic(MNEMONIC))
+    await settle()
+    expect(wallet.walletBuilt).toBe(true)
+    expect(wallet.hasSeed).toBe(true)
+  })
+
+  it('is false for a recovered-key (WIF) wallet, which has no backup key', async () => {
+    await renderProvider()
+    await act(async () => wallet.buildWalletFromRecoveredKey(WIF_KEY.toWif()))
+    await settle()
+    expect(wallet.walletBuilt).toBe(true)
+    expect(wallet.hasSeed).toBe(false)
   })
 })
 
