@@ -13,7 +13,7 @@ import {
   markerKeyId,
   wotsKeysFromM
 } from '../../core/services/vaultPqc/derive'
-import { PostQuantumWallet, VAULT_PQC_LOCK_LEN, wotsPlusPublicKey } from '../../core/services/vaultPqc/template'
+import { VAULT_PQC_LOCK_LEN, WotsPlusRfc8391, wotsPlusKeygen } from '../../core/services/vaultPqc/template'
 
 const ADMIN = 'admin.test'
 const w: WalletInterface = new CompletedProtoWallet(PrivateKey.fromString('11'.repeat(32)))
@@ -80,28 +80,61 @@ describe('vault pqc derivation', () => {
     expect(seed).toEqual(Hash.sha256([...utf8('bsv vault pqc wots seed'), ...M]))
     expect(pubSeed).toEqual(Hash.sha256([...utf8('bsv vault pqc wots pub seed'), ...M]))
     expect(seed).not.toEqual(pubSeed)
-    expect(publicKey).toEqual(Array.from(wotsPlusPublicKey(Uint8Array.from(seed), Uint8Array.from(pubSeed))))
-    expect(Utils.toHex(publicKey)).toBe(
-      'd31c874e499d9f8e94afd4557f2f3a36696b9b2c9c2cb6ba076346088288f652d2d959164cdf22f597fd83fc7ca0f9b71774e2f1936e09aa8b2e9b789b8531a0'
+    expect(publicKey).toEqual(wotsPlusKeygen(seed, pubSeed).publicKey)
+    // RFC 8391 public key: pubSeed || otsAddress || ltreeAddress || leaf, at
+    // layer 0, tree 0, index 0 (SPEC section 4.2 for a key outside an XMSS tree).
+    expect(publicKey).toHaveLength(104)
+    expect(publicKey.slice(0, 32)).toEqual(pubSeed)
+    expect(Utils.toHex(publicKey.slice(32, 72))).toBe(
+      '0000000000000000000000000000000000000000' + '0000000000000000000000000000000100000000'
+    )
+  })
+
+  // script-templates vectors/example.json (BRC-269 section 8): public test
+  // keys, never for funds. Ties wotsPlusKeygen and buildVaultPqcLock to the
+  // standard's own values.
+  it('reproduces the wots-plus-rfc8391 worked example', () => {
+    const key = wotsPlusKeygen('01'.repeat(32), '02'.repeat(32))
+    expect(Utils.toHex(key.publicKey)).toBe(
+      '0202020202020202020202020202020202020202020202020202020202020202' +
+        '0000000000000000000000000000000000000000' +
+        '0000000000000000000000000000000100000000' +
+        '4fd06e869c4fd0c7c302d763ef8176bd69fb1e4a616d0954a8c606bb38690b74'
+    )
+    expect(Utils.toHex(WotsPlusRfc8391.wotsPublicKeyHash(key.publicKey))).toBe(
+      'a6e25994ad3f4cf6f4f9ac3dbc2d757f8f7174ab5a8db99d319bfafde9418efd'
+    )
+    const lock = buildVaultPqcLock('0270e6b44a2ac6083ab673bacb5cb7ca554b795b416e702c1c980bb7b87c78b8e9', key.publicKey)
+    expect(lock.toBinary()).toHaveLength(39619)
+    expect(Utils.toHex(lock.toBinary().slice(0, 62))).toBe(
+      '76a914c9c1c35bfcc335fba396fddd419ba330035c758488787cad78a820a6e25994ad3f4cf6f4f9ac3dbc2d757f8f7174ab5a8db99d319bfafde9418efd'
+    )
+    expect(Utils.toHex(Hash.sha256(lock.toBinary()))).toBe(
+      '33e1ffa805d500cd7df84f6f0ef84edc7c846d97aa6d6c6a91407a6ca44e113d'
     )
   })
 
   // Fixed vectors: any change to a prefix, a hash or the WOTS+ parameters
-  // moves every lock, so funds already locked would not be found again.
+  // moves every lock, so funds already locked would not be found again. The
+  // expected values come from the script-templates reference implementation
+  // (templates/wots-plus-rfc8391/reference/template.js, wotsKey and
+  // lockingScript) for the same m and ECDSA key, not from this code.
   it('pins seed, pubSeed, the WOTS+ public-key hash and the lock script hash for a fixed m', async () => {
     expect(M_HEX).toBe('030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d14')
     const { seed, pubSeed, publicKey } = wotsKeysFromM(M_HEX)
     expect(Utils.toHex(seed)).toBe('b367e856d9ad431781d9653c2db2bba982be7a6f9da65da22fead23cb9394846')
     expect(Utils.toHex(pubSeed)).toBe('d31c874e499d9f8e94afd4557f2f3a36696b9b2c9c2cb6ba076346088288f652')
-    expect(Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(publicKey))).toBe('6daed82e6682ddf72f1193ed4e5ea7372b03167f')
-    expect(Utils.toHex(Hash.hash160(publicKey))).toBe('6daed82e6682ddf72f1193ed4e5ea7372b03167f')
+    expect(Utils.toHex(publicKey.slice(72))).toBe('7ec29fa74ba3a3c0135640370a3e559b8d73695a4a17500aaa1a334eb13712dc')
+    expect(Utils.toHex(WotsPlusRfc8391.wotsPublicKeyHash(publicKey))).toBe(
+      '51482cdfb6bcd02d0b8f9327b59b9376c1231efac4f05e621d8a0d89103259d7'
+    )
+    expect(Utils.toHex(Hash.sha256(publicKey))).toBe('51482cdfb6bcd02d0b8f9327b59b9376c1231efac4f05e621d8a0d89103259d7')
     const ecdsaPk = await deriveEcdsaPublicKey(w, ADMIN, 1, 0)
     expect(ecdsaPk).toBe('03aed6767ab73150c1faa35dc0f05c68f7b715b1a84b5e0afdfeeec4e3e3681db7')
     const lock = buildVaultPqcLock(ecdsaPk, publicKey)
     expect(Utils.toHex(Hash.sha256(lock.toBinary()))).toBe(
-      '2aad44ebde73f2984b3c51672251c4c5cdea5e294114cfd50d67256d419bebb5'
+      '8542b01e25914aa9d6456d797e716482537a9300efcb1f140f08a960cc5f917c'
     )
-    expect(Utils.toHex(Hash.hash160(lock.toBinary()))).toBe('5966947cbea1e6ef3e98e005076142a6cf6c3a7a')
   })
 
   it('builds key ids', () => {
@@ -120,18 +153,16 @@ describe('vault pqc derivation', () => {
     expect(pk).not.toBe(await deriveEcdsaPublicKey(w, ADMIN, 1, 4))
   })
 
-  it('builds a 19,636-byte lock equal to the template lock of the two hash160s', async () => {
+  it('builds a 39,619-byte lock equal to the template lock of HASH160(ecdsaPk) and SHA-256(wotsPk)', async () => {
     const pk = await deriveEcdsaPublicKey(w, ADMIN, 1, 0)
     const { publicKey: wotsPk } = wotsKeysFromM(M_HEX)
     const lock = buildVaultPqcLock(pk, wotsPk)
     expect(lock.toBinary().length).toBe(VAULT_PQC_LOCK_LEN)
-    const direct = new PostQuantumWallet().lock(
-      Hash.hash160(Utils.toArray(pk, 'hex') as number[]),
-      Hash.hash160(wotsPk)
-    )
+    expect(VAULT_PQC_LOCK_LEN).toBe(39619)
+    const direct = new WotsPlusRfc8391().lock(Hash.hash160(Utils.toArray(pk, 'hex') as number[]), Hash.sha256(wotsPk))
     expect(lock.toHex()).toBe(direct.toHex())
     expect(Utils.toHex(Hash.sha256(lock.toBinary()))).toBe(
-      '2aad44ebde73f2984b3c51672251c4c5cdea5e294114cfd50d67256d419bebb5'
+      '8542b01e25914aa9d6456d797e716482537a9300efcb1f140f08a960cc5f917c'
     )
   })
 

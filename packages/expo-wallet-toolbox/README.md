@@ -86,6 +86,10 @@ The files under this repo's `patches/` are in pnpm format: paths are relative
 to the package root. For `patch-package`, prefix each path with
 `node_modules/<package name>/`.
 
+`patches/@bsv+templates+2.4.0.patch` is required, not optional: it adds
+`WotsPlusRfc8391`, which `core` imports and `@bsv/templates` 2.4.0 does not
+have. Without it, the app does not bundle.
+
 ### Expo native modules (required — each needs its own autolinking/config)
 
 | Package                     | Version  |

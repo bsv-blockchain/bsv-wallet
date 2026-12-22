@@ -87,7 +87,7 @@ import { computeVaultPqcMetaTag, verifyVaultPqcMetaTag } from '../../core/servic
 import { scanVaultPqc, verifyRecoveredVaultPqc } from '../../core/services/vaultPqc/recovery'
 import { vaultPqcSerialRegistry } from '../../core/services/vaultPqc/serialRegistry'
 import { vaultPqcStore, type VaultPqcMeta } from '../../core/services/vaultPqc/store'
-import { PostQuantumWallet } from '../../core/services/vaultPqc/template'
+import { WotsPlusRfc8391 } from '../../core/services/vaultPqc/template'
 import { withVaultMutation } from '../../core/services/vaultPqc/transferHelpers'
 import { withdrawFromVaultPqc } from '../../core/services/vaultPqc/withdraw'
 
@@ -111,7 +111,7 @@ async function mOf(g: number, i: number): Promise<string> {
 }
 
 async function wotsHashOf(g: number, i: number): Promise<string> {
-  return Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(wotsKeysFromM(await mOf(g, i)).publicKey))
+  return Utils.toHex(WotsPlusRfc8391.wotsPublicKeyHash(wotsKeysFromM(await mOf(g, i)).publicKey))
 }
 
 /** A Vault of generation g whose check value and pool come from K1's real
@@ -181,7 +181,7 @@ function plantOnChain(lock: number[] | LockingScript, marker: string, satoshis =
 }
 
 function pqcLock(ecdsaHash: number[], wotsHashHex: string): LockingScript {
-  const lock = new PostQuantumWallet().lock(ecdsaHash, Utils.toArray(wotsHashHex, 'hex') as number[])
+  const lock = new WotsPlusRfc8391().lock(ecdsaHash, Utils.toArray(wotsHashHex, 'hex') as number[])
   return LockingScript.fromBinary(lock.toBinary())
 }
 
@@ -687,7 +687,7 @@ describe('verifyRecoveredVaultPqc', () => {
     const a = await depositToVaultPqc(w, ADMIN, 200_000)
     await loseThePhone()
     // Index 1: the wallet's ECDSA half (passes the scan), a foreign WOTS+ hash.
-    const foreign = plantOnChain(pqcLock(await ecdsaPkHash(1, 1), 'ab'.repeat(20)), await markerFor(1, 1))
+    const foreign = plantOnChain(pqcLock(await ecdsaPkHash(1, 1), 'ab'.repeat(32)), await markerFor(1, 1))
     const found = await scanVaultPqc(w, ADMIN, lookup(), 'test')
     expect(found.outputs.map(o => o.index)).toEqual([0, 1])
     expect(w.localVaultPqcOutpoints()).toContain(`${foreign}.0`)
@@ -713,7 +713,7 @@ describe('verifyRecoveredVaultPqc', () => {
     await setupVault()
     const a = await depositToVaultPqc(w, ADMIN, 200_000)
     await loseThePhone()
-    const foreign = plantOnChain(pqcLock(await ecdsaPkHash(1, 0), 'ab'.repeat(20)), await markerFor(1, 0), 900_000)
+    const foreign = plantOnChain(pqcLock(await ecdsaPkHash(1, 0), 'ab'.repeat(32)), await markerFor(1, 0), 900_000)
     const found = await scanVaultPqc(w, ADMIN, lookup(), 'test')
     expect(found.outputs.map(o => o.txid).sort()).toEqual([a.txid, foreign].sort())
     yk.insertKey('K2')

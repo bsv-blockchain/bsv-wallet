@@ -24,6 +24,7 @@ const SERIAL_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/
 
 export interface VaultPqcPoolEntry {
   index: number
+  /** SHA-256 of the 104-byte RFC 8391 WOTS+ public key for this index (64 hex). */
   wotsPublicKeyHash: string
 }
 
@@ -127,7 +128,7 @@ function isPoolEntry(value: unknown): value is VaultPqcPoolEntry {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
   const e = value as Record<string, unknown>
   if (Object.keys(e).some(k => k !== 'index' && k !== 'wotsPublicKeyHash')) return false
-  return isSafeInt(e.index, 0) && typeof e.wotsPublicKeyHash === 'string' && /^[0-9a-f]{40}$/.test(e.wotsPublicKeyHash)
+  return isSafeInt(e.index, 0) && typeof e.wotsPublicKeyHash === 'string' && /^[0-9a-f]{64}$/.test(e.wotsPublicKeyHash)
 }
 
 function isKeyRecord(value: unknown): value is VaultPqcKeyRecord {

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+**Hosts must copy `patches/@bsv+templates+2.4.0.patch`.** `core` imports `@bsv/templates/WotsPlusRfc8391.ts`, which `@bsv/templates` 2.4.0 does not have, so a host without the patch does not bundle. The patch is temporary: it goes when a release of `@bsv/templates` after 2.4.0 has that file.
+
+### Changed
+
+- **The Post-quantum Vault locks to the `wots-plus-rfc8391` script template** in place of `PostQuantumWallet`. This is a breaking change for a host that set `vaultPqcEnabled: true` on 2.0.0: this version cannot spend an output locked by 2.0.0, and a stored 2.0.0 setup reads as corrupt. Withdraw with 2.0.0 first, then forget the setup. The switch is off by default.
+
 ## 2.0.0
 
 1.1.0 was never published, so 2.0.0 is the first release to carry its changes: read both sections. 2.0.0 is a major version because the backup API changed (see **Changed**). Raise the host's `@bsv/templates` to `^2.4.0`.

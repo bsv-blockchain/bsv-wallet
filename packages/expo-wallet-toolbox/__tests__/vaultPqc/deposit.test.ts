@@ -74,7 +74,7 @@ import {
 } from '../../core/services/vaultPqc/derive'
 import { computeVaultPqcMetaTag, verifyVaultPqcMetaTag } from '../../core/services/vaultPqc/metaAuthority'
 import { vaultPqcStore, type VaultPqcMeta } from '../../core/services/vaultPqc/store'
-import { PostQuantumWallet, VAULT_PQC_LOCK_LEN } from '../../core/services/vaultPqc/template'
+import { VAULT_PQC_LOCK_LEN, WotsPlusRfc8391 } from '../../core/services/vaultPqc/template'
 
 const ADMIN = 'admin.test'
 const PRIMARY = Array.from({ length: 32 }, (_, k) => (k * 13 + 5) & 0xff)
@@ -85,7 +85,7 @@ const POOL = 3
 /** A fixed 40-byte OTP response per index, standing in for the key's m_i. */
 const mFor = (i: number): string => Utils.toHex(Array.from({ length: 40 }, (_, k) => (k * 7 + i * 31 + 3) & 0xff))
 const wotsHashFor = (i: number): string =>
-  Utils.toHex(Array.from(PostQuantumWallet.wotsPublicKeyHash(wotsKeysFromM(mFor(i)).publicKey)))
+  Utils.toHex(Array.from(WotsPlusRfc8391.wotsPublicKeyHash(wotsKeysFromM(mFor(i)).publicKey)))
 
 let w: FakeVaultWallet
 let scope: { identityKey: string; chain: 'test' }
@@ -124,7 +124,7 @@ async function expectedLock(i: number): Promise<string> {
     keyID: `${GENERATION}-${i}`,
     counterparty: 'self'
   })
-  const lock = new PostQuantumWallet().lock(
+  const lock = new WotsPlusRfc8391().lock(
     Hash.hash160(Utils.toArray(publicKey, 'hex') as number[]),
     Utils.toArray(wotsHashFor(i), 'hex') as number[]
   )
@@ -368,7 +368,7 @@ describe('depositToVaultPqc', () => {
     // A storage-only writer swaps the pool hash without the wallet root.
     const forged = {
       ...makeMeta(),
-      pool: [{ index: 0, wotsPublicKeyHash: '11'.repeat(20) }, ...makeMeta().pool.slice(1)]
+      pool: [{ index: 0, wotsPublicKeyHash: '11'.repeat(32) }, ...makeMeta().pool.slice(1)]
     }
     await SecureStore.setItemAsync(token.storageKey, JSON.stringify(forged))
     const create = jest.spyOn(w, 'createAction')
@@ -383,7 +383,7 @@ describe('depositToVaultPqc', () => {
     const token = vaultPqcStore.captureScopeToken()
     const forged = {
       ...makeMeta(),
-      pool: [{ index: 0, wotsPublicKeyHash: '11'.repeat(20) }, ...makeMeta().pool.slice(1)]
+      pool: [{ index: 0, wotsPublicKeyHash: '11'.repeat(32) }, ...makeMeta().pool.slice(1)]
     }
     // The held-deposit scan runs between authentication and the take.
     jest.spyOn(w, 'listActions').mockImplementationOnce(async () => {
