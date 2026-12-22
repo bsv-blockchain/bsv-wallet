@@ -3,13 +3,7 @@
   "compilerOptions": {
     "strict": true,
     "jsx": "react-native",
-    "resolveJsonModule": true,
-    // TEMPORARY (ts-stack PR 1970): the linked @bsv/templates build carries its own @bsv/sdk types;
-    // map them to this workspace's copy. Remove with the link once @bsv/templates is published.
-    "paths": {
-      "@bsv/sdk": ["../../node_modules/@bsv/sdk/dist/types/mod.d.ts"],
-      "@bsv/sdk/*": ["../../node_modules/@bsv/sdk/dist/types/src/*"]
-    }
+    "resolveJsonModule": true
   },
   "include": ["core/**/*", "ui/**/*"]
 }

@@ -13,8 +13,7 @@ linkWorkspacePackages: true
 # `catalog:`, and the overrides pin every transitive copy to the same version.
 catalog:
   '@bsv/sdk': '^4.2.2'
-  # TEMPORARY (ts-stack PR 1970, WotsPlusRfc8391): replace with the published @bsv/templates version once released
-  '@bsv/templates': 'link:../ts-stack-wots-rfc8391/packages/helpers/ts-templates'
+  '@bsv/templates': '^2.4.0'
   '@bsv/wallet-toolbox-client': 'npm:@bsv/wallet-toolbox-mobile@^2.18.2'
   '@bsv/wallet-toolbox-mobile': '^2.18.2'
   '@bsv/color-permission-module': '^0.2.2'
@@ -36,8 +35,7 @@ overrides:
   'react-native': '0.86.3'
   '@react-native/virtualized-lists': '0.86.3'
   '@bsv/sdk': 'catalog:'
-  # TEMPORARY (ts-stack PR 1970, WotsPlusRfc8391): replace with the published @bsv/templates version once released
-  '@bsv/templates': 'link:../ts-stack-wots-rfc8391/packages/helpers/ts-templates'
+  '@bsv/templates': 'catalog:'
   '@bsv/wallet-toolbox-client': 'catalog:'
   '@bsv/wallet-toolbox-mobile': 'catalog:'
   '@bsv/color-permission-module': 'catalog:'
@@ -45,6 +43,9 @@ overrides:
 
 patchedDependencies:
   '@bsv/sdk@4.2.2': patches/@bsv+sdk+4.2.2.patch
+  # Adds WotsPlusRfc8391 from ts-stack PR 1970. Remove the patch when a release
+  # after 2.4.0 has it, and raise the @bsv/templates ranges to that release.
+  '@bsv/templates@2.4.0': patches/@bsv+templates+2.4.0.patch
   '@bsv/wallet-toolbox-mobile@2.18.2': patches/@bsv+wallet-toolbox-mobile+2.18.2.patch
   'decode-uri-component@0.2.2': patches/decode-uri-component+0.2.2.patch
   'expo-splash-screen@57.0.12': patches/expo-splash-screen+57.0.12.patch
