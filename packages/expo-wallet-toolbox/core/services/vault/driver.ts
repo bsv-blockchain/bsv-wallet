@@ -46,8 +46,9 @@ export interface VaultDriver {
   /** Report whether the card still has the factory PIN and management key,
    * and report retired-slot occupancy. Issues no VERIFY, so it spends no PIN
    * retry. A factory management key is also authenticated as proof.
-   * Authentication slots 0x9A/0x9C/0x9D/0x9E must be empty. Retired slots may
-   * be occupied. `slot` null/omitted means no explicit slot; an explicit
+   * Authentication slots 0x9A/0x9C/0x9D/0x9E must be empty on a card with the
+   * factory PIN or management key; a card in use may hold keys there. Retired
+   * slots may be occupied. `slot` null/omitted means no explicit slot; an explicit
    * occupied slot is rejected unless `allowOccupiedVaultSlot`. Native also
    * verifies the factory F9 certificate. Never mutates. */
   preflightDedicatedPiv(

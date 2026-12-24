@@ -438,6 +438,20 @@ describe('enrollKey', () => {
     expect(generate2).not.toHaveBeenCalled()
   })
 
+  test('a YubiKey in use keeps its keys in 9A/9C/9D/9E and takes the next empty Vault slot', async () => {
+    await setUpCard(mock)
+    mock.occupySlot(0x83)
+    mock.occupyOtherPivSlot()
+    const changePin = jest.spyOn(mock, 'changePin')
+    const changePuk = jest.spyOn(mock, 'changePuk')
+    const before = [await mock.readVaultPublicKey('MOCK-1', 0x82), await mock.readVaultPublicKey('MOCK-1', 0x83)]
+    const record = await enrollKey(args({ getPin: async () => '246810', requestPinChange: undefined }))
+    expect(record.slot).toBe(0x84)
+    expect(changePin).not.toHaveBeenCalled()
+    expect(changePuk).not.toHaveBeenCalled()
+    expect([await mock.readVaultPublicKey('MOCK-1', 0x82), await mock.readVaultPublicKey('MOCK-1', 0x83)]).toEqual(before)
+  })
+
   test('rejects an untrusted factory attestation before any PIV mutation', async () => {
     const changePin = jest.spyOn(mock, 'changePin')
     const changePuk = jest.spyOn(mock, 'changePuk')

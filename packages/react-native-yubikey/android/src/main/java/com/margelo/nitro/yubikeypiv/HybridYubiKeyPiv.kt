@@ -383,15 +383,16 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
         piv.supports(PivSession.FEATURE_ATTESTATION) -> "attestation"
         else -> throw VaultException("slot-occupied", "this YubiKey cannot prove its user PIV slots are empty")
       }
+      val authMustBeEmpty = VaultPivSlot.authenticationSlotsMustBeEmpty(pinDefault, managementKey == "default")
       val occupiedRetired = mutableListOf<Int>()
       for (candidate in Slot.values()) {
         if (candidate == Slot.ATTESTATION) continue
         val value = candidate.value
         val retired = VaultPivSlot.isRetired(value)
         val auth = value == 0x9a || value == 0x9c || value == 0x9d || value == 0x9e
-        if (!retired && !auth) continue
+        if (!retired && !(auth && authMustBeEmpty)) continue
         val occupied = slotOccupied(piv, candidate)
-        // Authentication slots stay a hard failure. Retired slots are reported
+        // An occupied authentication slot stops first-time setup. Retired slots are reported
         // so a later enrollment can use the first empty one.
         if (auth && occupied) {
           throw VaultException("slot-occupied", "PIV slot 0x${Integer.toHexString(value)} is occupied")

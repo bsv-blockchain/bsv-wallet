@@ -56,8 +56,10 @@ Any phone that knows the PIN can then add a key to another retired slot:
 `generateVaultKey(..., pin)` VERIFYs the PIN, reads the stored key and
 authenticates with it (a card with no stored key falls back to the factory
 key, else rejects `mgmt-key-unavailable`). It does not change the PIN, PUK or
-management key, and writes only an empty retired slot. Authentication slots
-`0x9A` / `0x9C` / `0x9D` / `0x9E` must still be empty.
+management key, and writes only an empty retired slot. Keys in the
+authentication slots `0x9A` / `0x9C` / `0x9D` / `0x9E` stay as they are. On a
+card with the factory PIN or management key those slots must be empty, because
+first-time setup changes the credentials that guard them.
 
 `preflightDedicatedPiv` issues no VERIFY. It reads the PIN and management-key
 metadata and reports `pinDefault` and `managementKey` (`default` or `custom`).
