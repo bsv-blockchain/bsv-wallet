@@ -50,6 +50,11 @@ export interface VaultChainLookup {
   outputStatus(outpoint: { txid: string; vout: number }): Promise<'unspent' | 'spent' | 'unknown'>
   /** One lookup, three results. Optional so existing fakes keep working. */
   markerHistory?(lockingScriptHex: string): Promise<MarkerHistory>
+  /** Whether ANY of these marker scripts has history, asked in few requests.
+   * 'none' only when every script was answered, with no rows, confirmed and
+   * unconfirmed. Anything less is 'unknown', and the caller asks one marker
+   * at a time instead. Optional so existing fakes keep working. */
+  anyMarkerUsed?(lockingScriptHexes: string[]): Promise<'used' | 'none' | 'unknown'>
   /** Base58 address of a P2PKH marker script, for display. */
   markerAddress?(lockingScriptHex: string): string | undefined
 }

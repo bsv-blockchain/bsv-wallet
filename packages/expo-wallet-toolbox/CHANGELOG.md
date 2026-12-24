@@ -8,6 +8,13 @@
 
 - **The Post-quantum Vault locks to the `wots-plus-rfc8391` script template** in place of `PostQuantumWallet`. This is a breaking change for a host that set `vaultPqcEnabled: true` on 2.0.0: this version cannot spend an output locked by 2.0.0, and a stored 2.0.0 setup reads as corrupt. Withdraw with 2.0.0 first, then forget the setup. The switch is off by default.
 
+- **The Post-quantum Vault's setup check asks WhatsOnChain about 20 marker addresses at a time.** A setup with no earlier vault takes four requests in place of 120. Any incomplete answer falls back to one marker at a time, as before, so an earlier vault is never missed.
+
+### Added
+
+- **`termsAccepted` on `EnrollWizard`.** A host that offers both kinds of vault shows the general terms itself, once, before the choice. The wizard then opens on the PIV acknowledgement only.
+- **`anyMarkerUsed` on `VaultChainLookup`** (optional): one question for many marker scripts, `used`, `none` or `unknown`. `wocChainLookup` has it.
+
 ## 2.0.0
 
 1.1.0 was never published, so 2.0.0 is the first release to carry its changes: read both sections. 2.0.0 is a major version because the backup API changed (see **Changed**). Raise the host's `@bsv/templates` to `^2.4.0`.

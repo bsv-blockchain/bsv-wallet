@@ -30,6 +30,9 @@ function mergeHeaders(base?: HeadersInit, over?: HeadersInit): Record<string, st
   return out
 }
 
+/** WhatsOnChain's limit for its bulk address endpoints: 21 answer HTTP 400 (checked 2026-12-24). */
+const WOC_BULK_ADDRESSES = 20
+
 /**
  * Production VaultChainLookup over WhatsOnChain, following the exact request
  * patterns already used by core/pay/rails/address.ts (getUtxosForAddress,
@@ -133,6 +136,37 @@ export function wocChainLookup(chain: AppChain, requestInit?: RequestInit): Vaul
 
     markerAddress(lockingScriptHex: string): string | undefined {
       return p2pkhAddressFromScript(lockingScriptHex, woc.network)
+    },
+
+    async anyMarkerUsed(lockingScriptHexes: string[]): Promise<'used' | 'none' | 'unknown'> {
+      const addresses = lockingScriptHexes.map(hex => p2pkhAddressFromScript(hex, woc.network))
+      if (addresses.length === 0 || addresses.some(a => !a)) return 'unknown'
+      let complete = true
+      for (let i = 0; i < addresses.length; i += WOC_BULK_ADDRESSES) {
+        const batch = addresses.slice(i, i + WOC_BULK_ADDRESSES)
+        for (const kind of ['confirmed', 'unconfirmed']) {
+          try {
+            const response = await doFetch(`${base}/addresses/${kind}/history`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ addresses: batch })
+            })
+            const body: unknown = response.ok ? await response.json() : undefined
+            const rows = Array.isArray(body) ? body : []
+            if (rows.some(r => Array.isArray(r?.result) && r.result.length > 0)) return 'used'
+            // every address answered for itself, with an empty list and no error
+            const clean = new Set(
+              rows.filter(r => Array.isArray(r?.result) && !r.error && !r.nextPageToken).map(r => r.address)
+            )
+            if (!batch.every(a => clean.has(a))) complete = false
+          } catch {
+            complete = false
+          }
+          // one gap is enough to need the slow answer: no more requests
+          if (!complete) return 'unknown'
+        }
+      }
+      return 'none'
     },
 
     async markerHistory(lockingScriptHex: string): Promise<MarkerHistory> {

@@ -304,6 +304,14 @@ export interface EnrollWizardProps {
    */
   hideIntroTitle?: boolean
   /**
+   * The host already showed the general terms (what a vault is, two keys, only
+   * the keys open it) and got the person's agreement: a host that offers more
+   * than one kind of vault asks for it once, before the choice. The intro then
+   * holds only what is special to this kind: the PIV acknowledgement, which
+   * the person still ticks here, and any warning about an unfinished setup.
+   */
+  termsAccepted?: boolean
+  /**
    * The host's own back control, told what back means on the page showing now.
    *
    * Called with a new function whenever that changes. A host that wires its
@@ -346,6 +354,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
   onCancel,
   keyArt: KeyArt,
   hideIntroTitle = false,
+  termsAccepted = false,
   onBackChange,
   cardGate,
   onRestoreVault
@@ -378,7 +387,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
 
   const [step, setStep] = useState<Step>(mode === 'enroll' ? 'intro' : 'key')
   const [sub, setSub] = useState<KeySub>('pin')
-  const [ack, setAck] = useState(false)
+  const [ack, setAck] = useState(termsAccepted)
   /** Whole-PIV acknowledgement. Enrollment rotates global PIV credentials,
    * so this starts false even when the recovery-risk acknowledgement is set. */
   const [pivAck, setPivAck] = useState(false)
@@ -1325,22 +1334,30 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
     return (
       <ScrollView contentContainerStyle={styles.body}>
         {!hideIntroTitle && <Text style={[styles.h1, { color: colors.textPrimary }]}>{t('vault_intro_title')}</Text>}
-        <BalancedText style={[styles.p, { color: colors.textSecondary }]}>{t('vault_intro_what')}</BalancedText>
-        <View style={[styles.bullets, { borderColor: colors.separator }]}>
-          <Bullet icon={KeyRound} text={t('vault_intro_two_keys')} />
-          <Bullet icon={MapPin} text={t('vault_intro_apart')} />
-          <Bullet icon={CloudUpload} text={t('vault_intro_backup')} />
-        </View>
-        <PressableScale
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: ack }}
-          haptic="tap"
-          onPress={() => setAck(a => !a)}
-          style={[styles.ackRow, { borderColor: ack ? colors.accent : colors.separator }]}
-        >
-          {ack ? <SquareCheckBig size={20} color={colors.accent} /> : <Square size={20} color={colors.textTertiary} />}
-          <Text style={[styles.ackText, { color: colors.textPrimary }]}>{t('vault_intro_ack')}</Text>
-        </PressableScale>
+        {!termsAccepted && (
+          <>
+            <BalancedText style={[styles.p, { color: colors.textSecondary }]}>{t('vault_intro_what')}</BalancedText>
+            <View style={[styles.bullets, { borderColor: colors.separator }]}>
+              <Bullet icon={KeyRound} text={t('vault_intro_two_keys')} />
+              <Bullet icon={MapPin} text={t('vault_intro_apart')} />
+              <Bullet icon={CloudUpload} text={t('vault_intro_backup')} />
+            </View>
+            <PressableScale
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: ack }}
+              haptic="tap"
+              onPress={() => setAck(a => !a)}
+              style={[styles.ackRow, { borderColor: ack ? colors.accent : colors.separator }]}
+            >
+              {ack ? (
+                <SquareCheckBig size={20} color={colors.accent} />
+              ) : (
+                <Square size={20} color={colors.textTertiary} />
+              )}
+              <Text style={[styles.ackText, { color: colors.textPrimary }]}>{t('vault_intro_ack')}</Text>
+            </PressableScale>
+          </>
+        )}
         {pivAcknowledgement}
         {/* `blockedDrafts` mixes management-uncertain drafts (certainly mutated)
             with quarantines, and the earliest quarantine stage is recorded

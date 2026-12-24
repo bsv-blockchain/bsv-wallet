@@ -259,3 +259,65 @@ describe('wocChainLookup pacing (shared WhatsOnChain limiter)', () => {
     expect(sleeps).toEqual(Array(5).fill(WOC_ANON_INTERVAL_MS))
   })
 })
+
+describe('anyMarkerUsed (bulk history)', () => {
+  const script = (n: number) => `76a914${n.toString(16).padStart(40, '0')}88ac`
+  const scripts = Array.from({ length: 40 }, (_, i) => script(i + 1))
+  const realFetch = global.fetch
+  afterEach(() => {
+    global.fetch = realFetch
+  })
+  type Row = { address: string; result: unknown; error: string; nextPageToken?: string }
+  /** Answers every address with no rows; `change` edits one response. */
+  const serve = (change: (rows: Row[], call: number, url: string) => unknown = rows => rows, status = 200) => {
+    const calls: { url: string; addresses: string[] }[] = []
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      const { addresses } = JSON.parse(String(init?.body)) as { addresses: string[] }
+      calls.push({ url, addresses })
+      const rows = addresses.map(address => ({ address, result: [], error: '' }))
+      const body = change(rows, calls.length, url)
+      return { ok: status === 200, status, json: async () => body } as Response
+    }) as unknown as typeof fetch
+    return calls
+  }
+
+  test('40 markers with no history: none, in four requests of 20 addresses', async () => {
+    const calls = serve()
+    expect(await wocChainLookup('main').anyMarkerUsed!(scripts)).toBe('none')
+    expect(calls.map(c => c.addresses.length)).toEqual([20, 20, 20, 20])
+    expect(calls.filter(c => c.url.endsWith('/addresses/confirmed/history'))).toHaveLength(2)
+    expect(calls.filter(c => c.url.endsWith('/addresses/unconfirmed/history'))).toHaveLength(2)
+    expect(new Set(calls.flatMap(c => c.addresses)).size).toBe(40)
+  })
+
+  test.each([1, 2, 3, 4])('a row in request %i: used', async n => {
+    serve((rows, call) => {
+      if (call === n) rows[7].result = [{ tx_hash: 'ab'.repeat(32) }]
+      return rows
+    })
+    expect(await wocChainLookup('main').anyMarkerUsed!(scripts)).toBe('used')
+  })
+
+  test.each<[string, (rows: Row[]) => unknown]>([
+    ['an address is missing', rows => rows.slice(1)],
+    ['an address has an error', rows => (rows[3].error = 'Unable to convert') && rows],
+    ['an address has no list', rows => ((rows[3].result = null), rows)],
+    ['an empty page has more behind it', rows => (rows[3].nextPageToken = 'x') && rows],
+    ['another address answered', rows => (rows[3].address = 'other') && rows],
+    ['the body is not a list', () => ({ error: 'maintenance' })]
+  ])('%s: unknown, never none', async (_name, change) => {
+    serve(rows => change(rows))
+    expect(await wocChainLookup('main').anyMarkerUsed!(scripts)).toBe('unknown')
+  })
+
+  test('a failed request or an unreadable script: unknown', async () => {
+    serve(undefined, 500)
+    expect(await wocChainLookup('main').anyMarkerUsed!(scripts)).toBe('unknown')
+    global.fetch = jest.fn(async () => {
+      throw new Error('offline')
+    }) as unknown as typeof fetch
+    expect(await wocChainLookup('main').anyMarkerUsed!(scripts)).toBe('unknown')
+    expect(await wocChainLookup('main').anyMarkerUsed!(['6a'])).toBe('unknown')
+    expect(await wocChainLookup('main').anyMarkerUsed!([])).toBe('unknown')
+  })
+})
