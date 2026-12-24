@@ -449,7 +449,9 @@ describe('enrollKey', () => {
     expect(record.slot).toBe(0x84)
     expect(changePin).not.toHaveBeenCalled()
     expect(changePuk).not.toHaveBeenCalled()
-    expect([await mock.readVaultPublicKey('MOCK-1', 0x82), await mock.readVaultPublicKey('MOCK-1', 0x83)]).toEqual(before)
+    expect([await mock.readVaultPublicKey('MOCK-1', 0x82), await mock.readVaultPublicKey('MOCK-1', 0x83)]).toEqual(
+      before
+    )
   })
 
   test('rejects an untrusted factory attestation before any PIV mutation', async () => {
