@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.1
 
 Native change: `react-native-yubikey` (iOS and Android). Hosts rebuild.
 
