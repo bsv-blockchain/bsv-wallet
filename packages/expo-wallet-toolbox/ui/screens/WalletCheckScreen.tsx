@@ -12,7 +12,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { ArrowLeft, Circle, CircleCheck, CircleMinus, TriangleAlert } from 'lucide-react-native'
+import { ArrowLeft, Circle, CircleCheck, CircleMinus, CircleSlash, TriangleAlert } from 'lucide-react-native'
 import { useTranslation } from 'react-i18next'
 import { PeerPayClient } from '@bsv/message-box-client'
 import { showAlert } from '../components/ui/AlertCard'
@@ -86,6 +86,14 @@ const STEPS: { id: WalletCheckStepId; labelKey: string }[] = [
   { id: 'coins', labelKey: 'wallet_check_step_coins' }
 ]
 
+/**
+ * Why a step does not apply, shown under its label. Only the backup step can be
+ * `not_applicable` today: a wallet with no seed has no backup key (2.0.0).
+ */
+const NOT_APPLICABLE_REASON: Partial<Record<WalletCheckStepId, string>> = {
+  backup: 'wallet_check_backup_no_seed'
+}
+
 export function isReviewActionsError(error: unknown): boolean {
   return userFacingPayError(error).offerWalletCheck
 }
@@ -125,6 +133,7 @@ function useWalletCheckPorts(): WalletCheckPorts {
     storage,
     selectedNetwork,
     getBackupPseudonym,
+    hasSeed,
     checkUtxoSpendability,
     releaseStuckReservations,
     runMonitorTask,
@@ -139,7 +148,13 @@ function useWalletCheckPorts(): WalletCheckPorts {
       // Scoped to THIS wallet's own identity — see XR-009 / getBackupUploadState. No
       // pseudonym yet (no wallet built for this chain) can never match a real cursor key,
       // so `enabled` still reads the ordinary opt-out preference while `uploaded` is false.
-      checkBackup: async () => await getBackupUploadState(selectedNetwork, getBackupPseudonym(selectedNetwork) ?? ''),
+      // A wallet with no seed has no backup key and never backs up, so the step does not
+      // apply to it (`supported: false`). Only a known `false` says so: null (no wallet
+      // built) keeps the earlier answer.
+      checkBackup: async () => ({
+        ...(await getBackupUploadState(selectedNetwork, getBackupPseudonym(selectedNetwork) ?? '')),
+        supported: hasSeed !== false
+      }),
       checkPhraseBackup: async () => {
         // Advisory: it records that someone pressed "I have written these
         // down" or completed a print. Nothing verifies the paper exists — but
@@ -256,6 +271,7 @@ function useWalletCheckPorts(): WalletCheckPorts {
       adminOriginator,
       checkUtxoSpendability,
       getBackupPseudonym,
+      hasSeed,
       mandala,
       releaseStuckReservations,
       runMonitorTask,
@@ -365,7 +381,8 @@ export function WalletCheckScreen(props?: { ports?: WalletCheckPorts }) {
       : !summary.allClear
         ? // Ran end to end, but something is worth seeing: offline, no backup,
           // no phrase written down. Saying "everything looks good" over an
-          // amber row would be the screen contradicting itself.
+          // amber row would be the screen contradicting itself. A step that
+          // does not apply (no seed, so no backup) is not one of these.
           t('wallet_check_attention')
         : summary.freedCoins === 0 && summary.recoveredPayments === 0
           ? t('wallet_check_ok')
@@ -394,6 +411,8 @@ export function WalletCheckScreen(props?: { ports?: WalletCheckPorts }) {
           {STEPS.map((s, i) => {
             const status = statuses[s.id]
             const active = activeStep?.id === s.id
+            const reasonKey = status === 'not_applicable' ? NOT_APPLICABLE_REASON[s.id] : undefined
+            const muted = status === 'skipped' || status === 'not_applicable' || (status === undefined && !active)
             return (
               <View key={s.id} style={styles.checkRow}>
                 <View style={styles.checkIcon}>
@@ -405,26 +424,33 @@ export function WalletCheckScreen(props?: { ports?: WalletCheckPorts }) {
                     <TriangleAlert size={20} color={colors.warning} />
                   ) : status === 'skipped' ? (
                     <CircleMinus size={20} color={colors.textTertiary} />
+                  ) : status === 'not_applicable' ? (
+                    <CircleSlash size={20} color={colors.textTertiary} />
                   ) : (
                     <Circle size={20} color={colors.textQuaternary} />
                   )}
                 </View>
-                <Text
-                  style={[
-                    styles.checkLabel,
-                    {
-                      color:
-                        status === 'skipped' || (status === undefined && !active)
-                          ? colors.textTertiary
-                          : colors.textPrimary
-                    }
-                  ]}
-                  accessibilityLabel={`${t(s.labelKey)}${status === 'ok' ? ' ✓' : ''}`}
-                >
-                  {t(s.labelKey)}
-                </Text>
+                {/* The label and, for a step that does not apply, the reason under
+                    it: one column, so the reason wraps under the label and not
+                    beside the tag. */}
+                <View style={styles.checkText}>
+                  <Text
+                    style={[styles.checkLabel, { color: muted ? colors.textTertiary : colors.textPrimary }]}
+                    accessibilityLabel={`${t(s.labelKey)}${status === 'ok' ? ' ✓' : ''}`}
+                  >
+                    {t(s.labelKey)}
+                  </Text>
+                  {reasonKey && (
+                    <Text style={[styles.checkReason, { color: colors.textSecondary }]}>{t(reasonKey)}</Text>
+                  )}
+                </View>
                 {status === 'skipped' && (
                   <Text style={[styles.skippedTag, { color: colors.textTertiary }]}>{t('wallet_check_skipped')}</Text>
+                )}
+                {status === 'not_applicable' && (
+                  <Text style={[styles.skippedTag, { color: colors.textTertiary }]}>
+                    {t('wallet_check_not_applicable')}
+                  </Text>
                 )}
               </View>
             )
@@ -526,9 +552,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center'
   },
+  checkText: {
+    flex: 1,
+    gap: 2
+  },
   checkLabel: {
-    ...typography.body,
-    flex: 1
+    ...typography.body
+  },
+  checkReason: {
+    ...typography.footnote
   },
   skip: {
     alignSelf: 'stretch',

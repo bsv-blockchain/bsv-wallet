@@ -25,8 +25,12 @@ export type WalletCheckStepId =
  * wallet with no backup report that everything looks good.
  * `skipped` means the user tapped past it. Not an error, and not clear either:
  * a skipped check is one whose answer nobody knows.
+ * `not_applicable` means the check does not apply to this wallet: a wallet with
+ * no seed (built from a WIF or legacy shares) has no backup key, so it has no
+ * private backup to upload. Not attention, because nothing the user does in the
+ * wallet changes it, and not ok, because no backup exists.
  */
-export type WalletCheckStepStatus = 'ok' | 'error' | 'attention' | 'skipped'
+export type WalletCheckStepStatus = 'ok' | 'error' | 'attention' | 'skipped' | 'not_applicable'
 export type WalletCheckStepResult = { id: WalletCheckStepId; status: WalletCheckStepStatus }
 
 /**
@@ -44,8 +48,13 @@ export interface WalletCheckSkips {
 export interface WalletCheckPorts {
   /** Connectivity. Everything below it depends on this being true. */
   checkOnline: () => Promise<{ online: boolean }>
-  /** Whether this device has a backup on the private server. */
-  checkBackup: () => Promise<{ enabled: boolean; uploaded: boolean }>
+  /**
+   * Whether this device has a backup on the private server. `supported: false`
+   * says the wallet has no seed, so it has no backup key and never backs up; the
+   * step is then `not_applicable`, whatever `enabled` and `uploaded` say. Absent
+   * means supported, so a host's own ports keep their earlier result.
+   */
+  checkBackup: () => Promise<{ enabled: boolean; uploaded: boolean; supported?: boolean }>
   /** Whether the recovery phrase was written down or the shares printed. */
   checkPhraseBackup: () => Promise<{ backedUp: boolean }>
   reviewSpendable: () => Promise<{ released: number; recovered: number }>
@@ -125,7 +134,8 @@ export async function runWalletCheck(
    * one, and answering their choice with "some checks need your attention"
    * treats their own decision as a problem to be fixed. It does not count
    * FOR it either — a run where everything was skipped verified nothing, and
-   * has no business claiming the wallet looks fine.
+   * has no business claiming the wallet looks fine. A `not_applicable` step
+   * counts the same way as a skipped one: not against, and not for.
    */
   allClear: boolean
 }> {
@@ -167,8 +177,16 @@ export async function runWalletCheck(
   const backup = await guard(skips, 'backup', { enabled: false, uploaded: false }, () =>
     settle(() => ports.checkBackup(), { enabled: false, uploaded: false })
   )
+  // A wallet with no seed comes first: a cursor that a build before 2.0.0 left can
+  // still say `uploaded`, but that log does not decrypt and no new one is written.
   record('backup', backup, () =>
-    !(backup as { ok?: boolean }).ok ? 'error' : backup.value.enabled && backup.value.uploaded ? 'ok' : 'attention'
+    !(backup as { ok?: boolean }).ok
+      ? 'error'
+      : backup.value.supported === false
+        ? 'not_applicable'
+        : backup.value.enabled && backup.value.uploaded
+          ? 'ok'
+          : 'attention'
   )
 
   onStep('phrase_backup')
@@ -204,6 +222,8 @@ export async function runWalletCheck(
     repairedProofs: proofs.value.repaired,
     steps,
     allOk: steps.every(s => s.status !== 'error'),
-    allClear: steps.some(s => s.status === 'ok') && steps.every(s => s.status === 'ok' || s.status === 'skipped')
+    allClear:
+      steps.some(s => s.status === 'ok') &&
+      steps.every(s => s.status === 'ok' || s.status === 'skipped' || s.status === 'not_applicable')
   }
 }

@@ -1,19 +1,30 @@
 # Changelog
 
-## Unreleased
+## 2.1.0
+
+No native change: hosts do not rebuild.
 
 **Hosts must copy `patches/@bsv+templates+2.4.0.patch`.** `core` imports `@bsv/templates/WotsPlusRfc8391.ts`, which `@bsv/templates` 2.4.0 does not have, so a host without the patch does not bundle. The patch is temporary: it goes when a release of `@bsv/templates` after 2.4.0 has that file.
-
-### Changed
-
-- **The Post-quantum Vault locks to the `wots-plus-rfc8391` script template** in place of `PostQuantumWallet`. This is a breaking change for a host that set `vaultPqcEnabled: true` on 2.0.0: this version cannot spend an output locked by 2.0.0, and a stored 2.0.0 setup reads as corrupt. Withdraw with 2.0.0 first, then forget the setup. The switch is off by default.
-
-- **The Post-quantum Vault's setup check asks WhatsOnChain about 20 marker addresses at a time.** A setup with no earlier vault takes four requests in place of 120. Any incomplete answer falls back to one marker at a time, as before, so an earlier vault is never missed.
 
 ### Added
 
 - **`termsAccepted` on `EnrollWizard`.** A host that offers both kinds of vault shows the general terms itself, once, before the choice. The wizard then opens on the PIV acknowledgement only.
 - **`anyMarkerUsed` on `VaultChainLookup`** (optional): one question for many marker scripts, `used`, `none` or `unknown`. `wocChainLookup` has it.
+- **`hasSeed` on `WalletContext`.** True for a wallet built from a recovery phrase, false for a wallet built from a WIF or legacy (pre-entropy) shares, and null when no wallet is built. Each build sets it from the backup key that it takes, so it is the same fact that decides whether the wallet pushes and restores a private backup. Hosts can use it in place of `profilesSupported` to hide backup features for a wallet with no seed.
+- **`reason` on `BackupRestoreState`.** With `phase: 'no-backup'`, `reason` gives `restoreOnImport`'s reason: `'no-backup'` (the server has no log under this seed), `'other-key'` (the server has logs only under the key before 2.0.0), `'no-seed'` (the wallet has no seed, so the server was not asked) or `'not-configured'` (the build has no backup server). The phase does not change, so a host that switches on `phase` works as before.
+- **2 strings in all 14 locales:** `wallet_check_not_applicable` ("Not available") and `wallet_check_backup_no_seed` ("This wallet has no recovery phrase, so it has no private backup."). Machine-written; no native speaker reviewed them.
+
+### Changed
+
+- **The Post-quantum Vault locks to the `wots-plus-rfc8391` script template** in place of `PostQuantumWallet`. This is a breaking change for a host that set `vaultPqcEnabled: true` on 2.0.0: this version cannot spend an output locked by 2.0.0, and a stored 2.0.0 setup reads as corrupt. Withdraw with 2.0.0 first, then forget the setup. The switch is off by default.
+- **The Post-quantum Vault's setup check asks WhatsOnChain about 20 marker addresses at a time.** A setup with no earlier vault takes four requests in place of 120. Any incomplete answer falls back to one marker at a time, as before, so an earlier vault is never missed.
+- **`WalletCheckStepStatus` has a fifth value, `'not_applicable'`.** A host that switches on the status must handle it. `allClear` counts it as it counts `'skipped'`: not against, and not for. `allOk` does not change.
+- **`checkBackup` in `WalletCheckPorts` can return `supported`.** With `supported: false`, the backup step is `'not_applicable'`, whatever `enabled` and `uploaded` say. An absent `supported` means true, so a host's own ports give the same result as before.
+
+### Fixed
+
+- **Wallet Check no longer flags the backup of a wallet with no seed.** Since 2.0.0 such a wallet has no backup key, so it never backs up, but the "Private backup uploaded" step showed attention and the summary said "Some checks need your attention" forever. A wallet that pushed before 2.0.0 could also show the step as done, from its old cursor. The screen now passes `supported: hasSeed !== false`. The row shows "Not available" and the reason under the label, and the summary can be the all-clear.
+- **The backup status counts only a cursor in the current log format.** `getBackupUploadState` read any cursor with a sequence above zero as an upload. A cursor of format 2 or older describes a log under the key before 2.0.0, which restore does not try. Such a cursor now gives `uploaded: false` until the device pushes the first chunk of a new generation.
 
 ## 2.0.0
 

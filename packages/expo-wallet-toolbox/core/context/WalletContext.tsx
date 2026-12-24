@@ -258,7 +258,7 @@ import { drainUnsentEntries, TaskDrainOutbox } from '../monitor/TaskDrainOutbox'
 import { TaskBackupPush } from '../monitor/TaskBackupPush'
 import { pushOnce } from '../backup/push'
 import { BACKUP_PUSH_ENABLED_KEY } from '../backup/preference'
-import { restoreOnImport } from '../backup/restoreOnImport'
+import { restoreOnImport, type RestoreOnImportResult } from '../backup/restoreOnImport'
 import { backupPseudonym } from '../backup/derive'
 import { BACKUP_CHAINS, type BackupChain } from '../backup/constants'
 import { processOfflineActions } from '../storage/methods/processOfflineActions'
@@ -399,8 +399,8 @@ type ConfigStatus = 'editing' | 'configured' | 'initial'
 /**
  * Where the import-time restore has got to.
  *
- * 'no-backup' is a success, not a failure: the server has nothing under this seed, so the
- * import continues with an empty history. 'failed' is the only phase that blocks — see
+ * 'no-backup' is a success, not a failure: nothing was replayed, so the import continues
+ * with an empty history. `reason` says why. 'failed' is the only phase that blocks — see
  * restoreOnImport for why a half-replayed log must never be presented as a wallet.
  */
 export interface BackupRestoreState {
@@ -416,6 +416,18 @@ export interface BackupRestoreState {
    * RemoteSyncReader.verifiedComplete). Absent for every other phase.
    */
   verified?: boolean
+  /**
+   * Set alongside a `'no-backup'` phase, from `restoreOnImport`'s own `reason`, so a host can
+   * tell the cases apart. Absent for every other phase.
+   *
+   *  - `'no-backup'`: the server holds no log under this seed.
+   *  - `'other-key'`: the server holds logs, but only under the key before 2.0.0, which
+   *    this build does not decrypt.
+   *  - `'no-seed'`: the wallet has no seed (a WIF or legacy shares), so it has no backup
+   *    key. The server was not asked.
+   *  - `'not-configured'`: this build has no backup server.
+   */
+  reason?: NonNullable<RestoreOnImportResult['reason']>
 }
 
 export interface WalletBuildOptions {
@@ -502,6 +514,15 @@ export interface WalletContextValue {
    * exposed this way rather than the key itself. See XR-009 / getBackupUploadState.
    */
   getBackupPseudonym: (chain: BackupChain) => string | undefined
+  /**
+   * Whether the built wallet has a seed: true for a wallet built from a recovery phrase,
+   * false for one built from a WIF or legacy (pre-entropy) shares, null whenever no wallet is
+   * built (before the first build, during a rebuild, after a failed build). Set by each build from the backup key it takes, so it is the same fact that
+   * decides whether this wallet pushes and restores a private backup: a wallet with no seed
+   * has no backup key (2.0.0). Use it to say that a backup does not apply, never to decide
+   * that one exists.
+   */
+  hasSeed: boolean | null
   /**
    * The same value as `walletBuilt`, read fresh.
    *
@@ -630,6 +651,7 @@ export const WalletContext = createContext<WalletContextValue>({
   backupRestore: { phase: 'idle', chunks: 0, total: 0 },
   getBackupRestore: () => ({ phase: 'idle', chunks: 0, total: 0 }),
   getBackupPseudonym: () => undefined,
+  hasSeed: null,
   getWalletBuilt: () => false,
   switchNetwork: async () => {},
   rebuildWallet: async () => {},
@@ -1002,6 +1024,16 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
       backupIdentityRef.current?.chain === chain ? backupIdentityRef.current.pseudonym : undefined,
     []
   )
+  /**
+   * See `hasSeed` on WalletContextValue. Written beside backupIdentityRef, from the same
+   * build-local `backupKey` that gates TaskBackupPush and restoreOnImport — not from
+   * backupKeyRef, which the build clears as it takes the key, and not from
+   * profilesSupported, which a mnemonic build sets before it knows whether it succeeds.
+   * Exposed only while a wallet is built (see `hasSeed` below), so a failed build or a
+   * teardown reads null.
+   */
+  const [seedOfLastBuild, setSeedOfLastBuild] = useState<boolean | null>(null)
+  const hasSeed = walletBuilt ? seedOfLastBuild : null
   /**
    * Set by an import flow immediately before it hands the primary key over, and consumed
    * (and cleared) by the buildWallet pass it triggers. A ref rather than state because
@@ -1622,6 +1654,8 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
         // See getBackupPseudonym's own docs: this is what lets Wallet Check scope its
         // cursor lookup to THIS identity without the primary key itself leaving this scope.
         backupIdentityRef.current = { chain: backupChain, pseudonym: backupPseudonym(primaryKey, backupChain) }
+        // The same fact that decides below whether this wallet pushes a backup at all.
+        setSeedOfLastBuild(backupKey != null)
         const keyDeriver = new KeyDeriver(new PrivateKey(primaryKey))
         const storageManager = new WalletStorageManager(keyDeriver.identityKey)
         const signer = new WalletSigner(walletChain, keyDeriver, storageManager)
@@ -1954,7 +1988,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
                       total: restored.chunks,
                       verified: restored.verified
                     }
-                  : { phase: 'no-backup', chunks: 0, total: 0 }
+                  : { phase: 'no-backup', chunks: 0, total: 0, reason: restored.reason ?? 'no-backup' }
               )
             } catch (e: any) {
               const message = e instanceof Error ? e.message : String(e)
@@ -4157,6 +4191,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
       offlineChaintracksRef.current = undefined
       headerStoreRef.current = undefined
       backupIdentityRef.current = null
+      setSeedOfLastBuild(null)
       if (storage) {
         const dbName = storage.dbName
         if (storage.db) {
@@ -4799,6 +4834,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
       backupRestore,
       getBackupRestore,
       getBackupPseudonym,
+      hasSeed,
       getWalletBuilt,
       switchNetwork,
       rebuildWallet,
@@ -4861,6 +4897,7 @@ export const WalletContextProvider: React.FC<WalletContextProps> = ({ children =
       backupRestore,
       getBackupRestore,
       getBackupPseudonym,
+      hasSeed,
       getWalletBuilt,
       switchNetwork,
       rebuildWallet,
