@@ -8,6 +8,8 @@
 
 **Tech Stack:** TypeScript, `@bsv/sdk` 4, `@bsv/templates` with `PostQuantumWallet` (2.4.0 candidate), Jest 29 (`jest-expo`), pnpm 11 workspace.
 
+> **Superseded template facts (2026-12-18):** this plan was carried out on the `PostQuantumWallet` template (19,636-byte lock, 2,320-byte unlock, HASH160 of a 64-byte WOTS+ key). The toolbox now uses the canonical `wots-plus-rfc8391` template (`WotsPlusRfc8391`: 39,619-byte lock, 2,361-byte unlock, SHA-256 of a 104-byte RFC 8391 WOTS+ key, WOTS+ signs SHA-256 of the ECDSA signature). The spec has the current facts; the steps below are kept as the historical record.
+
 **Spec:** `docs/superpowers/specs/2026-12-07-vault-wots-pqc-design.md` (hardware results: `docs/superpowers/specs/2026-12-vault-pqc-otp-spike-report.md`)
 
 ## Global Constraints

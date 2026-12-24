@@ -28,7 +28,7 @@
  * A failure before signAction aborts the action; signatures made for it never
  * leave the device.
  *
- * Unlike R1Comb's P-256 OP_PUSH_TX script, the PostQuantumWallet lock puts no
+ * Unlike R1Comb's P-256 OP_PUSH_TX script, the wots-plus-rfc8391 lock puts no
  * condition on the preimage, so there is no pushTxDerCheck sequence retry.
  */
 import { Beef, Hash, LockingScript, Transaction, TransactionSignature, UnlockingScript, Utils } from '@bsv/sdk'
@@ -59,7 +59,7 @@ import { deriveVaultPqcMarkerScript } from './recovery'
 import { VAULT_PQC_POOL_SIZE } from './setup'
 import { vaultPqcStore, type VaultPqcMeta, type VaultPqcPoolEntry } from './store'
 import { withPqcTap, type PqcTap } from './tap'
-import { PostQuantumWallet, VAULT_PQC_LOCK_LEN, VAULT_PQC_UNLOCK_LEN, wotsPlusSign } from './template'
+import { VAULT_PQC_LOCK_LEN, VAULT_PQC_UNLOCK_LEN, WotsPlusRfc8391, wotsPlusSign } from './template'
 import {
   BROADCAST_ACTION_STATUSES,
   PENDING_ACTION_STATUSES,
@@ -258,7 +258,7 @@ async function selectVaultPqcInputs(
         try {
           if (bytes.length !== VAULT_PQC_LOCK_LEN) throw new Error('size')
           const view = Uint8Array.from(bytes)
-          ecdsaPublicKeyHash = PostQuantumWallet.decode({ toUint8Array: () => view } as never).ecdsaPublicKeyHash
+          ecdsaPublicKeyHash = WotsPlusRfc8391.decode({ toUint8Array: () => view } as never).ecdsaPublicKeyHash
         } catch {
           throw new VaultError('template-invalid', `Vault output ${row.outpoint} is not a Post-quantum Vault lock`)
         }
@@ -393,12 +393,12 @@ async function selectVaultPqcInputs(
   }
 }
 
-/** True for the hex of a PostQuantumWallet lock (any commitments). */
+/** True for the hex of a wots-plus-rfc8391 lock (any commitments). */
 function isPqcLockHex(scriptHex: string | undefined): boolean {
   if (!scriptHex || scriptHex.length !== VAULT_PQC_LOCK_LEN * 2) return false
   try {
     const view = Uint8Array.from(Utils.toArray(scriptHex, 'hex') as number[])
-    return PostQuantumWallet.isPostQuantumWallet({ toUint8Array: () => view } as never)
+    return WotsPlusRfc8391.isWotsPlusRfc8391({ toUint8Array: () => view } as never)
   } catch {
     return false
   }
@@ -408,9 +408,9 @@ function isPqcLockHex(scriptHex: string | undefined): boolean {
  * What a held 'vault-pqc' action is to the withdrawal, mirroring R1Comb's
  * isValidHeldVaultSpend:
  * - `none`: not held (or already handed to the network), or not a spend: no
- *   'vault-withdraw'/'vault-relock' label and no PostQuantumWallet source;
+ *   'vault-withdraw'/'vault-relock' label and no wots-plus-rfc8391 source;
  * - `unsigned`: unsigned, no txid, a reference, and 1 to VAULT_HARD_MAX_INPUTS
- *   inputs that all spend PostQuantumWallet locks. Never signed, so no WOTS+
+ *   inputs that all spend wots-plus-rfc8391 locks. Never signed, so no WOTS+
  *   signature left the device and it may be aborted;
  * - `signed`: the same shape held in `nosend` with a txid. Its WOTS+
  *   signatures may already be out (a failed or interrupted sendWith): it is
@@ -457,7 +457,7 @@ async function repairHeldPqcSpends(
 ): Promise<Map<string, Set<string>>> {
   const abortable: string[] = []
   let held = false
-  /** PostQuantumWallet lock hex → outpoints any recorded spend used it from. */
+  /** wots-plus-rfc8391 lock hex → outpoints any recorded spend used it from. */
   const spentLocks = new Map<string, Set<string>>()
   await scanVaultActions(
     w,
@@ -611,7 +611,7 @@ export async function vaultPqcAnswerRefill(
     const keys = wotsKeysFromM(await tap.challenge(salt))
     keys.seed.fill(0)
     keys.pubSeed.fill(0)
-    entries.push({ index, wotsPublicKeyHash: Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(keys.publicKey)) })
+    entries.push({ index, wotsPublicKeyHash: Utils.toHex(WotsPlusRfc8391.wotsPublicKeyHash(keys.publicKey)) })
   }
   return entries
 }
@@ -655,10 +655,10 @@ export async function refillVaultPqcPool(
   })
 }
 
-/** The PostQuantumWallet preimage for one input, checked against this
+/** The wots-plus-rfc8391 preimage for one input, checked against this
  * package's own SDK (the template links another @bsv/sdk copy). */
 function pqcPreimage(tx: Transaction, inputIndex: number, input: SelectedPqcOutput): number[] {
-  const preimage = PostQuantumWallet.sighashPreimage(tx as never, inputIndex, input.satoshis, input.lockingScript as never)
+  const preimage = WotsPlusRfc8391.sighashPreimage(tx as never, inputIndex, input.satoshis, input.lockingScript as never)
   const txInput = tx.inputs[inputIndex]
   const own = TransactionSignature.format({
     sourceTXID: (txInput.sourceTXID ?? txInput.sourceTransaction!.id('hex')).toLowerCase(),
@@ -911,19 +911,21 @@ export async function withdrawFromVaultPqc(
               const ecdsaPublicKey = Utils.toArray(input.ecdsaPublicKey, 'hex') as number[]
               // Throws unless the wallet's signature verifies, so a bad signer
               // result never reaches the WOTS+ key.
-              const ecdsaSignature = PostQuantumWallet.ecdsaChecksigSignature(der, preimage, ecdsaPublicKey)
-              const seed = Uint8Array.from(keys.seed)
-              const pubSeed = Uint8Array.from(keys.pubSeed)
+              const ecdsaSignature = WotsPlusRfc8391.ecdsaChecksigSignature(der, preimage, ecdsaPublicKey)
+              // The WOTS+ key signs SHA-256 of the exact pushed ECDSA signature
+              // (DER and the 0x41 sighash byte), as the script checks it.
               let wotsSignature: number[]
               try {
-                wotsSignature = wotsPlusSign(Uint8Array.from(ecdsaSignature), seed, pubSeed)
+                wotsSignature = wotsPlusSign(WotsPlusRfc8391.wotsMessage(ecdsaSignature), {
+                  skSeed: keys.seed,
+                  pubSeed: keys.pubSeed,
+                  otsAddress: keys.otsAddress
+                })
               } finally {
-                seed.fill(0)
-                pubSeed.fill(0)
                 keys.seed.fill(0)
                 keys.pubSeed.fill(0)
               }
-              const unlock = PostQuantumWallet.unlockingScript({
+              const unlock = WotsPlusRfc8391.unlockingScript({
                 ecdsaSignature,
                 ecdsaPublicKey,
                 wotsSignature,

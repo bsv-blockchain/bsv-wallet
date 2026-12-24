@@ -66,7 +66,7 @@ import {
   VAULT_PQC_KEY_PROTOCOL,
   VAULT_PQC_MARKER_PROTOCOL
 } from '../../core/services/vaultPqc/derive'
-import { PostQuantumWallet } from '../../core/services/vaultPqc/template'
+import { WotsPlusRfc8391 } from '../../core/services/vaultPqc/template'
 import { previewVaultPqcKey, setupVaultPqc, type VaultPqcSetupEvent } from '../../core/services/vaultPqc/setup'
 import { findHighestGeneration } from '../../core/services/vaultPqc/recovery'
 import { VaultError } from '../../core/services/vault/types'
@@ -109,10 +109,7 @@ async function walletLock(g: number, i: number, walletKey = wallet): Promise<Loc
     keyID: `${g}-${i}`,
     counterparty: 'self'
   })
-  const lock = new PostQuantumWallet().lock(
-    Hash.hash160(Utils.toArray(publicKey, 'hex') as number[]),
-    Array(20).fill(7)
-  )
+  const lock = new WotsPlusRfc8391().lock(Hash.hash160(Utils.toArray(publicKey, 'hex') as number[]), Array(32).fill(7))
   return LockingScript.fromBinary(lock.toBinary())
 }
 
@@ -199,7 +196,7 @@ describe('setupVaultPqc', () => {
       m.insertKey(serial)
       const salt = Utils.toHex(await deriveSalt(wallet, ADMIN, meta.vaultId, i))
       const mi = await m.otpChallenge(serial, salt)
-      const hash = Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(wotsKeysFromM(mi).publicKey))
+      const hash = Utils.toHex(WotsPlusRfc8391.wotsPublicKeyHash(wotsKeysFromM(mi).publicKey))
       expect(meta.pool[i]).toEqual({ index: i, wotsPublicKeyHash: hash })
     }
 
@@ -384,7 +381,7 @@ describe('setupVaultPqc', () => {
       keys: [{ serial: 'Z', nickname: 'other', enrolledAt: 1 }],
       check: 'ef'.repeat(40),
       nextIndex: 1,
-      pool: [{ index: 0, wotsPublicKeyHash: '00'.repeat(20) }]
+      pool: [{ index: 0, wotsPublicKeyHash: '00'.repeat(32) }]
     }
     const events: VaultPqcSetupEvent[] = []
     const next = presentNextKey(m, events)
@@ -592,6 +589,26 @@ describe('findHighestGeneration', () => {
   test('any of indices 0..39 counts; markers are per chain', async () => {
     expect(await findHighestGeneration(wallet, ADMIN, lookupWith(new Set([await markerScript(1, 1)])), 'main')).toBe(1)
     expect(await findHighestGeneration(wallet, ADMIN, lookupWith(new Set([await markerScript(1)])), 'test')).toBe(0)
+  })
+
+  test('one bulk question per generation, and no single lookups after a clear answer', async () => {
+    const used = new Set([await markerScript(1, 39)])
+    const markerHistory = jest.fn()
+    const anyMarkerUsed = jest.fn(
+      async (hexes: string[]) => (hexes.some(h => used.has(h)) ? 'used' : 'none') as 'used' | 'none'
+    )
+    const lookup: VaultChainLookup = { ...lookupWith(used), markerHistory, anyMarkerUsed }
+    expect(await findHighestGeneration(wallet, ADMIN, lookup, 'main')).toBe(1)
+    expect(anyMarkerUsed.mock.calls.map(c => c[0].length)).toEqual([40, 40])
+    expect(markerHistory).not.toHaveBeenCalled()
+  })
+
+  test('an unclear bulk answer asks for each marker, and still finds the vault', async () => {
+    const lookup: VaultChainLookup = {
+      ...lookupWith(new Set([await markerScript(1, 5)])),
+      anyMarkerUsed: async () => 'unknown'
+    }
+    expect(await findHighestGeneration(wallet, ADMIN, lookup, 'main')).toBe(1)
   })
 
   test('an unknown answer with no rows is lookup-unknown, never a miss', async () => {

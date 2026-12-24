@@ -1,12 +1,12 @@
 import { Hash, type ListActionsArgs } from '@bsv/sdk'
 import { guardVaultAccess, isVaultPqcLockingScript, VaultAccessDenied } from '../../core/services/vault/guard'
-import { PostQuantumWallet } from '../../core/services/vaultPqc/template'
+import { WotsPlusRfc8391 } from '../../core/services/vaultPqc/template'
 
 const ADMIN = 'admin.com'
 const PQC_PROTOCOL_NAMES = ['vault pqc id', 'vault pqc salt', 'vault pqc', 'vault pqc marker', 'vault pqc meta']
 
 const pqcLock = () =>
-  new PostQuantumWallet().lock(Hash.hash160([2, ...new Array(32).fill(1)]), Hash.hash160(new Array(32).fill(2))).toHex()
+  new WotsPlusRfc8391().lock(Hash.hash160([2, ...new Array(32).fill(1)]), Hash.sha256(new Array(104).fill(2))).toHex()
 
 function fakeWallet(storedActions: any[] = []) {
   const calls: { method: string; args: any }[] = []
@@ -83,21 +83,23 @@ describe('guard: Post-quantum Vault', () => {
     expect(calls.find(c => c.method === 'getPublicKey')).toBeDefined()
   })
 
-  test('recognizes a PostQuantumWallet lock and nothing malformed', () => {
+  test('recognizes a wots-plus-rfc8391 lock and nothing malformed', () => {
     const lock = pqcLock()
     expect(isVaultPqcLockingScript(lock)).toBe(true)
     expect(isVaultPqcLockingScript(` ${lock}\n`)).toBe(true)
-    const other = new PostQuantumWallet().lock(new Array(20).fill(7), new Array(20).fill(8)).toHex()
+    const other = new WotsPlusRfc8391().lock(new Array(20).fill(7), new Array(32).fill(8)).toHex()
     expect(isVaultPqcLockingScript(other)).toBe(true)
     expect(isVaultPqcLockingScript(lock.slice(0, -2) + (lock.endsWith('00') ? '01' : '00'))).toBe(false)
     expect(isVaultPqcLockingScript('51')).toBe(false)
     expect(isVaultPqcLockingScript('zz')).toBe(false)
     expect(isVaultPqcLockingScript(undefined)).toBe(false)
+    expect(isVaultPqcLockingScript(`${'00'.repeat(39619)}`)).toBe(false)
+    // The old PostQuantumWallet size is not a Vault lock any more.
     expect(isVaultPqcLockingScript(`${'00'.repeat(19636)}`)).toBe(false)
     expect(isVaultPqcLockingScript(lock.replace('76', '77'))).toBe(false)
   })
 
-  test('hides an action that spends or creates a PostQuantumWallet lock from an external listing', async () => {
+  test('hides an action that spends or creates a wots-plus-rfc8391 lock from an external listing', async () => {
     const spends = action({
       txid: 'ab'.repeat(32),
       inputs: [{ sourceOutpoint: `${'11'.repeat(32)}.0`, sourceSatoshis: 5, sourceLockingScript: pqcLock() }]

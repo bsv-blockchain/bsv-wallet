@@ -39,7 +39,7 @@ import { vaultPqcSerialRegistry } from '../../core/services/vaultPqc/serialRegis
 const ADMIN = 'admin.test'
 const IDENTITY = '02' + 'ab'.repeat(32)
 const SCOPE = { identityKey: IDENTITY, chain: 'test' as const }
-const h40 = (n: number) => n.toString(16).padStart(40, '0')
+const h64 = (n: number) => n.toString(16).padStart(64, '0')
 
 const wallet = new CompletedProtoWallet(PrivateKey.fromRandom())
 const tagger = (m: VaultPqcMeta) => computeVaultPqcMetaTag(wallet, ADMIN, m, SCOPE)
@@ -56,7 +56,7 @@ function makeMeta(over: Partial<VaultPqcMeta> = {}): VaultPqcMeta {
     ],
     check: 'ef'.repeat(40),
     nextIndex: 3,
-    pool: [0, 1, 2].map(i => ({ index: i, wotsPublicKeyHash: h40(i) })),
+    pool: [0, 1, 2].map(i => ({ index: i, wotsPublicKeyHash: h64(i) })),
     ...over
   }
 }
@@ -87,7 +87,7 @@ describe('vaultPqcStore', () => {
   it('fails the tag on a tampered pool entry and ignores cosmetic fields', async () => {
     const meta = makeMeta()
     const tag = await tagger(meta)
-    const tampered = makeMeta({ pool: [{ index: 0, wotsPublicKeyHash: h40(99) }, ...meta.pool.slice(1)] })
+    const tampered = makeMeta({ pool: [{ index: 0, wotsPublicKeyHash: h64(99) }, ...meta.pool.slice(1)] })
     expect(await verifyVaultPqcMetaTag(wallet, ADMIN, tampered, SCOPE, tag)).toBe(false)
     const renamed = makeMeta({ keys: [{ serial: 'K1', nickname: 'x', enrolledAt: 9 }, meta.keys[1]] })
     expect(await verifyVaultPqcMetaTag(wallet, ADMIN, renamed, SCOPE, tag)).toBe(true)
@@ -101,7 +101,7 @@ describe('vaultPqcStore', () => {
     const token = vaultPqcStore.captureScopeToken()
     await vaultPqcStore.createMeta(
       token,
-      makeMeta({ pool: [2, 0, 1].map(i => ({ index: i, wotsPublicKeyHash: h40(i) })) }),
+      makeMeta({ pool: [2, 0, 1].map(i => ({ index: i, wotsPublicKeyHash: h64(i) })) }),
       tagger
     )
     const { entry: taken, meta: afterTake } = await vaultPqcStore.takePoolEntry(
@@ -109,7 +109,7 @@ describe('vaultPqcStore', () => {
       (await vaultPqcStore.getMeta(token))!,
       tagger
     )
-    expect(taken).toEqual({ index: 0, wotsPublicKeyHash: h40(0) })
+    expect(taken).toEqual({ index: 0, wotsPublicKeyHash: h64(0) })
     let meta = (await vaultPqcStore.getMeta(token))!
     expect(meta).toEqual(afterTake)
     expect(meta.pool.map(p => p.index)).toEqual([1, 2])
@@ -129,10 +129,10 @@ describe('vaultPqcStore', () => {
     await vaultPqcStore.createMeta(token, makeMeta(), tagger)
     const snap = (await vaultPqcStore.getMeta(token))!
     await expect(
-      vaultPqcStore.returnPoolEntry(token, { index: 1, wotsPublicKeyHash: h40(1) }, snap, tagger)
+      vaultPqcStore.returnPoolEntry(token, { index: 1, wotsPublicKeyHash: h64(1) }, snap, tagger)
     ).rejects.toMatchObject({ code: 'template-invalid' })
     await expect(
-      vaultPqcStore.returnPoolEntry(token, { index: 3, wotsPublicKeyHash: h40(3) }, snap, tagger)
+      vaultPqcStore.returnPoolEntry(token, { index: 3, wotsPublicKeyHash: h64(3) }, snap, tagger)
     ).rejects.toMatchObject({ code: 'template-invalid' })
   })
 
@@ -141,7 +141,7 @@ describe('vaultPqcStore', () => {
     await vaultPqcStore.createMeta(token, makeMeta(), tagger)
     const snap = (await vaultPqcStore.getMeta(token))!
     // A storage-only writer replaces the meta (and leaves the old tag).
-    const forged = { ...snap, pool: [{ index: 0, wotsPublicKeyHash: h40(99) }, ...snap.pool.slice(1)] }
+    const forged = { ...snap, pool: [{ index: 0, wotsPublicKeyHash: h64(99) }, ...snap.pool.slice(1)] }
     await SecureStore.setItemAsync(`vault_pqc_meta_v1_test_${IDENTITY}`, JSON.stringify(forged))
     const tagBefore = await vaultPqcStore.getMetaTag(token)
 
@@ -150,7 +150,7 @@ describe('vaultPqcStore', () => {
       message: 'Vault metadata changed after authentication; reload and retry'
     })
     await expect(
-      vaultPqcStore.returnPoolEntry(token, { index: 5, wotsPublicKeyHash: h40(5) }, snap, tagger)
+      vaultPqcStore.returnPoolEntry(token, { index: 5, wotsPublicKeyHash: h64(5) }, snap, tagger)
     ).rejects.toMatchObject({ code: 'template-invalid' })
     // Nothing was re-tagged: the forged meta still fails verification.
     expect(await vaultPqcStore.getMetaTag(token)).toBe(tagBefore)
@@ -170,7 +170,7 @@ describe('vaultPqcStore', () => {
     await vaultPqcStore.createMeta(token, makeMeta(), tagger)
     const returned = await vaultPqcStore.addPoolEntries(
       token,
-      [3, 4].map(i => ({ index: i, wotsPublicKeyHash: h40(i) })),
+      [3, 4].map(i => ({ index: i, wotsPublicKeyHash: h64(i) })),
       (await vaultPqcStore.getMeta(token))!,
       tagger
     )
@@ -180,7 +180,7 @@ describe('vaultPqcStore', () => {
     expect(meta.pool.map(p => p.index)).toEqual([0, 1, 2, 3, 4])
     expect(await verifyVaultPqcMetaTag(wallet, ADMIN, meta, SCOPE, await vaultPqcStore.getMetaTag(token))).toBe(true)
     await expect(
-      vaultPqcStore.addPoolEntries(token, [{ index: 4, wotsPublicKeyHash: h40(4) }], meta, tagger)
+      vaultPqcStore.addPoolEntries(token, [{ index: 4, wotsPublicKeyHash: h64(4) }], meta, tagger)
     ).rejects.toMatchObject({ code: 'template-invalid' })
   })
 
@@ -189,7 +189,7 @@ describe('vaultPqcStore', () => {
     await vaultPqcStore.createMeta(token, makeMeta(), tagger)
     const stale = makeMeta({ pool: [] })
     await expect(
-      vaultPqcStore.addPoolEntries(token, [{ index: 3, wotsPublicKeyHash: h40(3) }], stale, tagger)
+      vaultPqcStore.addPoolEntries(token, [{ index: 3, wotsPublicKeyHash: h64(3) }], stale, tagger)
     ).rejects.toMatchObject({
       code: 'template-invalid',
       message: 'Vault metadata changed after authentication; reload and retry'
@@ -200,7 +200,7 @@ describe('vaultPqcStore', () => {
   it('rejects non-contiguous pool additions', async () => {
     const token = vaultPqcStore.captureScopeToken()
     await vaultPqcStore.createMeta(token, makeMeta(), tagger)
-    const e = (i: number) => ({ index: i, wotsPublicKeyHash: h40(i) })
+    const e = (i: number) => ({ index: i, wotsPublicKeyHash: h64(i) })
     const snap = (await vaultPqcStore.getMeta(token))!
     await expect(vaultPqcStore.addPoolEntries(token, [e(4)], snap, tagger)).rejects.toMatchObject({
       code: 'template-invalid'
@@ -303,7 +303,7 @@ describe('vaultPqcStore.createMeta', () => {
 describe('tag tamper matrix', () => {
   const base = makeMeta()
   const k = (serial: string) => ({ serial, nickname: 'n', enrolledAt: 1 })
-  const e = (i: number, h = i) => ({ index: i, wotsPublicKeyHash: h40(h) })
+  const e = (i: number, h = i) => ({ index: i, wotsPublicKeyHash: h64(h) })
   const authority: Record<string, Partial<VaultPqcMeta>> = {
     vaultId: { vaultId: '11'.repeat(32) },
     generation: { generation: 2 },
@@ -314,7 +314,7 @@ describe('tag tamper matrix', () => {
     'removed key': { keys: [base.keys[0]] },
     check: { check: '22'.repeat(40) },
     nextIndex: { nextIndex: 4 },
-    'pool index': { pool: [e(0), e(1), { index: 5, wotsPublicKeyHash: h40(2) }] },
+    'pool index': { pool: [e(0), e(1), { index: 5, wotsPublicKeyHash: h64(2) }] },
     'pool hash': { pool: [e(0), e(1), e(2, 77)] },
     'added pool entry': { pool: [...base.pool, e(3)], nextIndex: 4 },
     'removed pool entry': { pool: base.pool.slice(1) }
@@ -350,13 +350,24 @@ describe('isVaultPqcMeta', () => {
     expect(isVaultPqcMeta(makeMeta({ keys: [] }))).toBe(false)
     const six = Array.from({ length: 6 }, (_, i) => ({ serial: `K${i}`, nickname: 'n', enrolledAt: 1 }))
     expect(isVaultPqcMeta(makeMeta({ keys: six }))).toBe(false)
-    expect(isVaultPqcMeta(makeMeta({ pool: [0, 0].map(i => ({ index: i, wotsPublicKeyHash: h40(i) })) }))).toBe(false)
+    expect(isVaultPqcMeta(makeMeta({ pool: [0, 0].map(i => ({ index: i, wotsPublicKeyHash: h64(i) })) }))).toBe(false)
+  })
+  it('accepts only 32-byte (64-hex) WOTS+ public-key hashes', () => {
+    expect(isVaultPqcMeta(makeMeta())).toBe(true)
+    const pool = (hex: (i: number) => string) =>
+      makeMeta({ pool: [0, 1, 2].map(i => ({ index: i, wotsPublicKeyHash: hex(i) })) })
+    expect(isVaultPqcMeta(pool(i => `0${i}`.repeat(32)))).toBe(true)
+    // A record from the old PostQuantumWallet script (20-byte HASH160) does not load.
+    expect(isVaultPqcMeta(pool(i => `0${i}`.repeat(20)))).toBe(false)
+    expect(isVaultPqcMeta(pool(i => `0${i}`.repeat(31)))).toBe(false)
+    expect(isVaultPqcMeta(pool(i => `0${i}`.repeat(33)))).toBe(false)
+    expect(isVaultPqcMeta(pool(i => `A${i}`.repeat(32)))).toBe(false)
   })
   it('rejects bad scalars', () => {
     expect(isVaultPqcMeta(makeMeta({ generation: 0 }))).toBe(false)
     expect(isVaultPqcMeta(makeMeta({ vaultId: 'zz' }))).toBe(false)
     expect(isVaultPqcMeta(makeMeta({ check: 'ab' }))).toBe(false)
-    expect(isVaultPqcMeta(makeMeta({ pool: [{ index: 3, wotsPublicKeyHash: h40(3) }] }))).toBe(false)
+    expect(isVaultPqcMeta(makeMeta({ pool: [{ index: 3, wotsPublicKeyHash: h64(3) }] }))).toBe(false)
     expect(
       isVaultPqcMeta(
         makeMeta({

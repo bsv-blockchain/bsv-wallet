@@ -17,7 +17,7 @@ import { findHighestGeneration, vaultPqcGenerationFunds, type VaultPqcScanRetry 
 import { vaultPqcSerialRegistry } from './serialRegistry'
 import { vaultPqcStore, type VaultPqcKeyRecord, type VaultPqcMeta, type VaultPqcPoolEntry } from './store'
 import { withPqcTap } from './tap'
-import { PostQuantumWallet } from './template'
+import { WotsPlusRfc8391 } from './template'
 import { requirePqcReleased, requirePqcReleasedForActiveScope } from './transferHelpers'
 
 export const VAULT_PQC_MIN_KEYS = 2
@@ -247,7 +247,7 @@ export async function setupVaultPqc(
   await onProgress?.({ type: 'saving' })
   const pool: VaultPqcPoolEntry[] = poolResponses.map((m, index) => ({
     index,
-    wotsPublicKeyHash: Utils.toHex(PostQuantumWallet.wotsPublicKeyHash(wotsKeysFromM(m).publicKey))
+    wotsPublicKeyHash: Utils.toHex(WotsPlusRfc8391.wotsPublicKeyHash(wotsKeysFromM(m).publicKey))
   }))
   poolResponses = []
   const meta: VaultPqcMeta = {
