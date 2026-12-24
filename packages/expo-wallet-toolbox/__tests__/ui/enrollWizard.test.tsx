@@ -227,6 +227,24 @@ test('Begin is inert until both the recovery and whole-PIV acknowledgements are 
   expect(screen.getByText('vault_key_step_title:{"k":1}')).toBeTruthy()
 })
 
+test('termsAccepted: the intro drops the general terms and still needs the PIV acknowledgement', async () => {
+  const screen = render(<EnrollWizard mode="enroll" termsAccepted onDone={jest.fn()} onCancel={jest.fn()} />)
+  await settle()
+  for (const k of [
+    'vault_intro_what',
+    'vault_intro_two_keys',
+    'vault_intro_apart',
+    'vault_intro_backup',
+    'vault_intro_ack'
+  ])
+    expect(screen.queryByText(k)).toBeNull()
+  fireEvent.press(screen.getByText('vault_intro_begin'))
+  expect(screen.queryByText('vault_pin_choose_title')).toBeNull()
+  fireEvent.press(screen.getByText('vault_intro_piv_ack'))
+  fireEvent.press(screen.getByText('vault_intro_begin'))
+  expect(screen.getByText('vault_pin_choose_title')).toBeTruthy()
+})
+
 test('the PIN page shows step 1 of 3 and no PUK fields', async () => {
   const { screen } = await beginEnroll()
   expect(screen.getByText('vault_setup_step:{"n":1,"total":4}')).toBeTruthy()

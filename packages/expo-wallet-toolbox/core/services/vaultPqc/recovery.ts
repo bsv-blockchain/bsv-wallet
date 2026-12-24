@@ -118,9 +118,18 @@ export async function findHighestGeneration(
   chain: AppChain
 ): Promise<number> {
   for (let g = 1; g <= MAX_GENERATIONS; g++) {
+    const markers: string[] = []
+    for (let i = 0; i < VAULT_PQC_RECOVERY_GAP; i++) {
+      markers.push(await deriveVaultPqcMarkerScript(w, admin, chain, g, i))
+    }
+    // One question for all of them where the lookup can ask it. Only a clear
+    // answer counts; otherwise each marker is asked for by itself.
+    const all = (await lookup.anyMarkerUsed?.(markers)) ?? 'unknown'
+    if (all === 'none') return g - 1
+    if (all === 'used') continue
     let used = false
     for (let i = 0; i < VAULT_PQC_RECOVERY_GAP && !used; i++) {
-      const history = await lookupMarker(lookup, await deriveVaultPqcMarkerScript(w, admin, chain, g, i))
+      const history = await lookupMarker(lookup, markers[i])
       if (history.status === 'unknown' && history.txids.length === 0) {
         throw new VaultError('lookup-unknown', 'Could not read the Post-quantum Vault markers', undefined, {
           reason: history.reason,
