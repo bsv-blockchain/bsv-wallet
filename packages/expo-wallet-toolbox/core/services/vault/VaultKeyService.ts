@@ -536,8 +536,10 @@ export async function enrollKey(args: {
       }
       // PIN/PUK and management credentials are global to the whole PIV
       // application, not slot 0x82. Native must cryptographically verify the
-      // factory F9 chain, authenticate the default management key, and reject
-      // every occupied user slot it can reliably inspect before mutation. The
+      // factory F9 chain, authenticate the default management key, and reject an
+      // occupied authentication slot (9A/9C/9D/9E) on a card that still has
+      // factory credentials: first-time setup would change them under that key.
+      // A card in use keeps its credentials, so its own keys there may stay. The
       // explicit dedicated-token acknowledgement still matters because a
       // genuine factory-attested token can contain unrelated user credentials.
       //

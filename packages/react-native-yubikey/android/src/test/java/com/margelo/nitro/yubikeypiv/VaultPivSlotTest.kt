@@ -67,6 +67,14 @@ class VaultPivSlotTest {
   }
 
   @Test
+  fun `only a card with factory credentials needs empty authentication slots`() {
+    assertEquals(true, VaultPivSlot.authenticationSlotsMustBeEmpty(pinDefault = true, managementKeyDefault = true))
+    assertEquals(true, VaultPivSlot.authenticationSlotsMustBeEmpty(pinDefault = true, managementKeyDefault = false))
+    assertEquals(true, VaultPivSlot.authenticationSlotsMustBeEmpty(pinDefault = false, managementKeyDefault = true))
+    assertEquals(false, VaultPivSlot.authenticationSlotsMustBeEmpty(pinDefault = false, managementKeyDefault = false))
+  }
+
+  @Test
   fun `attestation subject names the selected slot`() {
     assertEquals("YubiKey PIV Attestation 82", VaultPivSlot.subjectCn(0x82))
     assertEquals("YubiKey PIV Attestation 95", VaultPivSlot.subjectCn(0x95))

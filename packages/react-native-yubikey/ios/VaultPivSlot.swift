@@ -16,6 +16,14 @@ enum VaultPivSlot {
     slot >= minimum && slot <= maximum
   }
 
+  /// Whether the authentication slots (0x9A, 0x9C, 0x9D, 0x9E) must be empty.
+  /// First-time setup changes the PIN, PUK and management key, which would lock
+  /// the owner of a key there out of it. A card in use (its own PIN and its own
+  /// management key) keeps all three, so its keys there may stay.
+  static func authenticationSlotsMustBeEmpty(pinDefault: Bool, managementKeyDefault: Bool) -> Bool {
+    pinDefault || managementKeyDefault
+  }
+
   /// Nil → 0x82. Non-integers and out-of-range values throw `VAULT_ERR:slot-invalid`.
   static func resolve(_ slot: Double?) throws -> UInt {
     guard let slot else { return defaultSlot }

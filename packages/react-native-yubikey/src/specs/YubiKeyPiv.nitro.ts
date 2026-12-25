@@ -21,7 +21,8 @@ export interface YubiKeyPiv extends HybridObject<{ ios: 'swift'; android: 'kotli
    * the card still has the factory PIN, `managementKey` is `default` when it
    * still has the factory management key (native then authenticates it as
    * proof) and `custom` otherwise. Issues no VERIFY, so it spends no PIN retry.
-   * Authentication slots 0x9A/0x9C/0x9D/0x9E must be empty. Retired slots
+   * Authentication slots 0x9A/0x9C/0x9D/0x9E must be empty on a card with the
+   * factory PIN or management key; a card in use may hold keys there. Retired slots
    * 0x82–0x95 may be occupied; they are reported, not rejected. `slot` null
    * means "no explicit slot". When `slot` names an occupied retired slot,
    * `allowOccupiedVaultSlot` is the only exemption. Offline and non-mutating.

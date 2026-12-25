@@ -296,7 +296,8 @@ export class MockYubiKey implements VaultDriver, VaultOtpDriver {
     // Read from metadata, as native does: no VERIFY, no retry spent.
     const managementKey: 'default' | 'custom' = r.managementProtected ? 'custom' : 'default'
     const pinDefault = r.pin === DEFAULT_PIN
-    if (r.otherPivSlotOccupied) {
+    // a card in use keeps its own keys there: only first-time setup needs them empty
+    if (r.otherPivSlotOccupied && (pinDefault || managementKey === 'default')) {
       throw new VaultError('slot-occupied', 'The PIV application already contains a user key')
     }
     const occupiedRetiredSlots = [...r.slots.keys()].sort((a, b) => a - b)

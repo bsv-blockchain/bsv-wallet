@@ -16,6 +16,15 @@ internal object VaultPivSlot {
 
   fun isRetired(slot: Int): Boolean = slot in MIN..MAX
 
+  /**
+   * Whether the authentication slots (0x9A, 0x9C, 0x9D, 0x9E) must be empty.
+   * First-time setup changes the PIN, PUK and management key, which would lock
+   * the owner of a key there out of it. A card in use (its own PIN and its own
+   * management key) keeps all three, so its keys there may stay.
+   */
+  fun authenticationSlotsMustBeEmpty(pinDefault: Boolean, managementKeyDefault: Boolean): Boolean =
+    pinDefault || managementKeyDefault
+
   /** Null → [DEFAULT]. Non-integers and out-of-range values throw [Invalid] `slot-invalid`. */
   fun resolve(slot: Double?): Int {
     if (slot == null) return DEFAULT

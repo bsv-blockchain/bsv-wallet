@@ -258,7 +258,7 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
         // Verify the immutable factory F9 certificate against the bundled,
         // production-only Yubico trust graph before any global PIV credential
         // mutation. Then authenticate the stored or factory management key.
-        // Authentication slots must be empty. Retired slots are reported.
+        // On a card with factory credentials the authentication slots must be empty. Retired slots are reported.
         self.requireFactoryAttestation(session, expectedSerial, promise) { _ in
           // No VERIFY is issued: both reads are metadata queries that spend no
           // PIN retry. Only a factory management key is authenticated (as proof);
@@ -271,7 +271,11 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
                 return promise.reject(withError: Self.vaultError("wrong-key", "management key metadata unavailable"))
               }
               let survey: (String) -> Void = { source in
-                self.surveyUserSlots(session, index: 0, occupiedRetired: [], promise: promise) { occupied in
+                let includeAuth = VaultPivSlot.authenticationSlotsMustBeEmpty(
+                  pinDefault: pinDefault, managementKeyDefault: keyMeta.isDefault)
+                self.surveyUserSlots(
+                  session, includeAuth: includeAuth, index: 0, occupiedRetired: [], promise: promise
+                ) { occupied in
                   if let requested, occupied.contains(requested), !allowOccupiedVaultSlot {
                     promise.reject(withError: Self.vaultError(
                       "slot-occupied", "PIV slot 0x\(String(requested, radix: 16)) is occupied"))
@@ -956,17 +960,18 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
     }
   }
 
-  /// Walk retired slots, then authentication slots. Retired occupancy is collected.
+  /// Walk retired slots, then (`includeAuth`) authentication slots. Retired occupancy is collected.
   /// An occupied authentication slot rejects. Ambiguous reads count as occupied.
   private func surveyUserSlots(
     _ session: YKFPIVSession,
+    includeAuth: Bool,
     index: Int,
     occupiedRetired: [UInt],
     promise: Promise<String>,
     _ done: @escaping ([UInt]) -> Void
   ) {
     let retired = Array(UInt(0x82)...UInt(0x95))
-    let auth: [UInt] = [0x9a, 0x9c, 0x9d, 0x9e]
+    let auth: [UInt] = includeAuth ? [0x9a, 0x9c, 0x9d, 0x9e] : []
     let slots = retired + auth
     guard index < slots.count else {
       done(occupiedRetired)
@@ -986,10 +991,12 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
           return
         }
         self.surveyUserSlots(
-          session, index: index + 1, occupiedRetired: occupiedRetired + [rawSlot], promise: promise, done)
+          session, includeAuth: includeAuth, index: index + 1, occupiedRetired: occupiedRetired + [rawSlot],
+          promise: promise, done)
         return
       }
-      self.surveyUserSlots(session, index: index + 1, occupiedRetired: occupiedRetired, promise: promise, done)
+      self.surveyUserSlots(
+        session, includeAuth: includeAuth, index: index + 1, occupiedRetired: occupiedRetired, promise: promise, done)
     }
   }
 

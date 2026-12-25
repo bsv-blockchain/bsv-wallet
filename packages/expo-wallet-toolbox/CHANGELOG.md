@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.1
+
+Native change: `react-native-yubikey` (iOS and Android). Hosts rebuild.
+
+### Fixed
+
+- **A YubiKey in use can hold keys in `0x9A`, `0x9C`, `0x9D` or `0x9E` and still take a Vault key.** Enrollment refused such a card with `slot-occupied` ("The key slot is already in use."), even with free retired slots. It now writes to the next empty retired slot, and does not change the PIN, PUK, management key or any key on the card. A card with the factory PIN or the factory management key is still refused, because first-time setup would change those credentials under its keys.
+
 ## 2.1.0
 
 No native change: hosts do not rebuild.
