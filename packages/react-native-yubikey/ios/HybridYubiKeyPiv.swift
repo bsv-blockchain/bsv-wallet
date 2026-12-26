@@ -239,11 +239,11 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
   func preflightDedicatedPiv(
     expectedSerial: String,
     allowOccupiedVaultSlot: Bool,
-    slot: Variant_NullType_Double?
+    slot: Double
   ) throws -> Promise<String> {
     try Self.requireExpectedSerial(expectedSerial)
     let promise = Promise<String>()
-    let slotNumber = Self.slotNumber(slot)
+    let slotNumber = VaultPivSlot.fromBridge(slot)
     let requested: UInt?
     if slotNumber == nil {
       requested = nil
@@ -301,7 +301,7 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
 
   func generateVaultKey(
     expectedSerial: String,
-    slot: Variant_NullType_Double?,
+    slot: Double,
     replaceOccupied: Bool,
     pin: Variant_NullType_String?
   ) throws -> Promise<String> {
@@ -309,7 +309,7 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
     let pinValue = Self.nullableString(pin)
     if let pinValue { try Self.requirePivCode(pinValue, label: "PIN") }
     let promise = Promise<String>()
-    let slotNumber = Self.slotNumber(slot)
+    let slotNumber = VaultPivSlot.fromBridge(slot)
     if slotNumber != nil {
       do { _ = try VaultPivSlot.resolve(slotNumber) } catch {
         promise.reject(withError: error)
@@ -435,11 +435,11 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
   /// 0x82, which is not in this set.
   private static let certReadableSlots: Set<UInt> = [0x9a, 0x9c, 0x9d, 0x9e, 0xf9]
 
-  func readVaultPublicKey(expectedSerial: String, slot: Variant_NullType_Double?) throws -> Promise<String> {
+  func readVaultPublicKey(expectedSerial: String, slot: Double) throws -> Promise<String> {
     try Self.requireExpectedSerial(expectedSerial)
     let promise = Promise<String>()
     let rawSlot: UInt
-    do { rawSlot = try VaultPivSlot.resolve(Self.slotNumber(slot)) } catch {
+    do { rawSlot = try VaultPivSlot.resolve(VaultPivSlot.fromBridge(slot)) } catch {
       promise.reject(withError: error)
       return promise
     }
@@ -494,11 +494,11 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
   /// attestation slot, and transport ambiguity all prove nothing, and the sole
   /// caller is about to erase whatever is in this slot, so each of those
   /// reports occupied.
-  func isVaultSlotOccupied(expectedSerial: String, slot: Variant_NullType_Double?) throws -> Promise<String> {
+  func isVaultSlotOccupied(expectedSerial: String, slot: Double) throws -> Promise<String> {
     try Self.requireExpectedSerial(expectedSerial)
     let promise = Promise<String>()
     let rawSlot: UInt
-    do { rawSlot = try VaultPivSlot.resolve(Self.slotNumber(slot)) } catch {
+    do { rawSlot = try VaultPivSlot.resolve(VaultPivSlot.fromBridge(slot)) } catch {
       promise.reject(withError: error)
       return promise
     }
@@ -518,7 +518,7 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
     expectedSerial: String,
     pin: String,
     digest: String,
-    slot: Variant_NullType_Double?,
+    slot: Double,
     expectedPublicKey: Variant_NullType_String?
   ) throws -> Promise<String> {
     try Self.requireExpectedSerial(expectedSerial)
@@ -526,7 +526,7 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
     let promise = Promise<String>()
     let rawSlot: UInt
     let expectedKey = Self.nullableString(expectedPublicKey)
-    do { rawSlot = try VaultPivSlot.resolve(Self.slotNumber(slot)) } catch {
+    do { rawSlot = try VaultPivSlot.resolve(VaultPivSlot.fromBridge(slot)) } catch {
       promise.reject(withError: error)
       return promise
     }
@@ -1077,12 +1077,6 @@ final class HybridYubiKeyPiv: HybridYubiKeyPivSpec {
       }
       next()
     }
-  }
-
-  private static func slotNumber(_ slot: Variant_NullType_Double?) -> Double? {
-    guard let slot else { return nil }
-    if case .second(let value) = slot { return value }
-    return nil
   }
 
   private static func nullableString(_ value: Variant_NullType_String?) -> String? {

@@ -24,6 +24,12 @@ enum VaultPivSlot {
     pinDefault || managementKeyDefault
   }
 
+  /// The bridge sends 0 for "no slot given": Swift 6.4 misreads an optional number that C++ passes to it, and
+  /// every argument after it (generateVaultKey and signEcdsa crashed). So no optional number crosses the bridge.
+  static func fromBridge(_ slot: Double) -> Double? {
+    slot == 0 ? nil : slot
+  }
+
   /// Nil → 0x82. Non-integers and out-of-range values throw `VAULT_ERR:slot-invalid`.
   static func resolve(_ slot: Double?) throws -> UInt {
     guard let slot else { return defaultSlot }

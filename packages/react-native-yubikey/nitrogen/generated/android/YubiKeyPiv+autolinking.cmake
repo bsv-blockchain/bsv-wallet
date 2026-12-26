@@ -36,7 +36,6 @@ target_sources(
   ../nitrogen/generated/shared/c++/HybridYubiKeyPivSpec.cpp
   # Android-specific Nitrogen C++ sources
   ../nitrogen/generated/android/c++/JHybridYubiKeyPivSpec.cpp
-  ../nitrogen/generated/android/c++/JVariant_NullType_Double.cpp
   ../nitrogen/generated/android/c++/JVariant_NullType_String.cpp
 )
 

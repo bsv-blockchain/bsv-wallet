@@ -18,9 +18,8 @@
 #include <NitroModules/Null.hpp>
 #include <variant>
 #include <optional>
-#include "JVariant_NullType_Double.hpp"
-#include <NitroModules/JNull.hpp>
 #include "JVariant_NullType_String.hpp"
+#include <NitroModules/JNull.hpp>
 
 namespace margelo::nitro::yubikeypiv {
 
@@ -140,9 +139,9 @@ namespace margelo::nitro::yubikeypiv {
       return __promise;
     }();
   }
-  std::shared_ptr<Promise<std::string>> JHybridYubiKeyPivSpec::preflightDedicatedPiv(const std::string& expectedSerial, bool allowOccupiedVaultSlot, const std::optional<std::variant<nitro::NullType, double>>& slot) {
-    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JString> /* expectedSerial */, jboolean /* allowOccupiedVaultSlot */, jni::alias_ref<JVariant_NullType_Double> /* slot */)>("preflightDedicatedPiv");
-    auto __result = method(_javaPart, jni::make_jstring(expectedSerial), allowOccupiedVaultSlot, slot.has_value() ? JVariant_NullType_Double::fromCpp(slot.value()) : nullptr);
+  std::shared_ptr<Promise<std::string>> JHybridYubiKeyPivSpec::preflightDedicatedPiv(const std::string& expectedSerial, bool allowOccupiedVaultSlot, double slot) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JString> /* expectedSerial */, jboolean /* allowOccupiedVaultSlot */, double /* slot */)>("preflightDedicatedPiv");
+    auto __result = method(_javaPart, jni::make_jstring(expectedSerial), allowOccupiedVaultSlot, slot);
     return [&]() {
       auto __promise = Promise<std::string>::create();
       __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& __boxedResult) {
@@ -156,9 +155,9 @@ namespace margelo::nitro::yubikeypiv {
       return __promise;
     }();
   }
-  std::shared_ptr<Promise<std::string>> JHybridYubiKeyPivSpec::generateVaultKey(const std::string& expectedSerial, const std::optional<std::variant<nitro::NullType, double>>& slot, bool replaceOccupied, const std::optional<std::variant<nitro::NullType, std::string>>& pin) {
-    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JString> /* expectedSerial */, jni::alias_ref<JVariant_NullType_Double> /* slot */, jboolean /* replaceOccupied */, jni::alias_ref<JVariant_NullType_String> /* pin */)>("generateVaultKey");
-    auto __result = method(_javaPart, jni::make_jstring(expectedSerial), slot.has_value() ? JVariant_NullType_Double::fromCpp(slot.value()) : nullptr, replaceOccupied, pin.has_value() ? JVariant_NullType_String::fromCpp(pin.value()) : nullptr);
+  std::shared_ptr<Promise<std::string>> JHybridYubiKeyPivSpec::generateVaultKey(const std::string& expectedSerial, double slot, bool replaceOccupied, const std::optional<std::variant<nitro::NullType, std::string>>& pin) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JString> /* expectedSerial */, double /* slot */, jboolean /* replaceOccupied */, jni::alias_ref<JVariant_NullType_String> /* pin */)>("generateVaultKey");
+    auto __result = method(_javaPart, jni::make_jstring(expectedSerial), slot, replaceOccupied, pin.has_value() ? JVariant_NullType_String::fromCpp(pin.value()) : nullptr);
     return [&]() {
       auto __promise = Promise<std::string>::create();
       __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& __boxedResult) {
@@ -188,9 +187,9 @@ namespace margelo::nitro::yubikeypiv {
       return __promise;
     }();
   }
-  std::shared_ptr<Promise<std::string>> JHybridYubiKeyPivSpec::readVaultPublicKey(const std::string& expectedSerial, const std::optional<std::variant<nitro::NullType, double>>& slot) {
-    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JString> /* expectedSerial */, jni::alias_ref<JVariant_NullType_Double> /* slot */)>("readVaultPublicKey");
-    auto __result = method(_javaPart, jni::make_jstring(expectedSerial), slot.has_value() ? JVariant_NullType_Double::fromCpp(slot.value()) : nullptr);
+  std::shared_ptr<Promise<std::string>> JHybridYubiKeyPivSpec::readVaultPublicKey(const std::string& expectedSerial, double slot) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JString> /* expectedSerial */, double /* slot */)>("readVaultPublicKey");
+    auto __result = method(_javaPart, jni::make_jstring(expectedSerial), slot);
     return [&]() {
       auto __promise = Promise<std::string>::create();
       __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& __boxedResult) {
@@ -204,9 +203,9 @@ namespace margelo::nitro::yubikeypiv {
       return __promise;
     }();
   }
-  std::shared_ptr<Promise<std::string>> JHybridYubiKeyPivSpec::isVaultSlotOccupied(const std::string& expectedSerial, const std::optional<std::variant<nitro::NullType, double>>& slot) {
-    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JString> /* expectedSerial */, jni::alias_ref<JVariant_NullType_Double> /* slot */)>("isVaultSlotOccupied");
-    auto __result = method(_javaPart, jni::make_jstring(expectedSerial), slot.has_value() ? JVariant_NullType_Double::fromCpp(slot.value()) : nullptr);
+  std::shared_ptr<Promise<std::string>> JHybridYubiKeyPivSpec::isVaultSlotOccupied(const std::string& expectedSerial, double slot) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JString> /* expectedSerial */, double /* slot */)>("isVaultSlotOccupied");
+    auto __result = method(_javaPart, jni::make_jstring(expectedSerial), slot);
     return [&]() {
       auto __promise = Promise<std::string>::create();
       __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& __boxedResult) {
@@ -220,9 +219,9 @@ namespace margelo::nitro::yubikeypiv {
       return __promise;
     }();
   }
-  std::shared_ptr<Promise<std::string>> JHybridYubiKeyPivSpec::signEcdsa(const std::string& expectedSerial, const std::string& pin, const std::string& digest, const std::optional<std::variant<nitro::NullType, double>>& slot, const std::optional<std::variant<nitro::NullType, std::string>>& expectedPublicKey) {
-    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JString> /* expectedSerial */, jni::alias_ref<jni::JString> /* pin */, jni::alias_ref<jni::JString> /* digest */, jni::alias_ref<JVariant_NullType_Double> /* slot */, jni::alias_ref<JVariant_NullType_String> /* expectedPublicKey */)>("signEcdsa");
-    auto __result = method(_javaPart, jni::make_jstring(expectedSerial), jni::make_jstring(pin), jni::make_jstring(digest), slot.has_value() ? JVariant_NullType_Double::fromCpp(slot.value()) : nullptr, expectedPublicKey.has_value() ? JVariant_NullType_String::fromCpp(expectedPublicKey.value()) : nullptr);
+  std::shared_ptr<Promise<std::string>> JHybridYubiKeyPivSpec::signEcdsa(const std::string& expectedSerial, const std::string& pin, const std::string& digest, double slot, const std::optional<std::variant<nitro::NullType, std::string>>& expectedPublicKey) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JString> /* expectedSerial */, jni::alias_ref<jni::JString> /* pin */, jni::alias_ref<jni::JString> /* digest */, double /* slot */, jni::alias_ref<JVariant_NullType_String> /* expectedPublicKey */)>("signEcdsa");
+    auto __result = method(_javaPart, jni::make_jstring(expectedSerial), jni::make_jstring(pin), jni::make_jstring(digest), slot, expectedPublicKey.has_value() ? JVariant_NullType_String::fromCpp(expectedPublicKey.value()) : nullptr);
     return [&]() {
       auto __promise = Promise<std::string>::create();
       __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& __boxedResult) {

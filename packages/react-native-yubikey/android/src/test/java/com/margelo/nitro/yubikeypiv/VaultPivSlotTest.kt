@@ -12,6 +12,12 @@ class VaultPivSlotTest {
   }
 
   @Test
+  fun `the bridge's 0 means no slot given`() {
+    assertEquals(null, VaultPivSlot.fromBridge(0.0))
+    assertEquals(0x83.toDouble(), VaultPivSlot.fromBridge(0x83.toDouble()))
+  }
+
+  @Test
   fun `retired range is accepted`() {
     assertEquals(0x82, VaultPivSlot.resolve(0x82.toDouble()))
     assertEquals(0x83, VaultPivSlot.resolve(0x83.toDouble()))

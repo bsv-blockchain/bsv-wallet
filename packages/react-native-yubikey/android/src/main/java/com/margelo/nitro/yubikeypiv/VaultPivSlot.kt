@@ -25,6 +25,9 @@ internal object VaultPivSlot {
   fun authenticationSlotsMustBeEmpty(pinDefault: Boolean, managementKeyDefault: Boolean): Boolean =
     pinDefault || managementKeyDefault
 
+  /** The bridge sends 0 for "no slot given": an optional number breaks the iOS bridge (see VaultPivSlot.swift). */
+  fun fromBridge(slot: Double): Double? = if (slot == 0.0) null else slot
+
   /** Null → [DEFAULT]. Non-integers and out-of-range values throw [Invalid] `slot-invalid`. */
   fun resolve(slot: Double?): Int {
     if (slot == null) return DEFAULT

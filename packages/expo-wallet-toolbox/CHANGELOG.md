@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.2
+
+Native change: `react-native-yubikey` (iOS and Android). Hosts rebuild, and a host with its own copy of the module syncs it, `nitrogen/generated` included. The toolbox and the module go together: 2.1.2 needs the new module.
+
+### Fixed
+
+- **iPhone: ECDSA Vault setup crashed at the first key, and a signature with a Vault key could crash too.** The optional `slot` went over the Nitro bridge as `number | null`. Built with Swift 6.4 (Xcode 27.3), the Swift side misreads that value and every argument after it, so `generateVaultKey` and `signEcdsa` read the PIN and the public key from a wrong address. This affects 2.0.0 to 2.1.1 on iOS. The native methods now take a plain number, and 0 means "no slot given". The `VaultDriver` API does not change.
+
 ## 2.1.1
 
 Native change: `react-native-yubikey` (iOS and Android). Hosts rebuild.
