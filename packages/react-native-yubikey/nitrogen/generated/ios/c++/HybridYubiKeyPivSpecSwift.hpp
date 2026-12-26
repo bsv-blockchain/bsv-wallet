@@ -135,16 +135,16 @@ namespace margelo::nitro::yubikeypiv {
       auto __value = std::move(__result.value());
       return __value;
     }
-    inline std::shared_ptr<Promise<std::string>> preflightDedicatedPiv(const std::string& expectedSerial, bool allowOccupiedVaultSlot, const std::optional<std::variant<nitro::NullType, double>>& slot) override {
-      auto __result = _swiftPart.preflightDedicatedPiv(expectedSerial, std::forward<decltype(allowOccupiedVaultSlot)>(allowOccupiedVaultSlot), slot);
+    inline std::shared_ptr<Promise<std::string>> preflightDedicatedPiv(const std::string& expectedSerial, bool allowOccupiedVaultSlot, double slot) override {
+      auto __result = _swiftPart.preflightDedicatedPiv(expectedSerial, std::forward<decltype(allowOccupiedVaultSlot)>(allowOccupiedVaultSlot), std::forward<decltype(slot)>(slot));
       if (__result.hasError()) [[unlikely]] {
         std::rethrow_exception(__result.error());
       }
       auto __value = std::move(__result.value());
       return __value;
     }
-    inline std::shared_ptr<Promise<std::string>> generateVaultKey(const std::string& expectedSerial, const std::optional<std::variant<nitro::NullType, double>>& slot, bool replaceOccupied, const std::optional<std::variant<nitro::NullType, std::string>>& pin) override {
-      auto __result = _swiftPart.generateVaultKey(expectedSerial, slot, std::forward<decltype(replaceOccupied)>(replaceOccupied), pin);
+    inline std::shared_ptr<Promise<std::string>> generateVaultKey(const std::string& expectedSerial, double slot, bool replaceOccupied, const std::optional<std::variant<nitro::NullType, std::string>>& pin) override {
+      auto __result = _swiftPart.generateVaultKey(expectedSerial, std::forward<decltype(slot)>(slot), std::forward<decltype(replaceOccupied)>(replaceOccupied), pin);
       if (__result.hasError()) [[unlikely]] {
         std::rethrow_exception(__result.error());
       }
@@ -159,24 +159,24 @@ namespace margelo::nitro::yubikeypiv {
       auto __value = std::move(__result.value());
       return __value;
     }
-    inline std::shared_ptr<Promise<std::string>> readVaultPublicKey(const std::string& expectedSerial, const std::optional<std::variant<nitro::NullType, double>>& slot) override {
-      auto __result = _swiftPart.readVaultPublicKey(expectedSerial, slot);
+    inline std::shared_ptr<Promise<std::string>> readVaultPublicKey(const std::string& expectedSerial, double slot) override {
+      auto __result = _swiftPart.readVaultPublicKey(expectedSerial, std::forward<decltype(slot)>(slot));
       if (__result.hasError()) [[unlikely]] {
         std::rethrow_exception(__result.error());
       }
       auto __value = std::move(__result.value());
       return __value;
     }
-    inline std::shared_ptr<Promise<std::string>> isVaultSlotOccupied(const std::string& expectedSerial, const std::optional<std::variant<nitro::NullType, double>>& slot) override {
-      auto __result = _swiftPart.isVaultSlotOccupied(expectedSerial, slot);
+    inline std::shared_ptr<Promise<std::string>> isVaultSlotOccupied(const std::string& expectedSerial, double slot) override {
+      auto __result = _swiftPart.isVaultSlotOccupied(expectedSerial, std::forward<decltype(slot)>(slot));
       if (__result.hasError()) [[unlikely]] {
         std::rethrow_exception(__result.error());
       }
       auto __value = std::move(__result.value());
       return __value;
     }
-    inline std::shared_ptr<Promise<std::string>> signEcdsa(const std::string& expectedSerial, const std::string& pin, const std::string& digest, const std::optional<std::variant<nitro::NullType, double>>& slot, const std::optional<std::variant<nitro::NullType, std::string>>& expectedPublicKey) override {
-      auto __result = _swiftPart.signEcdsa(expectedSerial, pin, digest, slot, expectedPublicKey);
+    inline std::shared_ptr<Promise<std::string>> signEcdsa(const std::string& expectedSerial, const std::string& pin, const std::string& digest, double slot, const std::optional<std::variant<nitro::NullType, std::string>>& expectedPublicKey) override {
+      auto __result = _swiftPart.signEcdsa(expectedSerial, pin, digest, std::forward<decltype(slot)>(slot), expectedPublicKey);
       if (__result.hasError()) [[unlikely]] {
         std::rethrow_exception(__result.error());
       }

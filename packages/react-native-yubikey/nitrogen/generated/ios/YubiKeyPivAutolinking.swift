@@ -19,4 +19,8 @@ public final class YubiKeyPivAutolinking {
       return __cxxWrapped.getCxxPart()
     }()
   }
+  
+  public static func isYubiKeyPivRecyclable() -> Bool {
+    return HybridYubiKeyPiv.self is any RecyclableView.Type
+  }
 }

@@ -341,9 +341,9 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
   override fun preflightDedicatedPiv(
     expectedSerial: String,
     allowOccupiedVaultSlot: Boolean,
-    slot: Variant_NullType_Double?
+    slot: Double
   ): Promise<String> {
-    val slotNumber = slot?.asSecondOrNull()
+    val slotNumber = VaultPivSlot.fromBridge(slot)
     val promise = Promise<String>()
     if (!serialCode.matches(expectedSerial)) {
       promise.reject(vaultError("template-invalid", "invalid expected YubiKey serial"))
@@ -410,11 +410,11 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
 
   override fun generateVaultKey(
     expectedSerial: String,
-    slot: Variant_NullType_Double?,
+    slot: Double,
     replaceOccupied: Boolean,
     pin: Variant_NullType_String?
   ): Promise<String> {
-    val slotNumber = slot?.asSecondOrNull()
+    val slotNumber = VaultPivSlot.fromBridge(slot)
     val pinValue = pin?.asSecondOrNull()
     val promise = Promise<String>()
     if (!serialCode.matches(expectedSerial)) {
@@ -531,8 +531,8 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
     return promise
   }
 
-  override fun readVaultPublicKey(expectedSerial: String, slot: Variant_NullType_Double?): Promise<String> {
-    val slotNumber = slot?.asSecondOrNull()
+  override fun readVaultPublicKey(expectedSerial: String, slot: Double): Promise<String> {
+    val slotNumber = VaultPivSlot.fromBridge(slot)
     val promise = Promise<String>()
     if (!serialCode.matches(expectedSerial)) {
       promise.reject(vaultError("template-invalid", "invalid expected YubiKey serial"))
@@ -572,8 +572,8 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
    * failure still rejects — the caller is about to erase this slot, so nothing
    * short of the card saying "no key here" may report one absent.
    */
-  override fun isVaultSlotOccupied(expectedSerial: String, slot: Variant_NullType_Double?): Promise<String> {
-    val slotNumber = slot?.asSecondOrNull()
+  override fun isVaultSlotOccupied(expectedSerial: String, slot: Double): Promise<String> {
+    val slotNumber = VaultPivSlot.fromBridge(slot)
     val promise = Promise<String>()
     if (!serialCode.matches(expectedSerial)) {
       promise.reject(vaultError("template-invalid", "invalid expected YubiKey serial"))
@@ -596,10 +596,10 @@ class HybridYubiKeyPiv : HybridYubiKeyPivSpec() {
     expectedSerial: String,
     pin: String,
     digest: String,
-    slot: Variant_NullType_Double?,
+    slot: Double,
     expectedPublicKey: Variant_NullType_String?
   ): Promise<String> {
-    val slotNumber = slot?.asSecondOrNull()
+    val slotNumber = VaultPivSlot.fromBridge(slot)
     val expectedKey = expectedPublicKey?.asSecondOrNull()
     val promise = Promise<String>()
     if (!serialCode.matches(expectedSerial)) {

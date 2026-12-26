@@ -10,6 +10,7 @@ package com.margelo.nitro.yubikeypiv
 import androidx.annotation.Keep
 import com.facebook.jni.HybridData
 import com.facebook.proguard.annotations.DoNotStrip
+import dalvik.annotation.optimization.FastNative
 
 
 /**
@@ -58,6 +59,7 @@ class Func_void_std__string_std__string_std__string_cxx: Func_void_std__string_s
   override fun invoke(eventType: String, serial: String, transport: String): Unit
     = invoke_cxx(eventType,serial,transport)
 
+  @FastNative
   private external fun invoke_cxx(eventType: String, serial: String, transport: String): Unit
 }
 

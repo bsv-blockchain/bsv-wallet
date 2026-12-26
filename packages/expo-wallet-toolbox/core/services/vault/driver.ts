@@ -163,22 +163,17 @@ interface NativeYubiKeyPiv {
   verifyPin(expectedSerial: string, pin: string): Promise<string>
   changePin(expectedSerial: string, oldPin: string, newPin: string): Promise<string>
   changePuk(expectedSerial: string, oldPuk: string, newPuk: string): Promise<string>
-  preflightDedicatedPiv(expectedSerial: string, allowOccupiedVaultSlot: boolean, slot: number | null): Promise<string>
-  generateVaultKey(
-    expectedSerial: string,
-    slot: number | null,
-    replaceOccupied: boolean,
-    pin: string | null
-  ): Promise<string>
+  preflightDedicatedPiv(expectedSerial: string, allowOccupiedVaultSlot: boolean, slot: number): Promise<string>
+  generateVaultKey(expectedSerial: string, slot: number, replaceOccupied: boolean, pin: string | null): Promise<string>
   protectManagementKey(expectedSerial: string, pin: string): Promise<string>
   resetPivApplication(expectedSerial: string): Promise<string>
-  readVaultPublicKey(expectedSerial: string, slot: number | null): Promise<string>
-  isVaultSlotOccupied(expectedSerial: string, slot: number | null): Promise<string>
+  readVaultPublicKey(expectedSerial: string, slot: number): Promise<string>
+  isVaultSlotOccupied(expectedSerial: string, slot: number): Promise<string>
   signEcdsa(
     expectedSerial: string,
     pin: string,
     digest: string,
-    slot: number | null,
+    slot: number,
     expectedPublicKey: string | null
   ): Promise<string>
   otpSlotState?(expectedSerial: string): Promise<string>
@@ -187,6 +182,9 @@ interface NativeYubiKeyPiv {
   endOtpEnrollment?(): void
   otpChallenge?(expectedSerial: string, challenge: string): Promise<string>
 }
+
+/** The native module takes 0 for "no slot given": an optional number breaks the iOS bridge. A caller's own 0 is refused. */
+const nativeSlot = (slot?: number | null) => (slot == null ? 0 : resolveVaultSlot(slot))
 
 let injectedMock: VaultDriver | null = null
 let nativeCache: (VaultDriver & Partial<VaultOtpDriver>) | null | undefined
@@ -286,7 +284,7 @@ function adaptNative(native: NativeYubiKeyPiv): VaultDriver & Partial<VaultOtpDr
     changePuk: (serial, o, n) => parse(native.changePuk(serial, o, n)),
     preflightDedicatedPiv: async (serial, allowOccupiedVaultSlot = false, slot) => {
       const r = await parse<Awaited<ReturnType<VaultDriver['preflightDedicatedPiv']>>>(
-        native.preflightDedicatedPiv(serial, allowOccupiedVaultSlot, slot ?? null)
+        native.preflightDedicatedPiv(serial, allowOccupiedVaultSlot, nativeSlot(slot))
       )
       // Fail closed on an older native build: without both answers the
       // service cannot tell a new card from one in use without a PIN VERIFY.
@@ -305,25 +303,25 @@ function adaptNative(native: NativeYubiKeyPiv): VaultDriver & Partial<VaultOtpDr
         publicKey: string
         manufacturerAttestation: 'verified'
         slot?: number
-      }>(native.generateVaultKey(serial, slot ?? null, replaceOccupied, pin ?? null))
+      }>(native.generateVaultKey(serial, nativeSlot(slot), replaceOccupied, pin ?? null))
       const chosen = typeof generated.slot === 'number' ? generated.slot : resolveVaultSlot(slot)
       return { ...generated, slot: chosen }
     },
     protectManagementKey: (serial, pin) => parse(native.protectManagementKey(serial, pin)),
     resetPivApplication: serial => parse(native.resetPivApplication(serial)),
     readVaultPublicKey: async (serial, slot) => {
-      const r = await parse<{ publicKey: string | null }>(native.readVaultPublicKey(serial, slot ?? null))
+      const r = await parse<{ publicKey: string | null }>(native.readVaultPublicKey(serial, nativeSlot(slot)))
       return r.publicKey ? { publicKey: r.publicKey } : null
     },
     // No `?? true` fallback: a native module too old to implement this would
     // report every slot empty, which is the answer that authorizes an erase.
     isVaultSlotOccupied: (serial, slot) =>
-      parse<{ occupied: boolean }>(native.isVaultSlotOccupied(serial, slot ?? null)),
+      parse<{ occupied: boolean }>(native.isVaultSlotOccupied(serial, nativeSlot(slot))),
     signEcdsa: async (serial, pin, digest, slot, expectedPublicKey) => {
       // Both native modules read an empty string as "no check". Only null or
       // undefined may skip the point check; '' is a caller bug.
       if (expectedPublicKey === '') throw new VaultError('template-invalid', 'Empty expected public key')
-      return parse(native.signEcdsa(serial, pin, digest, slot ?? null, expectedPublicKey ?? null))
+      return parse(native.signEcdsa(serial, pin, digest, nativeSlot(slot), expectedPublicKey ?? null))
     },
     ...adaptOtp(native)
   }
