@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.2.1
+
+No native change: hosts do not rebuild.
+
+### Fixed
+
+- **`checkChain: false` in `VaultPqcSetupOptions` skips the look on chain for every key,** also for one with `overwriteSlot2`. In 2.2.0 such a key made the look mandatory, although it sees the vaults of this wallet only and a new wallet has none. When `checkChain` is not given, setup still looks for a key with `overwriteSlot2`. The check at the first deposit does not change.
+
+### Changed
+
+- **ECDSA Vault setup asks "Is this YubiKey new?" on its own, before the PIN.** The two buttons looked like actions, not a choice, and they pushed Continue under the keyboard. After the choice, one line with "Change" shows it above the PIN. Back from the PIN page goes to the question.
+
 ## 2.2.0
 
 No native change: hosts do not rebuild.

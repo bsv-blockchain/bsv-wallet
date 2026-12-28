@@ -59,9 +59,11 @@ export interface VaultPqcSetupOptions {
   acknowledgeFundsLoss?: boolean
   /**
    * Look on chain for an earlier Post-quantum Vault of this wallet before the
-   * first tap. Without it, setup asks the chain nothing for keys whose OTP
-   * slot 2 is empty: such a key holds no Post-quantum secret, so nothing can be
-   * lost. Setup always looks when a key's slot 2 is to be replaced.
+   * first tap. `false` means that the owner chose to go on without the look,
+   * also when a key's slot 2 is to be replaced. When it is not given, setup
+   * looks only for such a key: an empty slot 2 holds no Post-quantum secret, so
+   * nothing can be lost. The look sees the vaults of this wallet only, so for a
+   * replaced slot the host's own warning must name other wallets and phones.
    */
   checkChain?: boolean
   /** Lookup retries of the funds check, as for scanVaultPqc. */
@@ -151,9 +153,10 @@ export async function setupVaultPqc(
   const lookup = getVaultChainLookup(token.chain)
   // Every Post-quantum key has a configured slot 2, and the first tap of a key
   // refuses one without `overwriteSlot2` before any write. So without that flag
-  // no earlier secret can be erased, and the check waits for the first deposit
+  // no earlier secret can be erased. With it, the owner agreed to the loss, and
+  // an explicit `checkChain: false` is respected. The first deposit still checks
   // (vaultPqcGenerationToMoveTo), which moves the Vault if generation 1 is taken.
-  const lookFirst = opts?.checkChain === true || keys.some(k => k.overwriteSlot2)
+  const lookFirst = opts?.checkChain ?? keys.some(k => k.overwriteSlot2)
   const previous = lookFirst ? await findHighestGeneration(w, admin, lookup, token.chain) : 0
   vaultPqcStore.assertScope(token)
   // A phone restored from the recovery phrase has no meta, so nothing above
