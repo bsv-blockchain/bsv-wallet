@@ -1,0 +1,174 @@
+/**
+ * The payment requests of this wallet, and the requests it paid. Kept on the
+ * phone in the device store, one document for each vault.
+ *
+ * A request is stored before it is signed. Its key index is used from that
+ * moment: `floor` never goes down, and no other output takes the index. No
+ * secret is stored; a changed record is found when a payment arrives, because
+ * the wallet rebuilds its lock.
+ */
+import type { KVStorage } from '../../localpay/pending'
+import { VaultPayError } from './errors'
+
+export interface IssuedVaultRequest {
+  kind: 'r1c' | 'pqc'
+  /** Key index: the salt index (r1c) or the pool index (pqc). */
+  index: number
+  nonce: string
+  satoshis: number
+  /** Unix seconds. */
+  expiry: number
+  /** Milliseconds. */
+  createdAt: number
+  /** The signed text's terms (vaultRequestPayload). */
+  payload: string
+  /** The record for the vault basket. */
+  customInstructions: string
+  /** The marker script, hex: how the chain shows that the request was paid. */
+  marker: string
+  /** The request to show (vaultPayText); absent until it is signed. */
+  text?: string
+  /** `arrived`: a transaction that pays it is known, but not in the vault yet. */
+  state: 'open' | 'arrived' | 'received'
+  txid?: string
+}
+
+interface IssuedDocument {
+  v: 1
+  floor: number
+  requests: IssuedVaultRequest[]
+}
+
+export interface PaidVaultRequest {
+  nonce: string
+  /** Unix seconds. */
+  expiry: number
+  satoshis: number
+  recipient: string
+  /** Milliseconds. */
+  at: number
+  /** Absent when the app stopped between the signature and the broadcast. */
+  txid?: string
+  /** The compact transaction as text, to hand over again. */
+  text?: string
+}
+
+interface PaidDocument {
+  v: 1
+  paid: PaidVaultRequest[]
+}
+
+/** Loaded on first use: the vault modules import this file, and hosts and tests
+ * without AsyncStorage must still be able to load them. */
+let injected: KVStorage | undefined
+export function setVaultPayStorage(storage: KVStorage | undefined): void {
+  injected = storage
+}
+function kv(): KVStorage {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return injected ?? (require('../../directpay/deviceStore') as { deviceKVStorage: KVStorage }).deviceKVStorage
+}
+
+/** Paid requests kept with their transaction text; older ones keep the nonce. */
+const KEEP_TEXTS = 20
+
+const issuedKey = (storageKey: string): string => `vault_requests_v1.${storageKey}`
+const paidKey = (chain: string, identityKey: string): string => `vault_paid_v1.${chain}.${identityKey}`
+
+let tail: Promise<unknown> = Promise.resolve()
+function enqueue<T>(work: () => Promise<T>): Promise<T> {
+  const run = tail.then(work, work)
+  tail = run.catch(() => undefined)
+  return run
+}
+
+async function read<T extends { v: 1 }>(key: string, empty: T): Promise<T> {
+  const raw = await kv().getKeyValue(key)
+  if (!raw) return empty
+  const parsed = JSON.parse(raw) as T
+  // Never read as empty: an empty document would hand a used index out again.
+  if (parsed?.v !== 1) throw new VaultPayError('message-invalid', 'The stored payment requests are unreadable')
+  return parsed
+}
+
+const readIssued = (storageKey: string): Promise<IssuedDocument> =>
+  read<IssuedDocument>(issuedKey(storageKey), { v: 1, floor: 0, requests: [] })
+
+/** The highest index any request took; 0 with none (pool index 0 is not affected by it). */
+export async function issuedIndexFloor(storageKey: string): Promise<number> {
+  return (await readIssued(storageKey)).floor
+}
+
+export async function listIssued(storageKey: string): Promise<IssuedVaultRequest[]> {
+  return (await readIssued(storageKey)).requests
+}
+
+/** Unpaid requests on the indexes directly below `nextIndex`. A recovery scan
+ * stops after a run of unused indexes, so this run has to stay short. */
+export async function unpaidRunBelow(storageKey: string, nextIndex: number): Promise<number> {
+  const unpaid = new Set((await listIssued(storageKey)).filter(r => r.state === 'open').map(r => r.index))
+  let run = 0
+  while (unpaid.has(nextIndex - 1 - run)) run++
+  return run
+}
+
+export async function addIssued(storageKey: string, request: IssuedVaultRequest): Promise<void> {
+  await enqueue(async () => {
+    const doc = await readIssued(storageKey)
+    if (doc.requests.some(r => r.index === request.index && r.kind === request.kind)) {
+      throw new VaultPayError('message-invalid', `Vault key index ${request.index} is already in a request`)
+    }
+    doc.floor = Math.max(doc.floor, request.index)
+    doc.requests.push(request)
+    await kv().setKeyValue(issuedKey(storageKey), JSON.stringify(doc))
+  })
+}
+
+export async function updateIssued(
+  storageKey: string,
+  nonce: string,
+  change: Partial<Pick<IssuedVaultRequest, 'text' | 'state' | 'txid'>>
+): Promise<void> {
+  await enqueue(async () => {
+    const doc = await readIssued(storageKey)
+    doc.requests = doc.requests.map(r => (r.nonce === nonce ? { ...r, ...change } : r))
+    await kv().setKeyValue(issuedKey(storageKey), JSON.stringify(doc))
+  })
+}
+
+export async function listPaid(chain: string, identityKey: string): Promise<PaidVaultRequest[]> {
+  return (await read<PaidDocument>(paidKey(chain, identityKey), { v: 1, paid: [] })).paid
+}
+
+/** Stores a payment before its signature. Refuses a nonce that is there already. */
+export async function addPaid(chain: string, identityKey: string, paid: PaidVaultRequest): Promise<void> {
+  await enqueue(async () => {
+    const list = await listPaid(chain, identityKey)
+    if (list.some(p => p.nonce === paid.nonce)) {
+      throw new VaultPayError('already-paid', 'This wallet already paid this request')
+    }
+    await writePaid(chain, identityKey, [...list, paid])
+  })
+}
+
+export async function updatePaid(
+  chain: string,
+  identityKey: string,
+  nonce: string,
+  change: Pick<PaidVaultRequest, 'txid' | 'text'>
+): Promise<void> {
+  await enqueue(async () => {
+    const list = await listPaid(chain, identityKey)
+    await writePaid(
+      chain,
+      identityKey,
+      list.map(p => (p.nonce === nonce ? { ...p, ...change } : p))
+    )
+  })
+}
+
+async function writePaid(chain: string, identityKey: string, paid: PaidVaultRequest[]): Promise<void> {
+  const keepFrom = paid.length - KEEP_TEXTS
+  const trimmed = paid.map((p, i) => (i >= keepFrom ? p : { ...p, text: undefined }))
+  await kv().setKeyValue(paidKey(chain, identityKey), JSON.stringify({ v: 1, paid: trimmed }))
+}

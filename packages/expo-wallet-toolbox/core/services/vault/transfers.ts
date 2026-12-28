@@ -78,6 +78,8 @@ import { planLockKeys, type LockKeyPlan } from './lockKeys'
 import { forgetSerialsNoLongerEnrolledForIdentity } from './enrolledSerialRegistry'
 import { getVaultChainLookup, lookupMarker, noteSaltFloor, saltFloorFor, type VaultChainLookup } from './markerLookup'
 import { VAULT_PQC_ACTION_LABEL } from './pqcLabel'
+import { issuedIndexFloor } from '../vaultPay/issued'
+import { planVaultPayment, VAULT_PAYMENT_LABEL, type VaultPaymentOutputs } from '../vaultPay/plan'
 
 export const VAULT_BASKET = 'admin vault'
 /** Wallet HMAC domain used only for Vault output salts. */
@@ -260,10 +262,16 @@ export interface VaultTransferOptions {
   /** Re-lock or remainder: serial of the staged key to commit into the new
    * lock. Must equal `meta.staged.serial`. */
   activateStagedKey?: string
+  /** Withdrawals only: pay another vault (vaultPay/send.ts). These outputs come
+   * first in the transaction, exactly as given. The amount of the withdrawal
+   * is ignored: it is their sum, and the fee comes out of the vault. */
+  payment?: VaultPaymentOutputs
 }
 
 export interface VaultSpendResult {
   txid: string
+  /** The signed transaction (Atomic BEEF). Only for a spend with `payment`. */
+  tx?: number[]
   /**
    * Vault outputs the chosen key COULD open but which were left untouched by
    * the input cap (VAULT_MAX_INPUTS). Non-zero means the withdrawal was
@@ -2222,7 +2230,7 @@ export async function disableVaultWhenSafe(
  * transaction's outputs array, in this order, so validateDepositPlan /
  * validateSignableVaultPlan can pin them byte-exact.
  */
-interface VaultOutputSpec {
+export interface VaultOutputSpec {
   satoshis: number
   lockingScript: string
   outputDescription: string
@@ -2359,6 +2367,9 @@ async function newVaultOutput(
   requireLockableKeyCount(meta.keys.length)
   const { chain } = scopeToken
   const pubkeys = meta.keys.map(k => k.pubkey)
+  // An index in a payment request is used although the chain does not show it
+  // until the sender pays. The record is on the phone, so it survives a restart.
+  noteSaltFloor(scopeToken.storageKey, await issuedIndexFloor(scopeToken.storageKey))
   // The chain, not only local history, decides which salt index is free. This
   // runs before requireVaultOutputKeyPossession, so a refusal costs no tap.
   const keyIndex = await allocateSaltIndex({
@@ -2610,6 +2621,134 @@ function validateDepositPlan(tx: Transaction, expected: VaultOutputPlan): void {
 // ── deposit ─────────────────────────────────────────────────────────────
 
 /**
+ * Every gate of a new deposit, and then its outputs. Shared by the deposit and
+ * by a payment request, whose outputs another wallet pays. Runs inside
+ * withVaultMutation. `beforeOutput` gets the highest salt index the history
+ * shows, before any index is allocated and before the tap.
+ */
+async function buildDepositOutput(
+  w: VaultWallet,
+  adminOriginator: string,
+  satoshis: number,
+  scopeToken: VaultScopeToken,
+  what: string,
+  opts?: VaultTransferOptions,
+  beforeOutput?: (maxKeyIndex: number) => Promise<void>
+): Promise<[vault: VaultOutputSpec, marker: VaultOutputSpec, descriptor: VaultOutputSpec]> {
+  assertVaultScope(scopeToken)
+  requireReleased(opts, scopeToken, what)
+  if (!Number.isSafeInteger(satoshis) || satoshis < VAULT_DEPOSIT_MIN) {
+    throw new VaultError('below-dust', `Vault deposits must be at least ${VAULT_DEPOSIT_MIN} satoshis`)
+  }
+  await requireOnline(opts)
+  assertVaultScope(scopeToken)
+  await requirePrivateBackup(opts, what)
+  assertVaultScope(scopeToken)
+  // XR-002: authenticate meta BEFORE it is used to build a new output.
+  const meta = await requireAuthenticatedMeta(w, adminOriginator, scopeToken, await requireMeta(scopeToken))
+  if (meta.pendingRemoval) throw new VaultError('relock-required', 'Finish the pending key removal before depositing')
+  // planted-key: new funds are locked only to keys a tap has proven. Refused
+  // here, before the salt lookup, any tap and createAction.
+  const depositKeySerial =
+    opts?.outputKeySerial ?? (meta.keys.find(k => k.serial === meta.lastUsedSerial) ?? meta.keys[0]).serial
+  const depositPlan = planLockKeys({
+    meta,
+    scopeToken,
+    chosenSerial: depositKeySerial,
+    purpose: 'deposit'
+  })
+  await reconcileHeldVaultDeposits(w, adminOriginator, meta, scopeToken)
+  const existing = await reduceVerifiedVaultOutputs(
+    w,
+    adminOriginator,
+    () => undefined,
+    (_state, output) => requireOutputMetaConsistency([output], meta),
+    scopeToken,
+    'repair-unsigned'
+  )
+  const saltInventory = existing.inventory
+  await addHistoricalVaultSaltInventory(w, adminOriginator, saltInventory, meta, scopeToken)
+
+  if (beforeOutput) await beforeOutput(saltInventory.maxKeyIndex)
+  return await newVaultOutput(
+    w,
+    adminOriginator,
+    lockMeta(meta, depositPlan),
+    satoshis,
+    what,
+    saltInventory,
+    scopeToken,
+    depositKeySerial
+  )
+}
+
+/**
+ * The outputs of a payment request (vaultPay/receive.ts): a deposit that
+ * another wallet makes. `record` stores them on the phone before this returns;
+ * nothing may leave the phone before it resolves.
+ */
+export async function createVaultRequestOutputs(
+  w: VaultWallet,
+  adminOriginator: string,
+  satoshis: number,
+  hooks: {
+    beforeOutput: (maxKeyIndex: number, scopeToken: VaultScopeToken) => Promise<void>
+    record: (
+      made: { outputs: VaultOutputSpec[]; index: number; address: VaultRequestAddress },
+      scopeToken: VaultScopeToken
+    ) => Promise<void>
+  },
+  opts?: VaultTransferOptions
+): Promise<void> {
+  const scopeToken = vaultStore.captureScopeToken()
+  await withVaultMutation(async () => {
+    const outputs = await buildDepositOutput(
+      w,
+      adminOriginator,
+      satoshis,
+      scopeToken,
+      'Vault payment request',
+      opts,
+      max => hooks.beforeOutput(max, scopeToken)
+    )
+    const ci = decodeVaultInstructionsV7(outputs[0].customInstructions)
+    if (!ci) throw new VaultError('template-invalid', 'Derived Vault output metadata is invalid')
+    const salt = await resolveVaultSalt(w, adminOriginator, ci)
+    assertVaultScope(scopeToken)
+    const address = { salt, commitments: bakedCommitments(LockingScript.fromHex(outputs[0].lockingScript)) }
+    await hooks.record({ outputs, index: Number(ci.saltKeyId), address }, scopeToken)
+  })
+}
+
+/** The salt and commitments a BRC-267 address carries. */
+export interface VaultRequestAddress {
+  salt: string
+  commitments: string[]
+}
+
+/** True when `lockingScript` is this wallet's own lock for `customInstructions`. */
+export async function isOwnVaultOutput(
+  w: VaultWallet,
+  adminOriginator: string,
+  customInstructions: string,
+  lockingScript: LockingScript
+): Promise<boolean> {
+  const ci = decodeVaultInstructionsV7(customInstructions)
+  if (!ci) return false
+  try {
+    verifyInstructionsAgainstLock(
+      ci,
+      lockingScript,
+      'Paid vault output',
+      await resolveVaultSalt(w, adminOriginator, ci)
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
  * Move `satoshis` from the default basket into the vault (spec §4.1).
  *
  * A fresh hardware proof confirms one key committed to the new output is
@@ -2630,50 +2769,7 @@ export async function depositToVault(
 ): Promise<{ txid: string }> {
   const scopeToken = vaultStore.captureScopeToken()
   return await withVaultMutation(async () => {
-    assertVaultScope(scopeToken)
-    requireReleased(opts, scopeToken, 'Vault deposit')
-    if (!Number.isSafeInteger(satoshis) || satoshis < VAULT_DEPOSIT_MIN) {
-      throw new VaultError('below-dust', `Vault deposits must be at least ${VAULT_DEPOSIT_MIN} satoshis`)
-    }
-    await requireOnline(opts)
-    assertVaultScope(scopeToken)
-    await requirePrivateBackup(opts, 'Vault deposit')
-    assertVaultScope(scopeToken)
-    // XR-002: authenticate meta BEFORE it is used to build a new output.
-    const meta = await requireAuthenticatedMeta(w, adminOriginator, scopeToken, await requireMeta(scopeToken))
-    if (meta.pendingRemoval) throw new VaultError('relock-required', 'Finish the pending key removal before depositing')
-    // planted-key: new funds are locked only to keys a tap has proven. Refused
-    // here, before the salt lookup, any tap and createAction.
-    const depositKeySerial =
-      opts?.outputKeySerial ?? (meta.keys.find(k => k.serial === meta.lastUsedSerial) ?? meta.keys[0]).serial
-    const depositPlan = planLockKeys({
-      meta,
-      scopeToken,
-      chosenSerial: depositKeySerial,
-      purpose: 'deposit'
-    })
-    await reconcileHeldVaultDeposits(w, adminOriginator, meta, scopeToken)
-    const existing = await reduceVerifiedVaultOutputs(
-      w,
-      adminOriginator,
-      () => undefined,
-      (_state, output) => requireOutputMetaConsistency([output], meta),
-      scopeToken,
-      'repair-unsigned'
-    )
-    const saltInventory = existing.inventory
-    await addHistoricalVaultSaltInventory(w, adminOriginator, saltInventory, meta, scopeToken)
-
-    const output = await newVaultOutput(
-      w,
-      adminOriginator,
-      lockMeta(meta, depositPlan),
-      satoshis,
-      'Vault deposit',
-      saltInventory,
-      scopeToken,
-      depositKeySerial
-    )
+    const output = await buildDepositOutput(w, adminOriginator, satoshis, scopeToken, 'Vault deposit', opts)
     let reference: string | undefined
     let heldTxid: string | undefined
     let broadcastAttempted = false
@@ -2965,6 +3061,44 @@ async function selectVaultInputs(
   }
 }
 
+/**
+ * The fewest inputs (largest first) that pay `payment`, its fee and, where
+ * enough is left, one output back into this vault. Fewer inputs keep the
+ * message to the recipient small.
+ */
+function selectForPayment(
+  sel: VaultSelection,
+  payment: VaultPaymentOutputs
+): { sel: VaultSelection; remainder: number } {
+  const plan = planVaultPayment({
+    values: sel.selected.map(o => o.satoshis),
+    payment,
+    unlockLength: R1C_UNLOCK_LEN,
+    remainderBytes: relockOutputBytes(R1C_LOCK_LEN(VAULT_MAX_KEYS)),
+    minRemainder: VAULT_DEPOSIT_MIN
+  })
+  if (!plan) {
+    throw new VaultError(
+      sel.cappedInputs > 0 ? 'too-many-inputs' : 'amount-exceeds-balance',
+      'The vault cannot pay this amount and its fee'
+    )
+  }
+  const selected = sel.selected.slice(0, plan.inputs)
+  const all = Beef.fromBinary(sel.beef!)
+  const beef = new Beef()
+  for (const o of selected) beef.mergeBeef(all.toBinaryAtomic(o.outpoint.slice(0, 64)))
+  return {
+    remainder: plan.remainder,
+    sel: {
+      ...sel,
+      selected,
+      acc: sumVaultSatoshis(selected, 'Selected vault outputs'),
+      cappedInputs: sel.cappedInputs + sel.selected.length - selected.length,
+      beef: beef.toBinary()
+    }
+  }
+}
+
 // ── withdraw / re-lock: build, sign on the card, verify, finalise ─────────
 
 /** What a spend adds to the transaction beyond its vault inputs. */
@@ -2972,6 +3106,8 @@ interface VaultSpendPlan {
   outputs: VaultOutputSpec[]
   labels: string[]
   inputDescription: string
+  /** A payment to another vault: see VaultTransferOptions.payment. */
+  payment?: VaultPaymentOutputs
   /** The action's own description — fixed per operation, unlike `reason`
    * (the ceremony's NFC prompt text, which names the amount and varies call
    * to call). Kept separate so the amount never leaks into what the activity
@@ -3383,7 +3519,18 @@ async function spendVaultOutputs(
   // spinner. Kept so the phase sequence reads complete.
   noteVaultProgress({ phase: 'broadcasting' })
   assertVaultScope(scopeToken)
-  const createsVaultOutput = plan.outputs.some(output => output.basket === VAULT_BASKET)
+  // The outputs of a payment have no basket here, but the recipient depends on
+  // their exact bytes: a payment is always inspected before it is sent.
+  const createsVaultOutput = Boolean(plan.payment) || plan.outputs.some(output => output.basket === VAULT_BASKET)
+  if (plan.payment) {
+    try {
+      await plan.payment.beforeSign()
+      assertVaultScope(scopeToken)
+    } catch (e) {
+      await w.abortAction({ reference }, adminOriginator).catch(() => {})
+      throw e
+    }
+  }
   const signed = await w.signAction(
     {
       reference,
@@ -3418,6 +3565,7 @@ async function spendVaultOutputs(
     assertVaultScope(scopeToken)
     requireReleasedHeldTransaction(released, txid, plan.description)
   }
+  const paid = plan.payment ? { tx: signed.tx } : {}
   // Best-effort: the transaction is already with the monitor, so a failed
   // SecureStore write here (the chooser's "last used" default) must never
   // turn a completed transfer into a reported failure.
@@ -3426,7 +3574,7 @@ async function spendVaultOutputs(
   } catch (e) {
     console.log('[vault] noteLastUsed failed (transfer already complete):', (e as Error)?.message)
   }
-  return result(txid)
+  return { ...result(txid), ...paid }
 }
 
 // ── withdraw ────────────────────────────────────────────────────────────
@@ -3559,16 +3707,19 @@ export async function withdrawFromVault(
     const session = openVaultSignerSession()
     try {
       // Cheapest refusal first, as in depositToVault — see requireWithdrawalAmount.
+      const payment = opts?.payment
+      if (payment) amount = payment.total
       requireWithdrawalAmount(amount)
       // An offline user is never asked to present a key for a transfer that
       // cannot proceed.
       await requireOnline(opts)
       assertVaultScope(scopeToken)
       const meta = await requireMeta(scopeToken)
-      const sel = await selectVaultInputs(w, adminOriginator, chosenSerial, amount, undefined, scopeToken)
-      const want = amount === 'all' ? sel.acc : amount
-      const remainder = sel.acc - want
-      const outputs: VaultSpendPlan['outputs'] = []
+      const listed = await selectVaultInputs(w, adminOriginator, chosenSerial, amount, undefined, scopeToken)
+      const { sel, remainder } = payment
+        ? selectForPayment(listed, payment)
+        : { sel: listed, remainder: amount === 'all' ? 0 : listed.acc - amount }
+      const outputs: VaultSpendPlan['outputs'] = payment ? [...payment.outputs] : []
       let remainderPlan: LockKeyPlan | undefined
       if (remainder >= VAULT_DEPOSIT_MIN) {
         // A new output would be created next to a record that disagrees with
@@ -3622,9 +3773,10 @@ export async function withdrawFromVault(
         reason,
         {
           outputs,
-          labels: ['vault', 'vault-withdraw'],
-          inputDescription: 'Vault withdrawal',
-          description: 'Vault withdrawal'
+          labels: ['vault', 'vault-withdraw', ...(payment ? [VAULT_PAYMENT_LABEL] : [])],
+          inputDescription: payment ? 'Vault payment' : 'Vault withdrawal',
+          description: payment ? 'Vault payment' : 'Vault withdrawal',
+          ...(payment ? { payment } : {})
         },
         opts,
         scopeToken,
@@ -3653,6 +3805,11 @@ const VAULT_MARKER_OUTPUT_BYTES = 8 + 3 + 25
 const VAULT_MAX_DESCRIPTOR_OUTPUT_BYTES =
   8 + 3 + 2 + (1 + Utils.toArray(VAULT_DESCRIPTOR_TAG, 'utf8').length) + (3 + MAX_DESCRIPTOR_CIPHERTEXT_BYTES)
 
+/** One new vault output with its marker and its descriptor. */
+function relockOutputBytes(lockLen: number): number {
+  return 3 + lockLen + 8 + VAULT_MARKER_OUTPUT_BYTES + VAULT_MAX_DESCRIPTOR_OUTPUT_BYTES
+}
+
 /**
  * Fee reserve for a re-lock, in the toolbox's own arithmetic (100 sat/kB,
  * rounded up per kB) plus 10 %.
@@ -3675,12 +3832,7 @@ const VAULT_MAX_DESCRIPTOR_OUTPUT_BYTES =
  * when below dust).
  */
 export function estimateRelockFee(inputCount: number, lockLen: number, satPerKb = 100): number {
-  const size =
-    10 +
-    inputCount * (41 + 3 + R1C_UNLOCK_LEN) +
-    (3 + lockLen + 8) +
-    VAULT_MARKER_OUTPUT_BYTES +
-    VAULT_MAX_DESCRIPTOR_OUTPUT_BYTES
+  const size = 10 + inputCount * (41 + 3 + R1C_UNLOCK_LEN) + relockOutputBytes(lockLen)
   const kb = Math.ceil(size / 1000)
   return Math.ceil((kb * satPerKb * 11) / 10)
 }

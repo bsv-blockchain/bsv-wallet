@@ -44,6 +44,7 @@ import {
 import { VAULT_PQC_ACTION_LABEL } from '../vault/pqcLabel'
 import { verifyVaultInput } from '../vault/r1comb'
 import { VaultError } from '../vault/types'
+import { planVaultPayment, VAULT_PAYMENT_LABEL, type VaultPaymentOutputs } from '../vaultPay/plan'
 import type { VaultScopeToken } from '../vault/vaultStore'
 import {
   buildVaultPqcPoolLock,
@@ -717,6 +718,41 @@ function pqcPreimage(tx: Transaction, inputIndex: number, input: SelectedPqcOutp
   return Array.from(preimage)
 }
 
+/** An 8-byte value, a script length and the script: the vault output and its marker. */
+const REMAINDER_BYTES = 8 + 3 + VAULT_PQC_LOCK_LEN + 8 + 1 + 25
+
+/** The fewest inputs that pay `payment`, its fee and, where enough is left,
+ * one output back into this vault (R1Comb's selectForPayment). */
+function selectForPayment(sel: PqcSelection, payment: VaultPaymentOutputs): { sel: PqcSelection; remainder: number } {
+  const plan = planVaultPayment({
+    values: sel.selected.map(o => o.satoshis),
+    payment,
+    unlockLength: VAULT_PQC_UNLOCK_LEN,
+    remainderBytes: REMAINDER_BYTES,
+    minRemainder: VAULT_DEPOSIT_MIN
+  })
+  if (!plan) {
+    throw new VaultError(
+      sel.cappedInputs > 0 ? 'too-many-inputs' : 'amount-exceeds-balance',
+      'The vault cannot pay this amount and its fee'
+    )
+  }
+  const selected = sel.selected.slice(0, plan.inputs)
+  const all = Beef.fromBinary(sel.beef)
+  const beef = new Beef()
+  for (const o of selected) beef.mergeBeef(all.toBinaryAtomic(o.outpoint.slice(0, 64)))
+  return {
+    remainder: plan.remainder,
+    sel: {
+      ...sel,
+      selected,
+      acc: selected.reduce((sum, o) => sum + o.satoshis, 0),
+      cappedInputs: sel.cappedInputs + sel.selected.length - selected.length,
+      beef: beef.toBinary()
+    }
+  }
+}
+
 /**
  * Withdraw from the Post-quantum Vault with one tap of any enrolled key.
  * `amount: 'all'` withdraws everything one transaction can carry; untouched
@@ -731,6 +767,9 @@ export async function withdrawFromVaultPqc(
   opts?: VaultTransferOptions
 ): Promise<VaultPqcSpendResult> {
   const token = vaultPqcStore.captureScopeToken()
+  const payment = opts?.payment
+  if (payment) amount = payment.total
+  const what = payment ? 'Post-quantum Vault payment' : DESCRIPTION
   return await withVaultMutation(async () => {
     vaultPqcStore.assertScope(token)
     // Switched off: only an enrolled Vault's withdraw-all stays open, so a rollback never
@@ -749,9 +788,10 @@ export async function withdrawFromVaultPqc(
     vaultPqcStore.assertScope(token)
     const { meta, authentic } = await readPqcMeta(w, admin, token)
     const spentLocks = await repairHeldPqcSpends(w, admin, token)
-    const sel = await selectVaultPqcInputs(w, admin, meta, amount, token, spentLocks)
-    const want = amount === 'all' ? sel.acc : amount
-    const remainder = sel.acc - want
+    const listed = await selectVaultPqcInputs(w, admin, meta, amount, token, spentLocks)
+    const { sel, remainder } = payment
+      ? selectForPayment(listed, payment)
+      : { sel: listed, remainder: amount === 'all' ? 0 : listed.acc - amount }
     const tagger = vaultPqcMetaTagger(w, admin)
 
     /** The stored meta as last authenticated or written here; null when the
@@ -796,7 +836,7 @@ export async function withdrawFromVaultPqc(
     let actionCreated = false
     let signAttempted = false
     try {
-      const outputs: VaultOutputSpec[] = []
+      const outputs: VaultOutputSpec[] = payment ? [...payment.outputs] : []
       if (taken) {
         const lockingScript = await buildVaultPqcPoolLock(w, admin, meta.generation, taken)
         vaultPqcStore.assertScope(token)
@@ -836,15 +876,15 @@ export async function withdrawFromVaultPqc(
 
       // ── build ─────────────────────────────────────────────────────────
       const caArgs = {
-        description: DESCRIPTION,
+        description: what,
         version: 1,
         inputs: sel.selected.map(o => ({
           outpoint: o.outpoint,
           unlockingScriptLength: VAULT_PQC_UNLOCK_LEN,
-          inputDescription: DESCRIPTION
+          inputDescription: what
         })),
         outputs,
-        labels: WITHDRAW_LABELS,
+        labels: payment ? [...WITHDRAW_LABELS, VAULT_PAYMENT_LABEL] : WITHDRAW_LABELS,
         // Required: inputs without unlocking scripts take their sources from it.
         inputBEEF: sel.beef,
         options: { randomizeOutputs: false, acceptDelayedBroadcast: false, trustSelf: 'known' }
@@ -1024,7 +1064,13 @@ export async function withdrawFromVaultPqc(
       // PAST THE POINT OF NO ABORT: a throw from here on may follow a
       // broadcast, so neither the inputs nor the remainder's index are freed.
       vaultPqcStore.assertScope(token)
-      const createsVaultOutput = outputs.some(o => o.basket === VAULT_PQC_BASKET)
+      // A payment's outputs have no basket here, but the recipient depends on
+      // their exact bytes: a payment is always inspected before it is sent.
+      const createsVaultOutput = Boolean(payment) || outputs.some(o => o.basket === VAULT_PQC_BASKET)
+      if (payment) {
+        await payment.beforeSign()
+        vaultPqcStore.assertScope(token)
+      }
       signAttempted = true
       const signed = await w.signAction(
         {
@@ -1070,7 +1116,13 @@ export async function withdrawFromVaultPqc(
       // next withdrawal by the wallet's spend record (spentCopies).
       const spentLockHex = new Set(sel.selected.map(o => o.lockingScript.toHex()))
       await setAside(sel.duplicates.filter(d => spentLockHex.has(d.lockingScriptHex)).map(d => d.outpoint))
-      return { txid, cappedInputs: sel.cappedInputs, unreachable: sel.unreachable, relinquished }
+      return {
+        txid,
+        cappedInputs: sel.cappedInputs,
+        unreachable: sel.unreachable,
+        relinquished,
+        ...(payment ? { tx: signed.tx } : {})
+      }
     } catch (e) {
       if (!signAttempted) {
         // Nothing reached signAction: release the reservation. The remainder's

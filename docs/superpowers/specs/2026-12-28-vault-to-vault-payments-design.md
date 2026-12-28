@@ -73,7 +73,7 @@ v2
 
 - An `r` line is a companion of the V address line before it. The first output line is a V address.
 - A companion script is P2PKH (1 to 1,000 satoshis) or `OP_FALSE OP_RETURN` data (0 satoshis).
-- Limits: 2 companions for each address, 2,048 bytes for each script, 16 output lines.
+- Limits: 2 companions for each address, 2,500 bytes for each script, 16 output lines.
 - The first `count` outputs of the transaction are these lines, in this order.
 - The signature is that of BRC-268: protocol `[2, 'vault payment']`, key ID `1`, counterparty `anyone`.
 
@@ -100,11 +100,13 @@ lock by a template number and its parameters:
 ff 56 32 56 | version 01 | kind 02 | nonce(16) | full length(varint) | sha256 of the full bytes(32)
 | segments
 segment: 00 | length | literal bytes
-         01 | N | salt(32) | N x commitment(20)          R1Comb
+         01 | N | N x commitment(20)                     R1Comb
          02 | ECDSA hash(20) | WOTS+ hash(32)            WOTS+ RFC 8391
 ```
 
 - The full bytes are Atomic BEEF (BRC-95).
+- The R1Comb lock does not contain the salt, so the segment does not carry it.
+- The text form for text carriers is `bsvvault:` and the base64url of the bytes.
 - The encoder replaces a script only when the template builds exactly the same bytes.
 - The decoder limits the full length to 4 MB, builds the bytes and compares the hash. It
   refuses the message on any difference.
