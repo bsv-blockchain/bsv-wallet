@@ -57,6 +57,13 @@ export interface VaultPqcSetupOptions {
    * OTP secret to its keys destroys the only way to spend it.
    */
   acknowledgeFundsLoss?: boolean
+  /**
+   * Look on chain for an earlier Post-quantum Vault of this wallet before the
+   * first tap. Without it, setup asks the chain nothing for keys whose OTP
+   * slot 2 is empty: such a key holds no Post-quantum secret, so nothing can be
+   * lost. Setup always looks when a key's slot 2 is to be replaced.
+   */
+  checkChain?: boolean
   /** Lookup retries of the funds check, as for scanVaultPqc. */
   scanRetry?: VaultPqcScanRetry
 }
@@ -110,7 +117,8 @@ function validateKeys(keys: readonly VaultPqcSetupKey[]): void {
 /**
  * Create the wallet's Post-quantum Vault with 2 to 5 keys. Refuses before any
  * tap when a Post-quantum Vault exists (`pqc-exists`), a serial is in the
- * registry (`key-already-enrolled`), or the chain shows an earlier
+ * registry (`key-already-enrolled`), or, when it looks on chain (see
+ * VaultPqcSetupOptions.checkChain), the chain shows an earlier
  * Post-quantum Vault of this wallet that may still hold funds
  * (`pqc-funds-at-risk`, see VaultPqcSetupOptions.acknowledgeFundsLoss): the
  * app should offer recovery (scanVaultPqc, verifyRecoveredVaultPqc) instead.
@@ -141,7 +149,12 @@ export async function setupVaultPqc(
   if (!driver) throw new VaultError('unsupported-platform', 'This device cannot write a key one-time password')
 
   const lookup = getVaultChainLookup(token.chain)
-  const previous = await findHighestGeneration(w, admin, lookup, token.chain)
+  // Every Post-quantum key has a configured slot 2, and the first tap of a key
+  // refuses one without `overwriteSlot2` before any write. So without that flag
+  // no earlier secret can be erased, and the check waits for the first deposit
+  // (vaultPqcGenerationToMoveTo), which moves the Vault if generation 1 is taken.
+  const lookFirst = opts?.checkChain === true || keys.some(k => k.overwriteSlot2)
+  const previous = lookFirst ? await findHighestGeneration(w, admin, lookup, token.chain) : 0
   vaultPqcStore.assertScope(token)
   // A phone restored from the recovery phrase has no meta, so nothing above
   // stops a setup over a funded Vault, and `overwriteSlot2` waives the slot
@@ -203,9 +216,14 @@ export async function setupVaultPqc(
           await tap.writeEnrollment()
           const keyCheck = await tap.challenge(checkC)
           if (check !== null && keyCheck !== check) {
-            const err = new VaultError('otp-verify-failed', 'This key did not take the same secret as the others', undefined, {
-              serial: k.serial
-            })
+            const err = new VaultError(
+              'otp-verify-failed',
+              'This key did not take the same secret as the others',
+              undefined,
+              {
+                serial: k.serial
+              }
+            )
             fatal.add(err)
             throw err
           }

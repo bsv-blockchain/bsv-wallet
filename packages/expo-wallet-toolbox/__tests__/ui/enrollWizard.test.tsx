@@ -1031,6 +1031,12 @@ test('an already-enrolled key is never offered a reset', async () => {
   expect(screen.queryByText('vault_reset_offer')).toBeNull()
 })
 
+test('a YubiKey with no free slot asks for a different one, with no useless retry', async () => {
+  const { screen } = await failTapWith('no-free-vault-slot', { serial: '12340001' })
+  expect(screen.getByText('vault_key_use_different')).toBeTruthy()
+  expect(screen.queryByText('vault_retry')).toBeNull()
+})
+
 test('without a serial there is nothing to bind a reset to, so none is offered', async () => {
   const { screen } = await failTapWith('mgmt-key-custom')
   expect(screen.queryByText('vault_reset_offer')).toBeNull()
@@ -1381,6 +1387,8 @@ describe('the chain check before a reset', () => {
     await act(async () => fireEvent.press(screen.getByText('vault_card_check')))
     await settle()
     expect(slow.gate.check).toHaveBeenCalledTimes(2)
+    // the host can tell the person's button from the page's own check
+    expect(slow.gate.check.mock.calls.map(c => (c[1] as { requested?: boolean }).requested)).toEqual([false, true])
     expect(screen.getByText('vault_card_skip')).toBeTruthy()
   })
 })

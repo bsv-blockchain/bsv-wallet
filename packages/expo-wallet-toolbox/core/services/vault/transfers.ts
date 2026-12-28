@@ -1124,7 +1124,10 @@ async function reconcileHeldVaultDeposits(
 }
 
 export type VaultDepositResolution =
-  { kind: 'broadcast' } | { kind: 'already-known' } | { kind: 'nothing-held' } | { kind: 'failed'; error: unknown }
+  | { kind: 'broadcast' }
+  | { kind: 'already-known' }
+  | { kind: 'nothing-held' }
+  | { kind: 'failed'; error: unknown }
 
 /**
  * XR-006 / INT-03: the identical crash window exists for a withdrawal or
@@ -2456,13 +2459,8 @@ async function newVaultOutput(
 function requireReleased(opts: VaultTransferOptions | undefined, scopeToken: VaultScopeToken, what: string): void {
   const enabled = opts?.vaultEnabled ?? isVaultEnabled
   if (!enabled()) throw new VaultError('not-released', `${what} is switched off in this build`)
-  if (!isVaultAvailable(scopeToken.chain, 0)) {
+  if (!isVaultAvailable(scopeToken.chain)) {
     throw new VaultError('not-on-mainnet', `${what} is only available on mainnet`)
-  }
-  // Captured with the scope, like the chain: a profile switch mid-flight clears
-  // the scope and aborts at assertVaultScope rather than carrying on here.
-  if ((scopeToken.profileIndex ?? 0) !== 0) {
-    throw new VaultError('not-released', `${what} is only available on the default profile`)
   }
 }
 
@@ -3560,80 +3558,80 @@ export async function withdrawFromVault(
     // One key session for the remainder's possession proof and the inputs.
     const session = openVaultSignerSession()
     try {
-    // Cheapest refusal first, as in depositToVault — see requireWithdrawalAmount.
-    requireWithdrawalAmount(amount)
-    // An offline user is never asked to present a key for a transfer that
-    // cannot proceed.
-    await requireOnline(opts)
-    assertVaultScope(scopeToken)
-    const meta = await requireMeta(scopeToken)
-    const sel = await selectVaultInputs(w, adminOriginator, chosenSerial, amount, undefined, scopeToken)
-    const want = amount === 'all' ? sel.acc : amount
-    const remainder = sel.acc - want
-    const outputs: VaultSpendPlan['outputs'] = []
-    let remainderPlan: LockKeyPlan | undefined
-    if (remainder >= VAULT_DEPOSIT_MIN) {
-      // A new output would be created next to a record that disagrees with
-      // local meta: refuse. A full withdrawal creates none and stays open.
-      if (sel.consistencyError) throw sel.consistencyError
-      // P2-774: reconcileHeldVaultDeposits' gate exists only to protect
-      // salt-index-allocation integrity for a call that is about to allocate a
-      // NEW one (spec's high-water-mark check) — a full-balance withdrawal
-      // (no remainder here) creates no vault output and does not need it, so
-      // only THIS branch, which re-vaults the remainder, still requires it.
-      await reconcileHeldVaultDeposits(w, adminOriginator, meta, scopeToken)
-      // Re-vaulting CREATES a vault output, which the release flag gates (spec
-      // §5.5). Withdrawing pre-existing outputs — 'all' — never is.
-      requireReleased(opts, scopeToken, 'Re-vaulting a remainder')
-      await requirePrivateBackup(opts, 'Re-vaulting a remainder')
+      // Cheapest refusal first, as in depositToVault — see requireWithdrawalAmount.
+      requireWithdrawalAmount(amount)
+      // An offline user is never asked to present a key for a transfer that
+      // cannot proceed.
+      await requireOnline(opts)
       assertVaultScope(scopeToken)
-      // XR-002: authenticate meta BEFORE it is used to build the re-vaulted
-      // remainder's new output. Scoped to exactly this branch — the only one
-      // that creates an output — so an otherwise-unauthenticated meta never
-      // blocks a plain 'all' withdrawal, whose authority is its spent outputs'
-      // own real locks, never local meta (see requireAuthenticatedMeta).
-      const authenticatedMeta = await requireAuthenticatedMeta(w, adminOriginator, scopeToken, sel.meta)
-      // planted-key: the remainder is a new lock. Refused before any tap.
-      remainderPlan = planLockKeys({
-        meta: authenticatedMeta,
-        scopeToken,
-        chosenSerial,
-        purpose: 'remainder',
-        activateStagedKey: opts?.activateStagedKey,
-        acceptDroppingUnproven: opts?.acceptDroppingUnproven
-      })
-      await addHistoricalVaultSaltInventory(w, adminOriginator, sel.saltInventory, authenticatedMeta, scopeToken)
-      outputs.push(
-        ...(await newVaultOutput(
-          w,
-          adminOriginator,
-          lockMeta(authenticatedMeta, remainderPlan),
-          remainder,
-          'Vault change',
-          sel.saltInventory,
+      const meta = await requireMeta(scopeToken)
+      const sel = await selectVaultInputs(w, adminOriginator, chosenSerial, amount, undefined, scopeToken)
+      const want = amount === 'all' ? sel.acc : amount
+      const remainder = sel.acc - want
+      const outputs: VaultSpendPlan['outputs'] = []
+      let remainderPlan: LockKeyPlan | undefined
+      if (remainder >= VAULT_DEPOSIT_MIN) {
+        // A new output would be created next to a record that disagrees with
+        // local meta: refuse. A full withdrawal creates none and stays open.
+        if (sel.consistencyError) throw sel.consistencyError
+        // P2-774: reconcileHeldVaultDeposits' gate exists only to protect
+        // salt-index-allocation integrity for a call that is about to allocate a
+        // NEW one (spec's high-water-mark check) — a full-balance withdrawal
+        // (no remainder here) creates no vault output and does not need it, so
+        // only THIS branch, which re-vaults the remainder, still requires it.
+        await reconcileHeldVaultDeposits(w, adminOriginator, meta, scopeToken)
+        // Re-vaulting CREATES a vault output, which the release flag gates (spec
+        // §5.5). Withdrawing pre-existing outputs — 'all' — never is.
+        requireReleased(opts, scopeToken, 'Re-vaulting a remainder')
+        await requirePrivateBackup(opts, 'Re-vaulting a remainder')
+        assertVaultScope(scopeToken)
+        // XR-002: authenticate meta BEFORE it is used to build the re-vaulted
+        // remainder's new output. Scoped to exactly this branch — the only one
+        // that creates an output — so an otherwise-unauthenticated meta never
+        // blocks a plain 'all' withdrawal, whose authority is its spent outputs'
+        // own real locks, never local meta (see requireAuthenticatedMeta).
+        const authenticatedMeta = await requireAuthenticatedMeta(w, adminOriginator, scopeToken, sel.meta)
+        // planted-key: the remainder is a new lock. Refused before any tap.
+        remainderPlan = planLockKeys({
+          meta: authenticatedMeta,
           scopeToken,
           chosenSerial,
-          { session, reason }
-        ))
+          purpose: 'remainder',
+          activateStagedKey: opts?.activateStagedKey,
+          acceptDroppingUnproven: opts?.acceptDroppingUnproven
+        })
+        await addHistoricalVaultSaltInventory(w, adminOriginator, sel.saltInventory, authenticatedMeta, scopeToken)
+        outputs.push(
+          ...(await newVaultOutput(
+            w,
+            adminOriginator,
+            lockMeta(authenticatedMeta, remainderPlan),
+            remainder,
+            'Vault change',
+            sel.saltInventory,
+            scopeToken,
+            chosenSerial,
+            { session, reason }
+          ))
+        )
+      }
+      const result = await spendVaultOutputs(
+        w,
+        adminOriginator,
+        sel,
+        reason,
+        {
+          outputs,
+          labels: ['vault', 'vault-withdraw'],
+          inputDescription: 'Vault withdrawal',
+          description: 'Vault withdrawal'
+        },
+        opts,
+        scopeToken,
+        session
       )
-    }
-    const result = await spendVaultOutputs(
-      w,
-      adminOriginator,
-      sel,
-      reason,
-      {
-        outputs,
-        labels: ['vault', 'vault-withdraw'],
-        inputDescription: 'Vault withdrawal',
-        description: 'Vault withdrawal'
-      },
-      opts,
-      scopeToken,
-      session
-    )
-    if (remainderPlan?.changesKeySet) await commitPlannedKeySet(w, adminOriginator, scopeToken, remainderPlan)
-    return result
+      if (remainderPlan?.changesKeySet) await commitPlannedKeySet(w, adminOriginator, scopeToken, remainderPlan)
+      return result
     } finally {
       // Also the way out when anything between the proof and the inputs throws.
       session.close()
@@ -3713,96 +3711,101 @@ export async function relockVault(
     // One key session for the new lock's possession proof and the inputs.
     const session = openVaultSignerSession()
     try {
-    requireReleased(opts, scopeToken, 'Re-locking the vault')
-    await requireOnline(opts)
-    assertVaultScope(scopeToken)
-    await requirePrivateBackup(opts, 'Re-locking the vault')
-    assertVaultScope(scopeToken)
-    // XR-002: authenticate meta BEFORE anything below uses it — relockVault
-    // always builds a new output, so unlike withdrawFromVault this runs
-    // unconditionally, and early enough that a reconciled/retagged meta is
-    // what selectVaultInputs (re-reading vaultStore.getMeta itself) and the
-    // fee estimate below both see.
-    const meta = await requireAuthenticatedMeta(w, adminOriginator, scopeToken, await requireMeta(scopeToken))
-    await reconcileHeldVaultDeposits(w, adminOriginator, meta, scopeToken)
-    const revokePubkey = opts?.revokePubkey
-    const sel = await selectVaultInputs(w, adminOriginator, chosenSerial, 'all', revokePubkey, scopeToken)
-    // A re-lock always creates a new output, so it refuses on a record that
-    // disagrees with local meta.
-    if (sel.consistencyError) throw sel.consistencyError
-    if (sel.meta.pendingRemoval && !revokePubkey) {
-      throw new VaultError('relock-required', 'Finish the pending key removal before another re-lock')
-    }
-    if (revokePubkey && sel.chosen.pubkey === revokePubkey) {
-      throw new VaultError('wrong-key', 'The key being revoked cannot authorize its own replacement')
-    }
-    if (revokePubkey && sel.meta.pendingRemoval?.key.pubkey !== revokePubkey) {
-      throw new VaultError('not-enrolled', 'The key being revoked does not match the pending removal')
-    }
-    // planted-key: the new lock holds only proven keys. Refused before any tap.
-    const plan = planLockKeys({
-      meta: sel.meta,
-      scopeToken,
-      chosenSerial,
-      purpose: 'relock',
-      activateStagedKey: opts?.activateStagedKey,
-      acceptDroppingUnproven: opts?.acceptDroppingUnproven
-    })
-    // Before the fee estimate below, which cannot size a lock outside 2..5.
-    requireLockableKeyCount(plan.lockKeys.length)
-    await addHistoricalVaultSaltInventory(w, adminOriginator, sel.saltInventory, sel.meta, scopeToken)
-    const fee = estimateRelockFee(sel.selected.length, R1C_LOCK_LEN(plan.lockKeys.length))
-    const relocked = sel.acc - fee
-    if (relocked < VAULT_DEPOSIT_MIN) {
-      throw new VaultError(
-        'too-small-to-relock',
-        `Re-locking ${sel.acc} satoshis would leave ${relocked} after fees, below the ${VAULT_DEPOSIT_MIN} floor`
+      requireReleased(opts, scopeToken, 'Re-locking the vault')
+      await requireOnline(opts)
+      assertVaultScope(scopeToken)
+      await requirePrivateBackup(opts, 'Re-locking the vault')
+      assertVaultScope(scopeToken)
+      // XR-002: authenticate meta BEFORE anything below uses it — relockVault
+      // always builds a new output, so unlike withdrawFromVault this runs
+      // unconditionally, and early enough that a reconciled/retagged meta is
+      // what selectVaultInputs (re-reading vaultStore.getMeta itself) and the
+      // fee estimate below both see.
+      const meta = await requireAuthenticatedMeta(w, adminOriginator, scopeToken, await requireMeta(scopeToken))
+      await reconcileHeldVaultDeposits(w, adminOriginator, meta, scopeToken)
+      const revokePubkey = opts?.revokePubkey
+      const sel = await selectVaultInputs(w, adminOriginator, chosenSerial, 'all', revokePubkey, scopeToken)
+      // A re-lock always creates a new output, so it refuses on a record that
+      // disagrees with local meta.
+      if (sel.consistencyError) throw sel.consistencyError
+      if (sel.meta.pendingRemoval && !revokePubkey) {
+        throw new VaultError('relock-required', 'Finish the pending key removal before another re-lock')
+      }
+      if (revokePubkey && sel.chosen.pubkey === revokePubkey) {
+        throw new VaultError('wrong-key', 'The key being revoked cannot authorize its own replacement')
+      }
+      if (revokePubkey && sel.meta.pendingRemoval?.key.pubkey !== revokePubkey) {
+        throw new VaultError('not-enrolled', 'The key being revoked does not match the pending removal')
+      }
+      // planted-key: the new lock holds only proven keys. Refused before any tap.
+      const plan = planLockKeys({
+        meta: sel.meta,
+        scopeToken,
+        chosenSerial,
+        purpose: 'relock',
+        activateStagedKey: opts?.activateStagedKey,
+        acceptDroppingUnproven: opts?.acceptDroppingUnproven
+      })
+      // Before the fee estimate below, which cannot size a lock outside 2..5.
+      requireLockableKeyCount(plan.lockKeys.length)
+      await addHistoricalVaultSaltInventory(w, adminOriginator, sel.saltInventory, sel.meta, scopeToken)
+      const fee = estimateRelockFee(sel.selected.length, R1C_LOCK_LEN(plan.lockKeys.length))
+      const relocked = sel.acc - fee
+      if (relocked < VAULT_DEPOSIT_MIN) {
+        throw new VaultError(
+          'too-small-to-relock',
+          `Re-locking ${sel.acc} satoshis would leave ${relocked} after fees, below the ${VAULT_DEPOSIT_MIN} floor`
+        )
+      }
+      const result = await spendVaultOutputs(
+        w,
+        adminOriginator,
+        sel,
+        reason,
+        {
+          outputs: await newVaultOutput(
+            w,
+            adminOriginator,
+            lockMeta(sel.meta, plan),
+            relocked,
+            'Vault re-lock',
+            sel.saltInventory,
+            scopeToken,
+            chosenSerial,
+            { session, reason }
+          ),
+          labels: ['vault', 'vault-relock'],
+          inputDescription: 'Vault re-lock',
+          // Fixed, like the deposit and withdrawal descriptions (see
+          // VaultSpendPlan): the caller's `reason` is NFC-prompt copy that names
+          // the keys to tap, which read as nonsense in the activity list.
+          description: 'Vault relock'
+        },
+        opts,
+        scopeToken,
+        session
       )
-    }
-    const result = await spendVaultOutputs(
-      w,
-      adminOriginator,
-      sel,
-      reason,
-      {
-        outputs: await newVaultOutput(
+      if (revokePubkey) {
+        // The tag covers pendingRemoval.state, so the 'broadcast' write must be
+        // re-tagged like every other meta write, or the stored meta stops
+        // verifying and every later check falls back to a chain re-scan.
+        assertVaultScope(scopeToken)
+        const scope = vaultStore.getScope()
+        if (!scope) throw new VaultError('not-enrolled', 'Wallet vault scope is not configured')
+        const currentMeta = await requireAuthenticatedMeta(
           w,
           adminOriginator,
-          lockMeta(sel.meta, plan),
-          relocked,
-          'Vault re-lock',
-          sel.saltInventory,
           scopeToken,
-          chosenSerial,
-          { session, reason }
-        ),
-        labels: ['vault', 'vault-relock'],
-        inputDescription: 'Vault re-lock',
-        // Fixed, like the deposit and withdrawal descriptions (see
-        // VaultSpendPlan): the caller's `reason` is NFC-prompt copy that names
-        // the keys to tap, which read as nonsense in the activity list.
-        description: 'Vault relock'
-      },
-      opts,
-      scopeToken,
-      session
-    )
-    if (revokePubkey) {
-      // The tag covers pendingRemoval.state, so the 'broadcast' write must be
-      // re-tagged like every other meta write, or the stored meta stops
-      // verifying and every later check falls back to a chain re-scan.
-      assertVaultScope(scopeToken)
-      const scope = vaultStore.getScope()
-      if (!scope) throw new VaultError('not-enrolled', 'Wallet vault scope is not configured')
-      const currentMeta = await requireAuthenticatedMeta(w, adminOriginator, scopeToken, await requireMeta(scopeToken))
-      await vaultStore.markKeyRemovalBroadcast(
-        scopeToken,
-        next => computeVaultMetaAuthorityTag(asHmacWallet(w), adminOriginator, next, scope),
-        currentMeta
-      )
-    }
-    if (plan.changesKeySet) await commitPlannedKeySet(w, adminOriginator, scopeToken, plan)
-    return result
+          await requireMeta(scopeToken)
+        )
+        await vaultStore.markKeyRemovalBroadcast(
+          scopeToken,
+          next => computeVaultMetaAuthorityTag(asHmacWallet(w), adminOriginator, next, scope),
+          currentMeta
+        )
+      }
+      if (plan.changesKeySet) await commitPlannedKeySet(w, adminOriginator, scopeToken, plan)
+      return result
     } finally {
       // Also the way out when anything between the proof and the inputs throws.
       session.close()

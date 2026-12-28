@@ -83,7 +83,7 @@ afterEach(() => {
 const notReleased = { code: 'not-released' }
 
 describe('isVaultPqcAvailable', () => {
-  it('needs vaultEnabled, vaultPqcEnabled, main and profile 0', () => {
+  it('needs vaultEnabled, vaultPqcEnabled and main, on any profile', () => {
     expect(isVaultPqcAvailable('main', 0)).toBe(false) // unconfigured
     configureToolbox({ backupUrl: null, vaultEnabled: true })
     expect(isVaultPqcAvailable('main', 0)).toBe(false)
@@ -92,7 +92,7 @@ describe('isVaultPqcAvailable', () => {
     configureToolbox({ backupUrl: null, vaultEnabled: true, vaultPqcEnabled: true })
     expect(isVaultPqcAvailable('main', 0)).toBe(true)
     expect(isVaultPqcAvailable('test', 0)).toBe(false)
-    expect(isVaultPqcAvailable('main', 1)).toBe(false)
+    expect(isVaultPqcAvailable('main', 1)).toBe(true)
   })
 
   it('treats anything but true as off, and an E2E build cannot enable it', () => {

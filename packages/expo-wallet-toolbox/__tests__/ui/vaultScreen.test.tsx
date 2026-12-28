@@ -263,15 +263,11 @@ beforeEach(() => {
 })
 
 describe('wallet profiles', () => {
-  test('off the default profile: only the notice — no enroll, restore or deposit door', async () => {
+  test('another profile than the first has its own vault', async () => {
     mockWallet.activeProfile = 1
     mockGetMeta.mockResolvedValue(META2)
     const screen = await renderVault()
-    // The notice names the profile that does have the vault, by its own name.
-    expect(screen.getByText('vault_profile_only_default:{"profile":"Main"}')).toBeTruthy()
-    expect(screen.queryByText('vault_enroll_begin')).toBeNull()
-    expect(screen.queryByText('vault_restore_with_key')).toBeNull()
-    expect(screen.queryByText('vault_deposit')).toBeNull()
+    expect(screen.getByText('vault_deposit_cta')).toBeTruthy()
   })
 })
 
@@ -719,7 +715,9 @@ describe('enrolled', () => {
 
     expect(mockBeginRemoval).toHaveBeenCalledWith(mockWallet.managers.permissionsManager, 'admin.test', '12340001')
     expect(screen.getByText('vault_relock_choose')).toBeTruthy()
-    expect(screen.getByText('vault_relock_reason_remaining:{"names":"Safe · 12 340 002, Car · 12 340 003"}')).toBeTruthy()
+    expect(
+      screen.getByText('vault_relock_reason_remaining:{"names":"Safe · 12 340 002, Car · 12 340 003"}')
+    ).toBeTruthy()
   })
 
   // beginVaultKeyRemoval writes a durable pendingRemoval tombstone, and ONLY a

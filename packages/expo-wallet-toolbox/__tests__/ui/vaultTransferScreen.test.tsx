@@ -185,11 +185,10 @@ describe('balance header', () => {
 })
 
 describe('wallet profiles', () => {
-  test('off the default profile: only the notice, naming the profile that has the vault', async () => {
+  test('another profile than the first can deposit too', async () => {
     mockWallet.activeProfile = 1
     const screen = await renderTransfer('deposit')
-    expect(screen.getByText('vault_profile_only_default:{"profile":"Main"}')).toBeTruthy()
-    expect(screen.queryByText('vault_deposit_sub')).toBeNull()
+    expect(screen.getByText('vault_deposit_sub')).toBeTruthy()
   })
 })
 
@@ -227,7 +226,8 @@ describe('deposit', () => {
     expect(mockShowAlert).toHaveBeenCalledWith(
       expect.objectContaining({
         title: 'vault_first_deposit_title',
-        message: 'vault_first_deposit_body:{"amount":"150,000 sats","count":2,"names":"Desk · 12 340 001, Safe · 12 340 002"}'
+        message:
+          'vault_first_deposit_body:{"amount":"150,000 sats","count":2,"names":"Desk · 12 340 001, Safe · 12 340 002"}'
       })
     )
     expect(mockDeposit).toHaveBeenCalledTimes(1)
@@ -696,7 +696,9 @@ describe('withdraw', () => {
     const screen = await renderTransfer('withdraw')
     await typeAndRun(screen, '50000', 'vault_withdraw_cta')
     expect(
-      screen.getByText('vault_err_serial_mismatch_chosen:{"tappedName":"Desk · 12 340 001","chosenName":"Safe · 12 340 002"}')
+      screen.getByText(
+        'vault_err_serial_mismatch_chosen:{"tappedName":"Desk · 12 340 001","chosenName":"Safe · 12 340 002"}'
+      )
     ).toBeTruthy()
   })
 

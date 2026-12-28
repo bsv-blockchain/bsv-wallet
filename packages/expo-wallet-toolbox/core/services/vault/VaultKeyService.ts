@@ -508,7 +508,7 @@ export async function enrollKey(args: {
       ) {
         // The message IS the serial: the wizard resolves it to a nickname.
         // Replacing a slot destroys that key, so a serial enrolled on any chain
-        // of this wallet is refused. A new empty slot does not destroy it.
+        // of any wallet profile on this phone is refused. A new empty slot does not destroy it.
         throw new VaultError('key-already-enrolled', info.serial, undefined, { serial: info.serial })
       }
       if (args.replaceOccupiedVaultSlot === true) requireFundsGate(args, scopeToken, info.serial)
@@ -1422,12 +1422,8 @@ export async function disableVault(scopeToken?: VaultScopeToken): Promise<void> 
   const token = scopeToken ?? vaultStore.captureScopeToken()
   const existing = await vaultStore.getMeta(token)
   await vaultStore.clear(token)
-  // XQ-014: a disabled vault's keys are no longer committed under THIS
-  // chain — forget any of them the device-wide registry no longer needs to
-  // remember, i.e. every one not still enrolled under another chain of this
-  // SAME identity (vaultStore.enrolledSerialsAcrossChains). See
-  // enrolledSerialRegistry's header for the cross-identity residual this
-  // does not resolve.
+  // XQ-014: the device-wide registry forgets this vault's keys, except one that
+  // another chain or another wallet profile on this phone still uses.
   if (existing?.keys.length) {
     await forgetSerialsNoLongerEnrolledForIdentity(
       existing.keys.map(key => key.serial),

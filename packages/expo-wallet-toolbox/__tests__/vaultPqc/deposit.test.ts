@@ -63,8 +63,8 @@ import { Hash, LockingScript, P2PKH, PublicKey, Transaction, Utils } from '@bsv/
 import { isBackupPushEnabled } from '../../core/backup/preference'
 import { getBackupUrl, isVaultAvailable, isVaultEnabled } from '../../core/toolboxConfig'
 import { VAULT_DEPOSIT_MIN } from '../../core/services/vault/transfers'
-import { VaultError } from '../../core/services/vault/types'
-import { FakeChain, FakeVaultWallet } from '../vault/testSupport/fakeVaultChain'
+import { setVaultChainLookup } from '../../core/services/vault/markerLookup'
+import { FakeChain, fakeChainLookup, FakeVaultWallet } from '../vault/testSupport/fakeVaultChain'
 import { depositToVaultPqc, resolveHeldVaultPqcDeposit, VAULT_PQC_BASKET } from '../../core/services/vaultPqc/deposit'
 import {
   markerKeyId,
@@ -199,12 +199,17 @@ beforeEach(async () => {
   ;(isVaultAvailable as jest.Mock).mockReturnValue(true)
   ;(getBackupUrl as jest.Mock).mockReturnValue('https://backup.example')
   ;(isBackupPushEnabled as jest.Mock).mockResolvedValue(true)
-  w = new FakeVaultWallet(PRIMARY, new FakeChain())
+  const chain = new FakeChain()
+  setVaultChainLookup(fakeChainLookup(chain))
+  w = new FakeVaultWallet(PRIMARY, chain)
   const { publicKey } = await w.crypto.getPublicKey({ identityKey: true })
   scope = { identityKey: publicKey, chain: 'test' }
   vaultPqcStore.configureScope(scope)
 })
-afterEach(() => vaultPqcStore.clearScope())
+afterEach(() => {
+  setVaultChainLookup(null)
+  vaultPqcStore.clearScope()
+})
 
 describe('depositToVaultPqc', () => {
   test('creates the vault and marker outputs from pool index 0', async () => {
@@ -428,7 +433,7 @@ describe('depositToVaultPqc', () => {
     await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'not-released' })
     ;(isVaultAvailable as jest.Mock).mockReturnValueOnce(false)
     await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'not-on-mainnet' })
-    expect(isVaultAvailable).toHaveBeenLastCalledWith('test', 0)
+    expect(isVaultAvailable).toHaveBeenLastCalledWith('test')
 
     await expect(depositToVaultPqc(w, ADMIN, 200_000, { isOnline: async () => false })).rejects.toMatchObject({
       code: 'requires-online'
@@ -440,11 +445,21 @@ describe('depositToVaultPqc', () => {
     expect(await poolIndices()).toEqual([0, 1, 2])
   })
 
-  test('refuses a profile other than 0', async () => {
+  test('a recovered Vault, whose first pool index is above 0, deposits without a lookup', async () => {
+    const ask = jest.fn(async (): Promise<never> => {
+      throw new Error('not to be asked')
+    })
+    setVaultChainLookup({ transactionsForLockingScript: ask, transactionForTxid: ask, outputStatus: ask })
+    const recovered = makeMeta()
+    await seedMeta({ ...recovered, pool: recovered.pool.slice(1) })
+    await expect(depositToVaultPqc(w, ADMIN, 200_000)).resolves.toMatchObject({ index: 1 })
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  test('works on a profile other than 0', async () => {
     vaultPqcStore.configureScope({ ...scope, profileIndex: 1 })
     await seedMeta()
-    await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toBeInstanceOf(VaultError)
-    await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'not-released' })
+    await expect(depositToVaultPqc(w, ADMIN, 200_000)).resolves.toMatchObject({ index: 0 })
   })
 })
 

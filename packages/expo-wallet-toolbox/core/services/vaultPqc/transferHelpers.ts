@@ -95,8 +95,8 @@ export async function requireOnline(opts?: VaultTransferOptions): Promise<void> 
 
 /**
  * The availability gate for every path that creates a vault output: the build
- * flag (injectable), mainnet (from the operation's own scope token, not
- * injectable) and profile 0.
+ * flag (injectable) and mainnet (from the operation's own scope token, not
+ * injectable).
  */
 export function requireReleased(
   opts: VaultTransferOptions | undefined,
@@ -105,11 +105,8 @@ export function requireReleased(
 ): void {
   const enabled = opts?.vaultEnabled ?? isVaultEnabled
   if (!enabled()) throw new VaultError('not-released', `${what} is switched off in this build`)
-  if (!isVaultAvailable(scopeToken.chain, 0)) {
+  if (!isVaultAvailable(scopeToken.chain)) {
     throw new VaultError('not-on-mainnet', `${what} is only available on mainnet`)
-  }
-  if ((scopeToken.profileIndex ?? 0) !== 0) {
-    throw new VaultError('not-released', `${what} is only available on the default profile`)
   }
   requirePqcReleased(scopeToken, what)
 }

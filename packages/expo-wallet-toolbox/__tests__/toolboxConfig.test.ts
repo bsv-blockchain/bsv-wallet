@@ -217,13 +217,6 @@ describe('getHandleRegistryConfig', () => {
 // screen reads it while rendering and an unconfigured dev host must simply
 // see "no vault", not a crash.
 describe('isVaultEnabled', () => {
-  it('is false on every profile but the default, even on main with the flag on', () => {
-    configureToolbox({ backupUrl: null, vaultEnabled: true })
-    expect(isVaultAvailable('main', 1)).toBe(false)
-    expect(isVaultAvailable('main', 7)).toBe(false)
-    expect(isVaultAvailable('test', 1)).toBe(false)
-  })
-
   it('is false before configureToolbox runs, without throwing', () => {
     expect(isVaultEnabled()).toBe(false)
   })
@@ -268,10 +261,10 @@ describe('isVaultAvailable', () => {
     expect(isVaultAvailable('teratest', 0)).toBe(false)
   })
 
-  it('is false on every profile but the default, even on main with the flag on', () => {
+  it('is true on every wallet profile, on main only', () => {
     configureToolbox({ backupUrl: null, vaultEnabled: true })
-    expect(isVaultAvailable('main', 1)).toBe(false)
-    expect(isVaultAvailable('main', 7)).toBe(false)
+    expect(isVaultAvailable('main', 1)).toBe(true)
+    expect(isVaultAvailable('main', 7)).toBe(true)
     expect(isVaultAvailable('test', 1)).toBe(false)
   })
 

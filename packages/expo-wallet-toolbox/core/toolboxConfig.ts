@@ -504,7 +504,7 @@ export function isVaultEnabled(): boolean {
 }
 
 /** Whether the host switched the Post-quantum Vault on. Read it through
- * `isVaultPqcAvailable`, which adds the vault switch, mainnet and profile 0. */
+ * `isVaultPqcAvailable`, which adds the vault switch and mainnet. */
 function isVaultPqcEnabled(): boolean {
   return current?.vaultPqcEnabled ?? false
 }
@@ -547,25 +547,26 @@ export function getBrowserBridgeConfig(): BrowserBridgeHostConfig {
  * across all of them, so a testnet wizard could offer to factory-reset a live
  * mainnet signer.
  *
- * Only the default wallet profile (index 0) has a vault: a YubiKey is enrolled
- * against one identity, and showing an empty vault on another profile would read
- * as the user's vault being gone.
+ * Every wallet profile can have its own vault: the stores are namespaced by the
+ * profile's identity key, and one YubiKey can serve several profiles, each in its
+ * own PIV slot. `profileIndex` stays in the signature for hosts that pass it; it
+ * does not change the answer.
  *
- * Chain and profile are parameters, not module reads: screens must re-render when the user
+ * Chain is a parameter, not a module read: screens must re-render when the user
  * switches network, and `selectedNetwork` from the wallet context is what makes
  * that reactive. Keeping it a parameter also keeps this module a leaf — it must
  * never import `vaultStore`.
  */
-export function isVaultAvailable(chain: AppChain, profileIndex: number): boolean {
-  return isVaultEnabled() && chain === 'main' && profileIndex === 0
+export function isVaultAvailable(chain: AppChain, _profileIndex?: number): boolean {
+  return isVaultEnabled() && chain === 'main'
 }
 
 /**
  * Whether the Post-quantum Vault is offered: everything `isVaultAvailable` needs, and the
  * host's separate `vaultPqcEnabled` switch. Additive: it never changes `isVaultAvailable`.
  */
-export function isVaultPqcAvailable(chain: AppChain, profileIndex: number): boolean {
-  return isVaultAvailable(chain, profileIndex) && isVaultPqcEnabled()
+export function isVaultPqcAvailable(chain: AppChain, _profileIndex?: number): boolean {
+  return isVaultAvailable(chain) && isVaultPqcEnabled()
 }
 
 /** Test-only: drop the installed configuration. */
