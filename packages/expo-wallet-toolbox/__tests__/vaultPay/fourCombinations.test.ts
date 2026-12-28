@@ -85,9 +85,13 @@ import { computeVaultPqcMetaTag } from '../../core/services/vaultPqc/metaAuthori
 import { verifyRecoveredVaultPqc } from '../../core/services/vaultPqc/recovery'
 import { vaultPqcStore, type VaultPqcMeta } from '../../core/services/vaultPqc/store'
 import { WotsPlusRfc8391 } from '../../core/services/vaultPqc/template'
-import { withdrawFromVaultPqc } from '../../core/services/vaultPqc/withdraw'
+import * as withdraw from '../../core/services/vaultPqc/withdraw'
 import { listIssued } from '../../core/services/vaultPay/issued'
-import { decodeVaultPayMessage, vaultPayBytesFromText } from '../../core/services/vaultPay/message'
+import {
+  decodeVaultPayMessage,
+  VAULT_TRANSACTION_MAX_BYTES,
+  vaultPayBytesFromText
+} from '../../core/services/vaultPay/message'
 import {
   acceptVaultPayment,
   createVaultRequest,
@@ -186,7 +190,7 @@ class Person {
   withdrawAll() {
     return this.kind === 'r1c'
       ? withdrawFromVault(this.wallet, ADMIN, 'all', 'Withdraw', this.keys[0].serial)
-      : withdrawFromVaultPqc(this.wallet, ADMIN, 'all', 'Withdraw')
+      : withdraw.withdrawFromVaultPqc(this.wallet, ADMIN, 'all', 'Withdraw')
   }
   request(satoshis: number, ttlSeconds?: number) {
     return createVaultRequest(this.wallet, ADMIN, this.kind, satoshis, { ttlSeconds })
@@ -352,6 +356,27 @@ describe('the rules of a payment', () => {
     // 100,000 less the fee is below the smallest vault output: it is change.
     expect(payer.outpoints()).toEqual([])
     expect(chain.tx(sent.txid)!.outputs[0].satoshis).toBe(150_000)
+  })
+
+  it.each([
+    ['too large to hand over', () => new Array<number>(VAULT_TRANSACTION_MAX_BYTES + 1).fill(0)],
+    ['not given back', () => undefined]
+  ])('a payment is a success when its transaction is %s: the recipient finds it on chain', async (_, tx) => {
+    const payer = await person('pqc', 16)
+    await payer.deposit(900_000)
+    const payee = await person('pqc', 82)
+    const request = await payee.request(200_000)
+    payer.use()
+    const real = withdraw.withdrawFromVaultPqc
+    const spy = jest
+      .spyOn(withdraw, 'withdrawFromVaultPqc')
+      .mockImplementationOnce(async (...args) => ({ ...(await real(...args)), tx: tx() }))
+    const sent = await payer.pay(request.text!)
+    spy.mockRestore()
+    expect(sent).toMatchObject({ satoshis: 200_000, message: undefined, text: undefined })
+    expect(await listVaultPayments(payer.wallet, ADMIN, 'pqc')).toMatchObject([{ txid: sent.txid }])
+    payee.use()
+    expect(await payee.watch()).toMatchObject([{ state: 'received', txid: sent.txid }])
   })
 
   it('pays with the fewest inputs', async () => {

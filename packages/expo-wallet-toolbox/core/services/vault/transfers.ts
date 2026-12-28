@@ -319,8 +319,12 @@ export const VAULT_DEPOSIT_MIN = 100_000
  * Vault inputs per withdrawal.
  *
  * What bounds this is size and createAction ergonomics. Each vault input
- * contributes its ~45 KB source transaction to the inputBEEF (32 inputs ≈
- * 1.5 MB, with listOutputs' missing response cap) plus a
+ * contributes its source transaction to the inputBEEF, with listOutputs'
+ * missing response cap: ~45 KB for a deposit (32 inputs ≈ 1.5 MB), but ~95 KB
+ * for a payment from another vault (its lock, the payer's remainder lock and
+ * their unlocks; 32 inputs ≈ 3 MB, and more when the payer combined many
+ * inputs). A payment whose BEEF passes 4 MB is sent with no hand-over message
+ * (vaultPay/send.ts). Each input also adds a
  * 2.5 KB unlocking script; every input is one more coin to reserve atomically
  * and release if anything fails, one more sighash preimage over a transaction
  * that grows with each input, one more on-card signature inside the tap

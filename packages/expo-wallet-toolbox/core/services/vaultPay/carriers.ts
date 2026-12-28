@@ -118,7 +118,7 @@ export async function hostVaultPayListener(a: {
 /** Hands the payment over by radio. True when the recipient's phone confirmed it. */
 export async function deliverVaultPaymentNearby(
   sessionText: string,
-  sent: Pick<VaultPaymentSent, 'message'>,
+  sent: { message: number[] },
   nonce: string,
   payerKey: string,
   signal: AbortSignal

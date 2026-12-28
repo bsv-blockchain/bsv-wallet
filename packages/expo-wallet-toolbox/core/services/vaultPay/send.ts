@@ -88,9 +88,10 @@ export function estimateVaultPaymentFee(kind: VaultPayKind, request: VaultReques
 export interface VaultPaymentSent {
   txid: string
   satoshis: number
-  /** The compact message for the recipient, as bytes and as text. */
-  message: number[]
-  text: string
+  /** The compact message for the recipient, as bytes and as text. Absent when the
+   * transaction is too large to hand over: the recipient finds it on the chain. */
+  message?: number[]
+  text?: string
   /** The full Atomic BEEF, for a carrier that takes only that. */
   beef: number[]
   /** Satoshis of output 0. */
@@ -135,9 +136,15 @@ export async function payVaultRequest(
       ? await withdrawFromVault(w, admin, total, reason, from.chosenSerial, { ...opts, payment })
       : await withdrawFromVaultPqc(w, admin, total, reason, { ...opts, payment })
   const beef = spent.tx ?? []
-  const message = encodeVaultTransaction(request.nonce, beef)
-  const text = vaultPayText(message)
-  // The money is sent. A failed write here only means no second hand-over.
+  // The money is sent: nothing from here on may throw. Without a message the
+  // recipient's own look at the chain finds the payment.
+  let message: number[] | undefined
+  try {
+    message = encodeVaultTransaction(request.nonce, beef)
+  } catch (e) {
+    console.log('[vault-pay] no message for the recipient:', (e as Error)?.message)
+  }
+  const text = message && vaultPayText(message)
   await updatePaid(chain, payer, request.nonce, { txid: spent.txid, text }).catch(e => {
     console.log('[vault-pay] payment record not updated:', (e as Error)?.message)
   })
