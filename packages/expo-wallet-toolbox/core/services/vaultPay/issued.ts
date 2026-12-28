@@ -94,8 +94,8 @@ async function read<T extends { v: 1 }>(key: string, empty: T): Promise<T> {
 const readIssued = (storageKey: string): Promise<IssuedDocument> =>
   read<IssuedDocument>(issuedKey(storageKey), { v: 1, floor: 0, requests: [] })
 
-/** The highest index any request took; 0 with none (pool index 0 is not affected by it). */
-export async function issuedIndexFloor(storageKey: string): Promise<number> {
+/** The highest salt index an ECDSA request took; 0 with none. */
+export async function issuedSaltFloor(storageKey: string): Promise<number> {
   return (await readIssued(storageKey)).floor
 }
 
@@ -105,8 +105,14 @@ export async function listIssued(storageKey: string): Promise<IssuedVaultRequest
 
 /** Unpaid requests on the indexes directly below `nextIndex`. A recovery scan
  * stops after a run of unused indexes, so this run has to stay short. */
-export async function unpaidRunBelow(storageKey: string, nextIndex: number): Promise<number> {
-  const unpaid = new Set((await listIssued(storageKey)).filter(r => r.state === 'open').map(r => r.index))
+export async function unpaidRunBelow(
+  storageKey: string,
+  kind: IssuedVaultRequest['kind'],
+  nextIndex: number
+): Promise<number> {
+  const unpaid = new Set(
+    (await listIssued(storageKey)).filter(r => r.kind === kind && r.state === 'open').map(r => r.index)
+  )
   let run = 0
   while (unpaid.has(nextIndex - 1 - run)) run++
   return run
@@ -118,7 +124,7 @@ export async function addIssued(storageKey: string, request: IssuedVaultRequest)
     if (doc.requests.some(r => r.index === request.index && r.kind === request.kind)) {
       throw new VaultPayError('message-invalid', `Vault key index ${request.index} is already in a request`)
     }
-    doc.floor = Math.max(doc.floor, request.index)
+    if (request.kind === 'r1c') doc.floor = Math.max(doc.floor, request.index)
     doc.requests.push(request)
     await kv().setKeyValue(issuedKey(storageKey), JSON.stringify(doc))
   })

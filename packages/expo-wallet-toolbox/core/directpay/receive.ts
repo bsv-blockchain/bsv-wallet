@@ -32,6 +32,8 @@ import { Transaction, Utils } from '@bsv/sdk'
 import type { KVStorage } from '../localpay/pending'
 import type { CreditFailureKind } from '../pay/creditErrors'
 import { creditDescription } from '../pay/rails/handle'
+import { VAULT_DIRECT_PREFIX } from '../services/vaultPay/plan'
+import type { VaultPaymentReceipt } from '../services/vaultPay/receive'
 import { getDirectPayConfig } from '../toolboxConfig'
 import { deviceKVStorage } from './deviceStore'
 import { paymentKey } from './paymentKey'
@@ -170,8 +172,20 @@ export async function receiveDirectPayment(o: {
   /** The sender's note, from the link (`onPayment`'s `ctx.note`). */
   note?: string
   classify: (e: unknown) => CreditFailureKind
+  /** Takes a vault-to-vault payment (BRC-282), which pays no key of this wallet. */
+  takeVault?: (beef: number[]) => Promise<VaultPaymentReceipt>
 }): Promise<DirectReceipt> {
   const { webrtpay, store } = o
+  if (o.payment.token.customInstructions.derivationPrefix === VAULT_DIRECT_PREFIX) {
+    if (!o.takeVault) throw new webrtpay.WebRTPayError('rejected', NOT_ACCEPTED)
+    try {
+      const { state, repeat } = await o.takeVault(o.payment.token.transaction as number[])
+      return { status: state === 'received' ? 'accepted' : 'received', repeat, added: state === 'received' && !repeat }
+    } catch (error) {
+      // Not kept: the payer broadcasts it, and the vault's chain watch finds it.
+      throw new webrtpay.WebRTPayError('rejected', NOT_ACCEPTED, { cause: error })
+    }
+  }
   let result: { txid: string; status: 'accepted' | 'duplicate' }
   try {
     result = await webrtpay.acceptDirectPayment(o.wallet, o.payment, {

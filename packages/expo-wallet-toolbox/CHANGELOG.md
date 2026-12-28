@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.3.0
+
+No native change: hosts do not rebuild.
+
+### Added
+
+- Payments from one vault to another, with one YubiKey tap and no stop in everyday spending. All four pairs of an ECDSA
+  and a Post-quantum vault work (`core/services/vaultPay`, BRC-282 version 2).
+  - The recipient: `createVaultRequest`, `listVaultRequests`, `acceptVaultPayment`, and `watchVaultRequests`, which
+    finds a payment on the blockchain with no message from the payer.
+  - The payer: `readVaultRequest`, `checkVaultRequest`, `estimateVaultPaymentFee`, `payVaultRequest`,
+    `listVaultPayments`.
+  - The carriers: a QR code, still or moving (`vaultPayCode`, `VaultPayCodeReader`), the nearby radios
+    (`hostVaultPayListener`, `deliverVaultPaymentNearby`), a live link (`deliverVaultPaymentDirect`), and any channel
+    that moves text (`vaultPayText`).
+- A nearby frame of kind `vault` (byte 0x03). An older version refuses it as unknown and takes no money.
+- Direct pay hands a vault payment to the vault, never to everyday spending.
+
 ## 2.2.1
 
 No native change: hosts do not rebuild.

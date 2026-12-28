@@ -9,6 +9,10 @@ export const VAULT_PAYMENT_LABEL = 'vault-payment'
 /** Label of an action that a payment from another vault created here. */
 export const VAULT_RECEIVED_LABEL = 'vault-received'
 
+/** Derivation prefix of a vault payment on a carrier that wants one: base64 of
+ * `vault-payment`. No key is derived from it. */
+export const VAULT_DIRECT_PREFIX = 'dmF1bHQtcGF5bWVudA=='
+
 export interface VaultPaymentOutputs {
   outputs: { satoshis: number; lockingScript: string; outputDescription: string }[]
   /** The sum of `outputs`. */

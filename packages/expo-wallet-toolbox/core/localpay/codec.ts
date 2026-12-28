@@ -21,7 +21,13 @@ export class CodecError extends Error {
   }
 }
 
-export type FrameKind = 'bsv' | 'token'
+/**
+ * `vault`: a vault-to-vault payment (BRC-282). `transaction` is then the
+ * compact transaction message, not AtomicBEEF, and `derivationSuffix` is the
+ * nonce of the request. Only a session that services/vaultPay hosts takes one:
+ * the ordinary nearby flow refuses it as unreadable.
+ */
+export type FrameKind = 'bsv' | 'token' | 'vault'
 
 /**
  * Ceiling on the token block's evidence JSON (`admission`, `admissions`,
@@ -274,7 +280,7 @@ function decodeUtf8Strict(bytes: Uint8Array, what: string): string {
 
 // ── frame ──
 
-const KIND_BYTE: Record<FrameKind, number> = { bsv: 0x01, token: 0x02 }
+const KIND_BYTE: Record<FrameKind, number> = { bsv: 0x01, token: 0x02, vault: 0x03 }
 
 export function encodeFrame(f: PaymentFrame): Uint8Array {
   if (f.senderIdentityKey.length !== 66) {
@@ -318,7 +324,7 @@ export function decodeFrame(b: Uint8Array): PaymentFrame {
   const version = b[0]
   if (version !== FRAME_VERSION) throw new CodecError(`unsupported frame version ${version}`)
   const kindByte = b[1]
-  const kind: FrameKind | undefined = kindByte === 0x01 ? 'bsv' : kindByte === 0x02 ? 'token' : undefined
+  const kind = (Object.keys(KIND_BYTE) as FrameKind[]).find(k => KIND_BYTE[k] === kindByte)
   if (kind === undefined) throw new CodecError(`unsupported frame kind ${kindByte}`)
   const pos = { i: 2 }
   const senderIdentityKey = bytesToHex(b.slice(pos.i, pos.i + 33))

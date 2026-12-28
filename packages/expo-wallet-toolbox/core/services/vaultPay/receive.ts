@@ -29,7 +29,7 @@ import { vaultPqcStore } from '../vaultPqc/store'
 import { scanVaultOutputPages } from '../vaultPqc/transferHelpers'
 import type { VaultAddress } from './address'
 import { VaultPayError } from './errors'
-import { addIssued, listIssued, unpaidRunBelow, updateIssued, type IssuedVaultRequest } from './issued'
+import { addIssued, issuedSaltFloor, listIssued, unpaidRunBelow, updateIssued, type IssuedVaultRequest } from './issued'
 import {
   encodeVaultRequest,
   parseVaultRequestPayload,
@@ -59,9 +59,20 @@ const assertToken = (kind: VaultPayKind, token: VaultScopeToken): void =>
 
 export const vaultRequestIsExpired = (r: Pick<IssuedVaultRequest, 'expiry'>): boolean => r.expiry <= nowSeconds()
 
+/** The requests of the active wallet, each with the scope it belongs to. */
+async function requestsInScope(): Promise<{ token: VaultScopeToken; request: IssuedVaultRequest }[]> {
+  const tokens = (['r1c', 'pqc'] as const).map(kind => ({ kind, token: captureToken(kind) }))
+  const lists = await Promise.all(
+    tokens.map(async ({ kind, token }) =>
+      (await listIssued(token.storageKey)).filter(r => r.kind === kind).map(request => ({ token, request }))
+    )
+  )
+  return lists.flat()
+}
+
 /** The requests of the active wallet's vault, newest first. */
-export async function listVaultRequests(kind: VaultPayKind): Promise<IssuedVaultRequest[]> {
-  return (await listIssued(captureToken(kind).storageKey)).sort((a, b) => b.createdAt - a.createdAt)
+export async function listVaultRequests(): Promise<IssuedVaultRequest[]> {
+  return (await requestsInScope()).map(r => r.request).sort((a, b) => b.createdAt - a.createdAt)
 }
 
 /**
@@ -80,7 +91,7 @@ export async function createVaultRequest(
   let made: { record: IssuedVaultRequest; terms: VaultRequestTerms; token: VaultScopeToken } | undefined
 
   const beforeOutput = async (nextIndex: number, token: VaultScopeToken): Promise<void> => {
-    if ((await unpaidRunBelow(token.storageKey, nextIndex)) >= VAULT_REQUEST_LIMIT[kind]) {
+    if ((await unpaidRunBelow(token.storageKey, kind, nextIndex)) >= VAULT_REQUEST_LIMIT[kind]) {
       throw new VaultPayError('too-many-requests', `${VAULT_REQUEST_LIMIT[kind]} payment requests in a row are unpaid`)
     }
   }
@@ -130,7 +141,7 @@ export async function createVaultRequest(
       satoshis,
       {
         beforeOutput: async (max, token) => {
-          const last = Math.max(max, ...(await listIssued(token.storageKey)).map(r => r.index))
+          const last = Math.max(max, await issuedSaltFloor(token.storageKey))
           await beforeOutput(last + 1, token)
         },
         record: (o, token) => record(o, { type: 'r1c', ...o.address }, token)
@@ -164,6 +175,8 @@ export interface VaultPaymentReceipt {
   txid: string
   satoshis: number
   nonce: string
+  /** This wallet already knew this: announce a receipt only when false. */
+  repeat: boolean
 }
 
 async function basketHolds(
@@ -209,6 +222,7 @@ function take(
 ): Promise<VaultPaymentReceipt> {
   const run = async (): Promise<VaultPaymentReceipt> => {
     const { kind, nonce, satoshis } = request
+    const before = (await listIssued(token.storageKey)).find(r => r.kind === kind && r.nonce === nonce)?.state
     const tx = readTransaction(beef)
     const txid = tx.id('hex')
     if (!pays(tx, request)) {
@@ -247,11 +261,11 @@ function take(
         // For example no proof yet. The transaction is known; the watch retries.
         console.log('[vault-pay] payment not taken yet:', (e as Error)?.message)
         await updateIssued(token.storageKey, nonce, { state: 'arrived', txid })
-        return { state: 'waiting', txid, satoshis, nonce }
+        return { state: 'waiting', txid, satoshis, nonce, repeat: before !== 'open' }
       }
     }
     await updateIssued(token.storageKey, nonce, { state: 'received', txid })
-    return { state: 'received', txid, satoshis, nonce }
+    return { state: 'received', txid, satoshis, nonce, repeat: before === 'received' }
   }
   const next = takeTail.then(run, run)
   takeTail = next.catch(() => undefined)
@@ -272,19 +286,18 @@ function readTransaction(beef: number[]): Transaction {
 
 /**
  * Takes a transaction that a sender handed over, by any carrier. `beef` is
- * Atomic BEEF. Handing the same transaction over again gives the same receipt.
+ * Atomic BEEF. The request says which vault kind takes it. The same transaction
+ * again gives the same receipt, with `repeat`.
  */
 export async function acceptVaultPayment(
   w: VaultPqcDepositWallet,
   admin: string,
-  kind: VaultPayKind,
   beef: number[]
 ): Promise<VaultPaymentReceipt> {
-  const token = captureToken(kind)
   const tx = readTransaction(beef)
-  const request = (await listIssued(token.storageKey)).find(r => r.kind === kind && r.text && pays(tx, r))
-  if (!request) throw new VaultPayError('no-matching-request', 'This payment is for no request of this vault')
-  return await take(w, admin, token, request, beef)
+  const match = (await requestsInScope()).find(({ request }) => request.text && pays(tx, request))
+  if (!match) throw new VaultPayError('no-matching-request', 'This payment is for no request of this vault')
+  return await take(w, admin, match.token, match.request, beef)
 }
 
 /**
@@ -294,17 +307,14 @@ export async function acceptVaultPayment(
 export async function watchVaultRequests(
   w: VaultPqcDepositWallet,
   admin: string,
-  kind: VaultPayKind,
   chainLookup?: VaultChainLookup
 ): Promise<VaultPaymentReceipt[]> {
-  const token = captureToken(kind)
-  const open = (await listIssued(token.storageKey)).filter(
-    r => r.kind === kind && r.state !== 'received' && r.text && r.expiry + VAULT_REQUEST_WATCH_SECONDS > nowSeconds()
+  const open = (await requestsInScope()).filter(
+    ({ request: r }) => r.state !== 'received' && r.text && r.expiry + VAULT_REQUEST_WATCH_SECONDS > nowSeconds()
   )
-  if (open.length === 0) return []
-  const lookup = chainLookup ?? getVaultChainLookup(token.chain)
   const receipts: VaultPaymentReceipt[] = []
-  for (const request of open) {
+  for (const { token, request } of open) {
+    const lookup = chainLookup ?? getVaultChainLookup(token.chain)
     try {
       const history = await lookupMarker(lookup, request.marker)
       for (const txid of history.status === 'none' ? [] : history.txids) {
@@ -315,12 +325,18 @@ export async function watchVaultRequests(
         if (tx.id('hex') !== txid.toLowerCase() || !pays(tx, request)) continue
         if (!found.confirmed) {
           await updateIssued(token.storageKey, request.nonce, { state: 'arrived', txid })
-          receipts.push({ state: 'waiting', txid, satoshis: request.satoshis, nonce: request.nonce })
+          receipts.push({
+            state: 'waiting',
+            txid,
+            satoshis: request.satoshis,
+            nonce: request.nonce,
+            repeat: request.state !== 'open'
+          })
         } else receipts.push(await take(w, admin, token, request, found.beef))
         break
       }
     } catch (e) {
-      assertToken(kind, token)
+      assertToken(request.kind, token)
       console.log('[vault-pay] request not checked:', (e as Error)?.message)
     }
   }

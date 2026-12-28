@@ -539,7 +539,8 @@ export {
   isVaultPayText,
   vaultPayBytesFromText,
   vaultPayText,
-  vaultRequestAmount
+  vaultRequestAmount,
+  vaultRequestOutputs
 } from './services/vaultPay/message'
 export type { VaultPayMessage, VaultRequest } from './services/vaultPay/message'
 export {
@@ -559,6 +560,15 @@ export {
   readVaultRequest
 } from './services/vaultPay/send'
 export type { VaultPaymentSent } from './services/vaultPay/send'
+export {
+  deliverVaultPaymentDirect,
+  deliverVaultPaymentNearby,
+  hostVaultPayListener,
+  isVaultPayCodePart,
+  vaultPayCode,
+  VaultPayCodeReader
+} from './services/vaultPay/carriers'
+export type { VaultPayCode, VaultPayListener } from './services/vaultPay/carriers'
 export type { IssuedVaultRequest, PaidVaultRequest } from './services/vaultPay/issued'
 export { VAULT_PAYMENT_LABEL, VAULT_RECEIVED_LABEL } from './services/vaultPay/plan'
 

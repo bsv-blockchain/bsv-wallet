@@ -78,7 +78,7 @@ import { planLockKeys, type LockKeyPlan } from './lockKeys'
 import { forgetSerialsNoLongerEnrolledForIdentity } from './enrolledSerialRegistry'
 import { getVaultChainLookup, lookupMarker, noteSaltFloor, saltFloorFor, type VaultChainLookup } from './markerLookup'
 import { VAULT_PQC_ACTION_LABEL } from './pqcLabel'
-import { issuedIndexFloor } from '../vaultPay/issued'
+import { issuedSaltFloor } from '../vaultPay/issued'
 import { planVaultPayment, VAULT_PAYMENT_LABEL, type VaultPaymentOutputs } from '../vaultPay/plan'
 
 export const VAULT_BASKET = 'admin vault'
@@ -2369,7 +2369,7 @@ async function newVaultOutput(
   const pubkeys = meta.keys.map(k => k.pubkey)
   // An index in a payment request is used although the chain does not show it
   // until the sender pays. The record is on the phone, so it survives a restart.
-  noteSaltFloor(scopeToken.storageKey, await issuedIndexFloor(scopeToken.storageKey))
+  noteSaltFloor(scopeToken.storageKey, await issuedSaltFloor(scopeToken.storageKey))
   // The chain, not only local history, decides which salt index is free. This
   // runs before requireVaultOutputKeyPossession, so a refusal costs no tap.
   const keyIndex = await allocateSaltIndex({

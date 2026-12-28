@@ -33,6 +33,7 @@ import { makeCreditClassifier } from '../pay/creditErrors'
 import type { AppChain } from '../networks'
 import { makePeerPayClient, readMessageBoxUrl } from '../pay/rails/handle'
 import { sendViaDirect, type DirectSendResult } from '../pay/rails/direct'
+import { acceptVaultPayment } from '../services/vaultPay/receive'
 import { deviceKVStorage } from './deviceStore'
 import { DirectPayManager, type DirectPaySnapshot, type DirectPayToast } from './DirectPayManager'
 import { NotSentError } from './payFlow'
@@ -151,6 +152,7 @@ export const DirectPayProvider: React.FC<{ children: React.ReactNode; onToast?: 
             storage: deviceKVStorage,
             subscribeOnline,
             getOnline,
+            takeVault: (o, beef) => acceptVaultPayment(o.wallet as never, o.originator, beef),
             foreground: AppState.currentState !== 'background'
           })
         : null,

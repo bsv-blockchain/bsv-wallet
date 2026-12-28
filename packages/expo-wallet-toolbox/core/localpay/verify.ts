@@ -112,6 +112,8 @@ export async function verifyFramePayment(
    */
   opts?: { assetId?: string; overlayIdentityKey?: string }
 ): Promise<VerifiedPayment> {
+  // Belongs to a request of services/vaultPay, never to an ordinary nearby payment.
+  if (frame.kind === 'vault') throw new FrameVerifyError('unparseable', 'a vault payment frame')
   let tx: Transaction
   try {
     tx = Transaction.fromAtomicBEEF(frame.transaction)

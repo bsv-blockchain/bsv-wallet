@@ -197,10 +197,10 @@ class Person {
     return payVaultRequest(this.wallet, ADMIN, readVaultRequest(text), from, 'Pay')
   }
   accept(beef: number[]) {
-    return acceptVaultPayment(this.wallet, ADMIN, this.kind, beef)
+    return acceptVaultPayment(this.wallet, ADMIN, beef)
   }
   watch() {
-    return watchVaultRequests(this.wallet, ADMIN, this.kind)
+    return watchVaultRequests(this.wallet, ADMIN)
   }
   outpoints(): string[] {
     return this.kind === 'r1c' ? this.wallet.localVaultOutpoints() : this.wallet.localVaultPqcOutpoints()
@@ -274,10 +274,10 @@ describe.each(COMBINATIONS)('from an %s vault to an %s vault', (from, to) => {
     const message = decodeVaultPayMessage(vaultPayBytesFromText(sent.text))
     if (message.kind !== 'transaction') throw new Error('not a transaction')
     expect(message.nonce).toBe(request.nonce)
-    expect(await payee.accept(message.beef)).toMatchObject({ state: 'received', txid: sent.txid })
-    expect(await payee.accept(message.beef)).toMatchObject({ state: 'received' }) // the same message again
+    expect(await payee.accept(message.beef)).toMatchObject({ state: 'received', txid: sent.txid, repeat: false })
+    expect(await payee.accept(message.beef)).toMatchObject({ state: 'received', repeat: true }) // the same message again
     expect(payee.outpoints()).toEqual([`${sent.txid}.0`])
-    expect((await listVaultRequests(to))[0].state).toBe('received')
+    expect((await listVaultRequests())[0].state).toBe('received')
 
     // A new phone with the phrase and one key finds the payment.
     const secure = jest.requireMock('expo-secure-store') as { __clear: () => void }
@@ -405,7 +405,7 @@ describe('key indexes in requests', () => {
     const payee = await person('pqc', 85)
     jest.spyOn(payee.wallet, 'createSignature').mockRejectedValueOnce(new Error('no signature'))
     await expect(payee.request(150_000)).rejects.toThrow('no signature')
-    const [stored] = await listVaultRequests('pqc')
+    const [stored] = await listVaultRequests()
     expect(stored).toMatchObject({ index: 0, state: 'open' })
     expect(stored.text).toBeUndefined()
     expect((await vaultPqcStore.getMeta())!.pool.some(p => p.index === 0)).toBe(false)

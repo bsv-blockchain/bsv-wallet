@@ -93,6 +93,8 @@ export interface VaultPaymentSent {
   text: string
   /** The full Atomic BEEF, for a carrier that takes only that. */
   beef: number[]
+  /** Satoshis of output 0. */
+  firstOutput: number
 }
 
 /**
@@ -139,7 +141,7 @@ export async function payVaultRequest(
   await updatePaid(chain, payer, request.nonce, { txid: spent.txid, text }).catch(e => {
     console.log('[vault-pay] payment record not updated:', (e as Error)?.message)
   })
-  return { txid: spent.txid, satoshis, message, text, beef }
+  return { txid: spent.txid, satoshis, message, text, beef, firstOutput: outputs[0].satoshis }
 }
 
 /** What this wallet paid from its vault, newest first. */
