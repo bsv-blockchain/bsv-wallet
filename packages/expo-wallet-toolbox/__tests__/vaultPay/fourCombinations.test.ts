@@ -267,7 +267,7 @@ describe.each(COMBINATIONS)('from an %s vault to an %s vault', (from, to) => {
     expect(sent.satoshis).toBe(250_000)
     // The locks are not in the message: what is left fits every radio.
     expect(sent.beef.length).toBeGreaterThan(110_000)
-    expect(sent.message.length).toBeLessThan(12_000)
+    expect(sent.message!.length).toBeLessThan(12_000)
     const tx = chain.tx(sent.txid)!
     expect(tx.outputs[0].satoshis).toBe(250_000)
     // The remainder went back into the vault of the payer.
@@ -275,7 +275,7 @@ describe.each(COMBINATIONS)('from an %s vault to an %s vault', (from, to) => {
     expect((await listVaultPayments(payer.wallet, ADMIN, from))[0]).toMatchObject({ txid: sent.txid, text: sent.text })
 
     payee.use()
-    const message = decodeVaultPayMessage(vaultPayBytesFromText(sent.text))
+    const message = decodeVaultPayMessage(vaultPayBytesFromText(sent.text!))
     if (message.kind !== 'transaction') throw new Error('not a transaction')
     expect(message.nonce).toBe(request.nonce)
     expect(await payee.accept(message.beef)).toMatchObject({ state: 'received', txid: sent.txid, repeat: false })
