@@ -52,11 +52,10 @@
  * a public key, and iOS cannot read a retired slot's certificate at all, so it
  * reports null for every 0x82 and this refusal would never fire there.
  */
-import { getVaultDriver } from './driver'
+import { getVaultDriver, type VaultDriver } from './driver'
 import { enrolledSerialRegistry } from './enrolledSerialRegistry'
 import { withKeySession, VaultSessionGuard } from './session'
 import { requireFundsGate, type VaultResetClearance } from './resetClearance'
-import { VAULT_SLOT_MAX, VAULT_SLOT_MIN } from './pivSlot'
 import { VaultError } from './types'
 import { isVaultSerial, vaultStore, type VaultScopeToken } from './vaultStore'
 
@@ -71,6 +70,21 @@ import { isVaultSerial, vaultStore, type VaultScopeToken } from './vaultStore'
 function assertSessionCurrent(session: VaultSessionGuard, scopeToken: VaultScopeToken): void {
   session.assertCurrent()
   vaultStore.assertScopeToken(scopeToken)
+}
+
+/** Codes with which a card answers the preflight but does not say which slots are in use. */
+const CARD_CANNOT_SAY: readonly string[] = ['slot-occupied', 'attestation-invalid', 'wrong-key', 'mgmt-key-custom']
+
+/** Whether any retired slot holds a key. A card that does not say counts as yes: the consent then decides, so such a
+ * card can still be reset. A lost connection is thrown on, for a new tap. */
+async function anotherSlotHoldsKey(driver: VaultDriver, serial: string): Promise<boolean> {
+  try {
+    const { occupiedRetiredSlots } = await driver.preflightDedicatedPiv(serial, true)
+    return occupiedRetiredSlots === undefined || occupiedRetiredSlots.length > 0
+  } catch (e) {
+    if (e instanceof VaultError && CARD_CANNOT_SAY.includes(e.code)) return true
+    throw e
+  }
 }
 
 export type PivResetPhase = 'waiting' | 'resetting'
@@ -170,20 +184,19 @@ export async function resetPivApplication(args: {
       // there. Occupancy fails closed on both platforms: anything short of the
       // card saying "no key here" counts as occupied and takes the consent.
       //
-      // Every retired slot is asked: a vault of another wallet can hold a key
-      // in any of them, with 0x82 empty. The first occupied slot is enough.
+      // A vault of another wallet can hold a key in any retired slot, with 0x82
+      // empty. Enrollment's preflight reports all of them in one read-only call.
       if (args.acknowledgeUnrecognizedVaultKey !== true) {
-        for (let slot = VAULT_SLOT_MIN; slot <= VAULT_SLOT_MAX; slot++) {
-          const { occupied } = await driver.isVaultSlotOccupied(args.serial, slot)
-          assertSessionCurrent(session, scopeToken)
-          if (occupied) {
-            throw new VaultError(
-              'slot-occupied',
-              'This YubiKey already holds a vault key that belongs to no vault on this device',
-              undefined,
-              { serial: args.serial }
-            )
-          }
+        const holdsKey =
+          (await driver.isVaultSlotOccupied(args.serial)).occupied || (await anotherSlotHoldsKey(driver, args.serial))
+        assertSessionCurrent(session, scopeToken)
+        if (holdsKey) {
+          throw new VaultError(
+            'slot-occupied',
+            'This YubiKey already holds a vault key that belongs to no vault on this device',
+            undefined,
+            { serial: args.serial }
+          )
         }
       }
       assertSessionCurrent(session, scopeToken)

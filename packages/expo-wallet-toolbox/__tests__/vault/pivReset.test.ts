@@ -69,6 +69,7 @@ import { setMockDriver } from '../../core/services/vault/driver'
 import { enrolledSerialRegistry } from '../../core/services/vault/enrolledSerialRegistry'
 import { MockYubiKey } from '../../core/services/vault/mockYubiKey'
 import { resetPivApplication, type PivResetPhase } from '../../core/services/vault/pivReset'
+import { VaultError } from '../../core/services/vault/types'
 import { vaultStore, VaultKeyRecord, VaultScopeChain } from '../../core/services/vault/vaultStore'
 
 const SERIAL = 'MOCK-RST'
@@ -419,19 +420,34 @@ test('the occupied-slot refusal holds on a driver that cannot read the slot key'
   expect((await mock.readVaultPublicKey(SERIAL))!.publicKey).toBe(held) // key intact
 })
 
-test('a key in a later retired slot is refused too, with 0x82 empty', async () => {
-  const asked: (number | null | undefined)[] = []
-  jest.spyOn(mock, 'isVaultSlotOccupied').mockImplementation(async (_serial, slot) => {
-    asked.push(slot)
-    return { occupied: slot === 0x95 }
+describe('a key in another retired slot, with 0x82 empty', () => {
+  const plain = { serial: SERIAL, acknowledgeDestroysAllCredentials: true, acknowledgeFundsLoss: true } as const
+  const answer = { ok: true, inspection: 'metadata', manufacturerAttestation: 'verified' } as const
+  afterEach(() => jest.restoreAllMocks())
+
+  test('is refused, and the consent gets past it', async () => {
+    jest.spyOn(mock, 'preflightDedicatedPiv').mockResolvedValue({
+      ...answer,
+      occupiedRetiredSlots: [0x95],
+      managementKey: 'custom',
+      pinDefault: false
+    })
+    const reset = jest.spyOn(mock, 'resetPivApplication')
+    await expect(resetPivApplication(plain)).rejects.toMatchObject({ code: 'slot-occupied' })
+    expect(reset).not.toHaveBeenCalled()
+    await resetPivApplication({ ...plain, acknowledgeUnrecognizedVaultKey: true })
+    expect(reset).toHaveBeenCalledTimes(1)
   })
-  const reset = jest.spyOn(mock, 'resetPivApplication')
-  await expect(
-    resetPivApplication({ serial: SERIAL, acknowledgeDestroysAllCredentials: true, acknowledgeFundsLoss: true })
-  ).rejects.toMatchObject({ code: 'slot-occupied' })
-  expect(asked).toHaveLength(20)
-  expect(reset).not.toHaveBeenCalled()
-  jest.restoreAllMocks()
+
+  test('a card that does not say counts as in use; a lost connection is thrown on', async () => {
+    const preflight = jest.spyOn(mock, 'preflightDedicatedPiv')
+    const reset = jest.spyOn(mock, 'resetPivApplication')
+    preflight.mockRejectedValueOnce(new VaultError('attestation-invalid'))
+    await expect(resetPivApplication(plain)).rejects.toMatchObject({ code: 'slot-occupied' })
+    preflight.mockRejectedValueOnce(new VaultError('nfc-lost'))
+    await expect(resetPivApplication(plain)).rejects.toMatchObject({ code: 'nfc-lost' })
+    expect(reset).not.toHaveBeenCalled()
+  })
 })
 
 test('a slot the card cannot prove empty is refused, and the consent still gets past it', async () => {
