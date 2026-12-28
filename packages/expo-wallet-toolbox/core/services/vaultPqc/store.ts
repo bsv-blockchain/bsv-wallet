@@ -8,7 +8,7 @@
  */
 import * as SecureStore from 'expo-secure-store'
 import { VaultError } from '../vault/types'
-import { isAppChain } from '../../networks'
+import { APP_CHAINS, isAppChain } from '../../networks'
 import type { VaultScopeToken, VaultStoreScope } from '../vault/vaultStore'
 import { vaultPqcSerialRegistry } from './serialRegistry'
 
@@ -217,6 +217,23 @@ async function requireMeta(token: VaultScopeToken): Promise<VaultPqcMeta> {
   return meta
 }
 
+/** The key serials a stored record lists, read without validating it. */
+function recordSerials(raw: string | null): string[] {
+  const serials = new Set<string>()
+  if (raw) {
+    try {
+      const keys: unknown = (JSON.parse(raw) as { keys?: unknown } | null)?.keys
+      for (const key of Array.isArray(keys) ? keys : []) {
+        const serial: unknown = (key as { serial?: unknown } | null)?.serial
+        if (typeof serial === 'string' && SERIAL_PATTERN.test(serial)) serials.add(serial)
+      }
+    } catch {
+      // Not JSON: nothing to read from it.
+    }
+  }
+  return [...serials]
+}
+
 export const vaultPqcStore = {
   configureScope(scope: VaultStoreScope): void {
     activeScope = normalizeScope(scope)
@@ -270,19 +287,7 @@ export const vaultPqcStore = {
     const raw = await SecureStore.getItemAsync(token.storageKey, SECURE_OPTIONS)
     const tag = await SecureStore.getItemAsync(metaTagKey(token), SECURE_OPTIONS)
     assertScope(token)
-    const serials = new Set<string>()
-    if (raw) {
-      try {
-        const keys: unknown = (JSON.parse(raw) as { keys?: unknown } | null)?.keys
-        for (const key of Array.isArray(keys) ? keys : []) {
-          const serial: unknown = (key as { serial?: unknown } | null)?.serial
-          if (typeof serial === 'string' && SERIAL_PATTERN.test(serial)) serials.add(serial)
-        }
-      } catch {
-        // Not JSON: nothing to read from it.
-      }
-    }
-    return { stored: Boolean(raw) || Boolean(tag), serials: [...serials] }
+    return { stored: Boolean(raw) || Boolean(tag), serials: recordSerials(raw) }
   },
 
   /** True when a meta is on file for the active scope. Corrupt counts as enrolled-but-broken: it throws. */
@@ -370,6 +375,58 @@ export const vaultPqcStore = {
       const next = { ...meta, nextIndex, pool: sortedPool([...meta.pool, ...entries]) }
       await writeMetaAndTag(token, next, tagger)
       return next
+    })
+  },
+
+  /**
+   * Replaces a Vault that never used an index by the same keys in a higher
+   * generation. Refuses once any index was taken: outputs may then be locked
+   * to the stored generation. `expected` as for takePoolEntry.
+   */
+  async moveUnusedVault(
+    token: VaultScopeToken,
+    next: VaultPqcMeta,
+    expected: VaultPqcMeta,
+    tagger: VaultPqcMetaTagger
+  ): Promise<void> {
+    return enqueueMutation(async () => {
+      const meta = await requireMeta(token)
+      requireAuthenticatedSnapshot(meta, expected)
+      const unused = meta.pool.length === meta.nextIndex && meta.pool.some(p => p.index === 0)
+      if (!unused || next.generation <= meta.generation || JSON.stringify(next.keys) !== JSON.stringify(meta.keys)) {
+        throw new VaultError('template-invalid', 'Only an unused Post-quantum Vault can move to a new generation')
+      }
+      await writeMetaAndTag(token, next, tagger)
+    })
+  },
+
+  /**
+   * Drop every local Post-quantum record of a wallet profile that was removed
+   * from this phone (see vaultStore.forgetIdentity). A YubiKey holds one
+   * Post-quantum secret, so its serial is free again, unless the record of
+   * another profile names it too.
+   */
+  async forgetIdentity(identityKey: string, otherIdentityKeys: readonly string[]): Promise<void> {
+    return enqueueMutation(async () => {
+      if (activeScope?.identityKey === identityKey) {
+        throw new VaultError('scope-changed', 'The active wallet cannot be forgotten')
+      }
+      const kept = new Set<string>()
+      for (const other of otherIdentityKeys) {
+        for (const chain of APP_CHAINS) {
+          const raw = await SecureStore.getItemAsync(`${META_KEY_PREFIX}_${chain}_${other}`, SECURE_OPTIONS)
+          for (const serial of recordSerials(raw)) kept.add(serial)
+        }
+      }
+      for (const chain of APP_CHAINS) {
+        const storageKey = `${META_KEY_PREFIX}_${chain}_${identityKey}`
+        const raw = await SecureStore.getItemAsync(storageKey, SECURE_OPTIONS)
+        for (const serial of recordSerials(raw)) {
+          if (!kept.has(serial)) await vaultPqcSerialRegistry.forget(serial)
+        }
+        await SecureStore.deleteItemAsync(storageKey, SECURE_OPTIONS)
+        await SecureStore.deleteItemAsync(`${META_TAG_KEY_PREFIX}_${chain}_${identityKey}`, SECURE_OPTIONS)
+      }
     })
   },
 

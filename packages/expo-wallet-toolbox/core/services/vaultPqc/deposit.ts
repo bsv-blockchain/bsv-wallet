@@ -31,7 +31,7 @@ import { VaultError } from '../vault/types'
 import type { VaultScopeToken } from '../vault/vaultStore'
 import { deriveEcdsaPublicKey, type PqcWallet } from './derive'
 import { computeVaultPqcMetaTag, verifyVaultPqcMetaTag, type VaultPqcHmacWallet } from './metaAuthority'
-import { deriveVaultPqcMarkerScript } from './recovery'
+import { deriveVaultPqcMarkerScript, vaultPqcGenerationToMoveTo } from './recovery'
 import { vaultPqcStore, type VaultPqcMeta, type VaultPqcPoolEntry } from './store'
 import { VAULT_PQC_LOCK_LEN, WotsPlusRfc8391 } from './template'
 import {
@@ -247,8 +247,9 @@ export async function requireNoHeldVaultPqcDeposit(w: VaultPqcDepositWallet, adm
 
 /**
  * Move `satoshis` from the default basket into the Post-quantum Vault. Every
- * refusal (release, mainnet, profile 0, minimum, online, private backup,
- * meta authority, held deposit, empty pool) comes before createAction.
+ * refusal (release, mainnet, minimum, online, private backup,
+ * meta authority, held deposit, empty pool, a generation that an earlier Vault
+ * used) comes before createAction.
  */
 export async function depositToVaultPqc(
   w: VaultPqcDepositWallet,
@@ -271,6 +272,11 @@ export async function depositToVaultPqc(
     await requireNoHeldVaultPqcDeposit(w, admin, token)
     if (meta.pool.length === 0) {
       throw new VaultError('pqc-pool-empty', 'The post-quantum vault has no unused indices')
+    }
+    // First deposit only. A taken generation has no index this Vault may use:
+    // the refill tap moves the Vault to a free one (refillVaultPqcPool).
+    if ((await vaultPqcGenerationToMoveTo(w, admin, meta, token)) !== null) {
+      throw new VaultError('pqc-pool-empty', 'An earlier Vault used this generation; refill to move to a free one')
     }
     const tagger = vaultPqcMetaTagger(w, admin)
 

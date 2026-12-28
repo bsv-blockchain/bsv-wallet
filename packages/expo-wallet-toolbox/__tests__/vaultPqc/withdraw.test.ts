@@ -73,7 +73,8 @@ import { MockYubiKey } from '../../core/services/vault/mockYubiKey'
 import { R1C_VERIFY_FLAGS, verifyVaultInput } from '../../core/services/vault/r1comb'
 import { getVaultBalance } from '../../core/services/vault/transfers'
 import { vaultStore } from '../../core/services/vault/vaultStore'
-import { FakeChain, FakeVaultWallet } from '../vault/testSupport/fakeVaultChain'
+import { setVaultChainLookup } from '../../core/services/vault/markerLookup'
+import { FakeChain, fakeChainLookup, FakeVaultWallet } from '../vault/testSupport/fakeVaultChain'
 import { depositToVaultPqc } from '../../core/services/vaultPqc/deposit'
 import {
   checkChallenge,
@@ -219,6 +220,7 @@ beforeEach(async () => {
   ;(SecureStore as any).__clear()
   jest.clearAllMocks()
   chain = new FakeChain()
+  setVaultChainLookup(fakeChainLookup(chain))
   w = new FakeVaultWallet(PRIMARY, chain)
   const { publicKey } = await w.crypto.getPublicKey({ identityKey: true })
   scope = { identityKey: publicKey, chain: 'test' }
@@ -231,6 +233,7 @@ beforeEach(async () => {
 })
 afterEach(() => {
   setMockDriver(null)
+  setVaultChainLookup(null)
   vaultPqcStore.clearScope()
   vaultStore.clearScope()
 })
@@ -514,9 +517,13 @@ describe('withdrawFromVaultPqc', () => {
     const { txid } = await depositToVaultPqc(w, ADMIN, 300_000)
     const realList = w.listOutputs.bind(w)
     let orphanAborted = false
-    jest.spyOn(w, 'listActions').mockImplementation(async () =>
-      orphanAborted ? { actions: [], totalActions: 0 } : { actions: [heldWithdraw(txid, 'unsigned')], totalActions: 1 }
-    )
+    jest
+      .spyOn(w, 'listActions')
+      .mockImplementation(async () =>
+        orphanAborted
+          ? { actions: [], totalActions: 0 }
+          : { actions: [heldWithdraw(txid, 'unsigned')], totalActions: 1 }
+      )
     jest
       .spyOn(w, 'listOutputs')
       .mockImplementation(async (args: any) => (orphanAborted ? realList(args) : { outputs: [], totalOutputs: 0 }))
@@ -789,7 +796,9 @@ describe('withdrawFromVaultPqc', () => {
       code: 'amount-exceeds-balance'
     })
     await expect(withdrawFromVaultPqc(w, ADMIN, 0, 'Withdraw')).rejects.toMatchObject({ code: 'below-dust' })
-    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw', { isOnline: async () => false })).rejects.toMatchObject({
+    await expect(
+      withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw', { isOnline: async () => false })
+    ).rejects.toMatchObject({
       code: 'requires-online'
     })
     expect(challenge).not.toHaveBeenCalled()
@@ -912,7 +921,9 @@ describe('resolveHeldVaultPqcWithdrawal', () => {
   test('aborts an unsigned held withdrawal and leaves the pool alone', async () => {
     await setupVault()
     const { txid } = await depositToVaultPqc(w, ADMIN, 300_000)
-    jest.spyOn(w, 'listActions').mockResolvedValue({ actions: [heldRow(txid, { status: 'unsigned' })], totalActions: 1 })
+    jest
+      .spyOn(w, 'listActions')
+      .mockResolvedValue({ actions: [heldRow(txid, { status: 'unsigned' })], totalActions: 1 })
     const abort = jest.spyOn(w, 'abortAction')
     const create = jest.spyOn(w, 'createAction')
     const poolBefore = (await currentMeta()).pool
@@ -1088,5 +1099,115 @@ describe('withdrawal against the wots-plus-rfc8391 standard', () => {
     const bad = new UnlockingScript().writeBin(tampered).writeBin(wotsPk).writeBin(ecdsaSig).writeBin(chunks[3])
     expect(bad.toBinary()).toHaveLength(unlock.toBinary().length)
     expect(spendInput(tx, 0, bad)).toBe(false)
+  })
+})
+
+describe('the first deposit of a Vault that setup made without a look at the chain', () => {
+  /** What an earlier Vault of this wallet left at index 0 of generation 1. */
+  async function earlierVault(spent: boolean): Promise<void> {
+    const lock = LockingScript.fromHex(await lockFor(0, '77'.repeat(32)))
+    const marker = LockingScript.fromHex(await markerFor(0))
+    const old = new Transaction(
+      1,
+      [],
+      [
+        { satoshis: 200_000, lockingScript: lock },
+        { satoshis: 1, lockingScript: marker }
+      ],
+      0
+    )
+    const txid = chain.publish(old)
+    if (!spent) return
+    const change = { satoshis: 1, lockingScript: new P2PKH().lock(Array(20).fill(1)) }
+    const input = {
+      sourceTXID: txid,
+      sourceOutputIndex: 0,
+      sequence: 0xffffffff,
+      unlockingScript: LockingScript.fromHex('') as never
+    }
+    chain.publish(new Transaction(1, [input], [change], 0))
+  }
+
+  test('a Vault that already took a deposit is never asked about and never moves', async () => {
+    await setupVault()
+    await depositToVaultPqc(w, ADMIN, 300_000)
+    const before = await currentMeta()
+    // its own marker is on chain now: an answer "generation 1 is used" is about itself
+    const ask = jest.fn(async () => {
+      throw new Error('not to be asked')
+    })
+    setVaultChainLookup({ transactionsForLockingScript: ask, transactionForTxid: ask, outputStatus: ask })
+
+    expect((await depositToVaultPqc(w, ADMIN, 200_000)).index).toBe(1)
+    expect(await refillVaultPqcPool(w, ADMIN, 'Refill')).toBe(2)
+
+    expect(ask).not.toHaveBeenCalled()
+    expect(await currentMeta()).toMatchObject({ generation: 1, vaultId: before.vaultId, check: before.check })
+    await expect(withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')).resolves.toMatchObject({
+      unreachable: { count: 0 }
+    })
+  })
+
+  test('no earlier Vault: it deposits at once and stays', async () => {
+    await setupVault()
+    expect((await depositToVaultPqc(w, ADMIN, 200_000)).index).toBe(0)
+    expect((await currentMeta()).generation).toBe(1)
+  })
+
+  test('an emptied earlier Vault: one tap moves this one, and its money can come out', async () => {
+    const old = await setupVault()
+    await earlierVault(true)
+    const create = jest.spyOn(w, 'createAction')
+    await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'pqc-pool-empty' })
+    expect(create).not.toHaveBeenCalled()
+    expect(await currentMeta()).toEqual(old)
+
+    // a key of another set proves nothing, so nothing moves
+    yk.insertKey('K3')
+    await expect(refillVaultPqcPool(w, ADMIN, 'Refill')).rejects.toMatchObject({ code: 'pqc-check-mismatch' })
+    expect(await currentMeta()).toEqual(old)
+
+    yk.insertKey('K2')
+    expect(await refillVaultPqcPool(w, ADMIN, 'Refill')).toBe(20)
+    const moved = await currentMeta()
+    expect(moved).toMatchObject({ generation: 2, keys: old.keys, nextIndex: 20 })
+    expect(moved.vaultId).toBe(await deriveVaultId(w as any, ADMIN, 2))
+    const tag = await vaultPqcStore.getMetaTag(vaultPqcStore.captureScopeToken())
+    expect(await verifyVaultPqcMetaTag(w as any, ADMIN, moved, scope, tag)).toBe(true)
+
+    await depositToVaultPqc(w, ADMIN, 300_000)
+    yk.insertKey('K1')
+    const out = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
+    expect(out.unreachable.count).toBe(0)
+    expectEveryInputSpends(chain.tx(out.txid)!)
+  })
+
+  test('an earlier Vault with money refuses the deposit and the move', async () => {
+    const old = await setupVault()
+    await earlierVault(false)
+    await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'pqc-funds-at-risk' })
+    yk.insertKey('K1')
+    await expect(refillVaultPqcPool(w, ADMIN, 'Refill')).rejects.toMatchObject({ code: 'pqc-funds-at-risk' })
+    expect(await currentMeta()).toEqual(old)
+  })
+
+  test('no clear answer from the chain: no deposit', async () => {
+    await setupVault()
+    const down = async (): Promise<never> => {
+      throw new Error('down')
+    }
+    setVaultChainLookup({ transactionsForLockingScript: down, transactionForTxid: down, outputStatus: down })
+    await expect(depositToVaultPqc(w, ADMIN, 200_000)).rejects.toMatchObject({ code: 'lookup-unknown' })
+    expect((await currentMeta()).pool).toHaveLength(20)
+  })
+
+  test('the store refuses to move a Vault once an index was taken', async () => {
+    const meta = await setupVault()
+    const token = vaultPqcStore.captureScopeToken()
+    const { meta: used } = await vaultPqcStore.takePoolEntry(token, meta, tagger)
+    await expect(vaultPqcStore.moveUnusedVault(token, { ...meta, generation: 2 }, used, tagger)).rejects.toMatchObject({
+      code: 'template-invalid'
+    })
+    expect(await currentMeta()).toEqual(used)
   })
 })

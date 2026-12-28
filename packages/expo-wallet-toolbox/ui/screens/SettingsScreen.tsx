@@ -48,9 +48,7 @@ export function SettingsScreen() {
   // flag is off or the network switched — see showVaultRow below. VaultScreen
   // itself is never gated on that flag for withdraw.
   const { hasVaultMeta } = useVault()
-  // Only the default profile has a vault — on any other an empty vault would
-  // read as the user's vault being gone.
-  const showVaultRow = activeProfile === 0 && (vaultAvailable || hasVaultMeta)
+  const showVaultRow = vaultAvailable || hasVaultMeta
 
   const balanceCacheKey = profileScopedKey(`cached_wallet_balance_${selectedNetwork}`, activeProfile)
   const balanceCacheTimestampKey = profileScopedKey(`cached_wallet_balance_ts_${selectedNetwork}`, activeProfile)

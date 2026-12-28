@@ -98,6 +98,7 @@ async function markerScript(g: number, i = 0): Promise<string> {
 }
 
 const ACK = { acknowledgeFundsLoss: true }
+const CHECK = { checkChain: true }
 /** No real waits between the scan's lookup attempts. */
 const NO_WAIT = { scanRetry: { attempts: 2, delaysMs: [1], sleep: async () => {} } }
 
@@ -405,7 +406,7 @@ describe('setupVaultPqc', () => {
     expect(await findHighestGeneration(wallet, ADMIN, lookupWith(new Set([await markerScript(1, 3)])), 'main')).toBe(1)
     // lookupWith cannot show what the marker's transaction is, so the funds
     // check would refuse; the owner's acknowledgement skips it.
-    const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m), ACK)
+    const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m), { ...ACK, ...CHECK })
     expect(meta.generation).toBe(2)
   })
 
@@ -415,23 +416,33 @@ describe('setupVaultPqc', () => {
 
   test('takes the generation after the highest one with markers on chain', async () => {
     setVaultChainLookup(lookupWith(new Set([await markerScript(1)])))
-    const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m), ACK)
+    const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m), { ...ACK, ...CHECK })
     expect(meta.generation).toBe(2)
     expect(meta.vaultId).toBe(await deriveVaultId(wallet, ADMIN, 2))
   })
 
-  test('an unclear chain answer refuses setup before any tap', async () => {
+  test('an unclear chain answer refuses a setup that looks, before any tap', async () => {
     const begin = jest.spyOn(m, 'beginOtpEnrollment')
-    setVaultChainLookup({
-      ...lookupWith(new Set()),
-      transactionsForLockingScript: async () => {
-        throw new Error('down')
-      }
-    })
-    await expect(setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))).rejects.toMatchObject({
-      code: 'lookup-unknown'
-    })
+    const down = async () => {
+      throw new Error('down')
+    }
+    setVaultChainLookup({ ...lookupWith(new Set()), transactionsForLockingScript: down })
+    const run = (keys: ReturnType<typeof key>[], opts?: Parameters<typeof setupVaultPqc>[4]) =>
+      setupVaultPqc(wallet, ADMIN, keys, presentNextKey(m), opts)
+    await expect(run([key('A'), key('B')], CHECK)).rejects.toMatchObject({ code: 'lookup-unknown' })
+    // one key whose slot 2 is replaced is enough: its old secret may open a Vault
+    await expect(run([key('A'), key('B', true)])).rejects.toMatchObject({ code: 'lookup-unknown' })
     expect(begin).not.toHaveBeenCalled()
+  })
+
+  test('keys with an empty slot 2 are set up without one question to the chain', async () => {
+    const ask = jest.fn(async () => {
+      throw new Error('offline')
+    })
+    setVaultChainLookup({ transactionsForLockingScript: ask, transactionForTxid: ask, outputStatus: ask })
+    const meta = await setupVaultPqc(wallet, ADMIN, [key('A'), key('B')], presentNextKey(m))
+    expect(meta.generation).toBe(1)
+    expect(ask).not.toHaveBeenCalled()
   })
 })
 

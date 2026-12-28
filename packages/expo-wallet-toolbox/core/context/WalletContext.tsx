@@ -222,7 +222,7 @@ import {
   useProfiles,
   type ProfileRecord
 } from '../profiles/profileStore'
-import { clearVaultScopes, configureVaultScopes } from '../services/vaultScopes'
+import { clearVaultScopes, configureVaultScopes, forgetVaultsOfRemovedProfile } from '../services/vaultScopes'
 import { guardVaultAccess } from '../services/vault/guard'
 import { StorageProvider, ChaintracksServiceClient } from '@bsv/wallet-toolbox-mobile'
 import { StorageExpoSQLite } from '../storage'
@@ -371,6 +371,7 @@ const profilePurgeIo: PurgeProfileIo = {
     }
   },
   clearArcTokens: clearArcApiTokensForProfile,
+  forgetVaults: forgetVaultsOfRemovedProfile,
   getAllKeys: () => AsyncStorage.getAllKeys(),
   removeKeys: keys => AsyncStorage.multiRemove(keys)
 }

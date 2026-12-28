@@ -18,22 +18,16 @@
  * overridable) when the tapped serial is one ANY identity on this device has
  * ever committed as a live Vault signer — not just the currently active one.
  *
- * WHY NOT REFERENCE-COUNTED. A serial can legitimately be committed under
- * more than one identity's vault at once (the same physical YubiKey enrolled
- * twice), so `record`/`forget` are plain set add/remove, not a counter.
- * `forget` is called only after the CALLING identity has independently
- * confirmed, via vaultStore.enrolledSerialsAcrossChains, that no OTHER chain
- * of THAT SAME identity still holds the serial — so a key genuinely shared
- * only within one identity's own chains is never dropped prematurely. A
- * serial shared ACROSS two different identities is a residual this module
- * cannot fully resolve (proving that would need the same cross-identity
- * enumeration SecureStore does not allow): if identity A fully removes its
- * own copy while identity B still holds the same physical key, the registry
- * forgets it and pivReset falls back to the pre-existing, honestly-worded
- * `acknowledgeUnrecognizedVaultKey` consent for identity B's card — exactly
- * the same protection this residual had before this module existed, never
- * worse. The registry only ever makes a destructive maintenance action
- * refuse MORE often; it never grants any capability.
+ * WHY NOT REFERENCE-COUNTED. One YubiKey can serve the vaults of several wallet
+ * profiles at once, each in its own PIV slot, so `record`/`forget` are plain set
+ * add/remove, not a counter. `forget` is called only after
+ * vaultStore.enrolledSerialsAcrossChains, which reads every profile on this phone
+ * on every chain, shows that no vault still holds the serial. A wallet that is
+ * not in the profile store (another recovery phrase, used here before) is the
+ * residual: if it shares a key, the registry can forget it, and pivReset falls
+ * back to the `acknowledgeUnrecognizedVaultKey` consent. The registry only ever
+ * makes a destructive maintenance action refuse MORE often; it never grants any
+ * capability.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage'
 
@@ -121,13 +115,9 @@ export const enrolledSerialRegistry = {
 }
 
 /**
- * Forget every serial in `candidates` that is no longer enrolled under any
- * OTHER chain of the identity `scopeToken` was captured for. Called after a
- * key (or a whole vault) has just been fully removed/disabled for that
- * identity+chain, once vaultStore's own write already reflects the removal —
- * so `enrolledSerialsAcrossChains`'s scan of the remaining chains answers
- * correctly. See enrolledSerialRegistry's header for why this is not, and
- * cannot be, a cross-IDENTITY check.
+ * Forget every serial in `candidates` that no vault on this phone still holds.
+ * Called after a key (or a whole vault) was removed, once vaultStore's own write
+ * shows the removal. `enrolledSerialsAcrossChains` reads every wallet profile.
  */
 export async function forgetSerialsNoLongerEnrolledForIdentity(
   candidates: readonly string[],

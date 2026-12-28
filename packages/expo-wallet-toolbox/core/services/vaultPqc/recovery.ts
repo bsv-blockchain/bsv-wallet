@@ -106,8 +106,9 @@ export const VAULT_PQC_RECOVERY_GAP = 40
  * The last generation g = 1, 2, … with chain history at any of its first
  * VAULT_PQC_RECOVERY_GAP markers (0 when none). Not index 0 alone: a
  * generation whose index 0 never reached the chain (an index left used by a
- * failed deposit) would look unused, and a new setup would reuse its salts
- * and with them its one-time WOTS+ keys. An unclear lookup answer with no
+ * failed deposit) would look unused, and a new Vault would share its marker
+ * and ECDSA keys (not its WOTS+ keys: those also depend on the secrets that
+ * each setup makes new). An unclear lookup answer with no
  * rows throws `lookup-unknown`: reading it as "none" could hand a used
  * generation to a new Vault.
  */
@@ -589,6 +590,47 @@ export async function vaultPqcGenerationFunds(
     satoshis: scan.kept.reduce((sum, r) => sum + r.output.satoshis, 0),
     unclear: new Set([...scan.uncertainIndices, ...scan.pendingIndices, ...scan.unreadIndices]).size
   }
+}
+
+/**
+ * Before the first deposit of a Vault: the generation it has to move to, or
+ * null when it can stay where it is. Setup does not read the chain for keys
+ * with an empty OTP slot 2, so the generation it chose can be one that an
+ * earlier Vault of this wallet used. Two Vaults in one generation share their
+ * marker and ECDSA keys, and a later recovery then leaves out new money at an
+ * index the earlier Vault spent.
+ *
+ * Only a Vault that never used an index is asked about: index 0 is the first
+ * one taken, so a pool that still has it means that nothing was locked. For
+ * any other Vault this returns null without a lookup, because its own markers
+ * are on chain and its generation must never change.
+ *
+ * Throws `pqc-funds-at-risk` when the earlier Vault may still hold money: a
+ * recovery scans the highest generation only, so a deposit above it would hide
+ * that money. Throws `lookup-unknown` when the chain gives no clear answer.
+ */
+export async function vaultPqcGenerationToMoveTo(
+  w: PqcWallet,
+  admin: string,
+  meta: VaultPqcMeta,
+  token: VaultScopeToken
+): Promise<number | null> {
+  if (!meta.pool.some(p => p.index === 0)) return null
+  const lookup = getVaultChainLookup(token.chain)
+  const highest = await findHighestGeneration(w, admin, lookup, token.chain)
+  vaultPqcStore.assertScope(token)
+  if (highest < meta.generation) return null
+  const funds = await vaultPqcGenerationFunds(w, admin, lookup, token.chain, highest, token)
+  vaultPqcStore.assertScope(token)
+  if (funds.outputs > 0 || funds.unclear > 0) {
+    throw new VaultError(
+      'pqc-funds-at-risk',
+      'An earlier Post-quantum Vault of this wallet may still hold funds; recover it before a deposit to a new one',
+      undefined,
+      { generation: highest, ...funds }
+    )
+  }
+  return highest + 1
 }
 
 async function scanCore(

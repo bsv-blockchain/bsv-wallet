@@ -25,6 +25,9 @@ function fakeIo(keys: string[] = []) {
     purgeDbFiles: jest.fn(async (suffix: string) => {
       calls.push(`db:${suffix}`)
     }),
+    forgetVaults: jest.fn(async (identityKey: string) => {
+      calls.push(`vaults:${identityKey.slice(-8)}`)
+    }),
     clearArcTokens: jest.fn(async (index: number) => {
       calls.push(`arc:${index}`)
     }),
@@ -41,7 +44,7 @@ describe('purgeProfile', () => {
   it("purges the identity's databases by the last eight characters of its key, its ARC token and its keys", async () => {
     const { io, calls } = fakeIo(['avatar__p3'])
     expect(await purgeProfile({ index: 3, identityKey: IDENTITY }, io)).toBe(true)
-    expect(calls).toEqual([`db:${IDENTITY.slice(-8)}`, 'arc:3', 'keys:avatar__p3'])
+    expect(calls).toEqual([`db:${IDENTITY.slice(-8)}`, `vaults:${IDENTITY.slice(-8)}`, 'arc:3', 'keys:avatar__p3'])
   })
 
   it('removes only keys that end in exactly this profile’s suffix', async () => {
@@ -106,7 +109,7 @@ describe('purgeProfile', () => {
     })
     jest.spyOn(console, 'warn').mockImplementation(() => {})
     expect(await purgeProfile({ index: 1, identityKey: IDENTITY }, io)).toBe(false)
-    expect(calls).toEqual(['keys:connections__p1'])
+    expect(calls).toEqual([`vaults:${IDENTITY.slice(-8)}`, 'keys:connections__p1'])
     jest.restoreAllMocks()
   })
 
@@ -117,7 +120,7 @@ describe('purgeProfile', () => {
     })
     jest.spyOn(console, 'warn').mockImplementation(() => {})
     expect(await purgeProfile({ index: 1, identityKey: IDENTITY }, io)).toBe(false)
-    expect(calls).toEqual([`db:${IDENTITY.slice(-8)}`, 'arc:1'])
+    expect(calls).toEqual([`db:${IDENTITY.slice(-8)}`, `vaults:${IDENTITY.slice(-8)}`, 'arc:1'])
     jest.restoreAllMocks()
   })
 
@@ -126,7 +129,7 @@ describe('purgeProfile', () => {
     await purgeProfile({ index: 1, identityKey: IDENTITY }, io)
     calls.length = 0
     expect(await purgeProfile({ index: 1, identityKey: IDENTITY }, io)).toBe(true)
-    expect(calls).toEqual([`db:${IDENTITY.slice(-8)}`, 'arc:1'])
+    expect(calls).toEqual([`db:${IDENTITY.slice(-8)}`, `vaults:${IDENTITY.slice(-8)}`, 'arc:1'])
   })
 })
 
@@ -142,7 +145,14 @@ describe('purgeRemovedProfiles (the startup retry)', () => {
   it('purges every tombstone and nothing else', async () => {
     const { io, calls } = fakeIo(['x__p1', 'x__p2', 'x__p3', 'x__p4', 'x'])
     await purgeRemovedProfiles(profiles, io)
-    expect(calls).toEqual([`db:${IDENTITY.slice(-8)}`, 'arc:1', 'keys:x__p1', 'arc:3', 'keys:x__p3'])
+    expect(calls).toEqual([
+      `db:${IDENTITY.slice(-8)}`,
+      `vaults:${IDENTITY.slice(-8)}`,
+      'arc:1',
+      'keys:x__p1',
+      'arc:3',
+      'keys:x__p3'
+    ])
   })
 
   it('does nothing at all when no profile was removed', async () => {
@@ -166,7 +176,7 @@ describe('purgeRemovedProfiles (the startup retry)', () => {
     })
     jest.spyOn(console, 'warn').mockImplementation(() => {})
     await purgeRemovedProfiles(profiles, io)
-    expect(calls).toEqual(['arc:1', 'keys:x__p1', 'arc:3', 'keys:x__p3'])
+    expect(calls).toEqual([`vaults:${IDENTITY.slice(-8)}`, 'arc:1', 'keys:x__p1', 'arc:3', 'keys:x__p3'])
     jest.restoreAllMocks()
   })
 })

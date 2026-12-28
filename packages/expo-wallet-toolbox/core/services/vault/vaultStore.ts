@@ -11,6 +11,8 @@ import * as SecureStore from 'expo-secure-store'
 import { p256 } from '@noble/curves/nist.js'
 import { isRetiredVaultSlot } from './pivSlot'
 import { VaultError } from './types'
+import { forgetSerialsNoLongerEnrolledForIdentity } from './enrolledSerialRegistry'
+import { liveProfiles } from '../../profiles/profileStore'
 import { APP_CHAINS, isAppChain, type AppChain } from '../../networks'
 
 const META_KEY_PREFIX = 'vault_meta_v6'
@@ -46,8 +48,8 @@ export interface VaultStoreScope {
   /** Compressed secp256k1 wallet identity key, lowercase hex. */
   identityKey: string
   chain: VaultScopeChain
-  /** The wallet profile this identity belongs to (default 0). The vault is only
-   * ever available on profile 0; transfers check the captured value. */
+  /** The wallet profile this identity belongs to (default 0). Every
+   * profile can have its own vault: the namespace is the identity key. */
   profileIndex?: number
 }
 
@@ -681,6 +683,31 @@ function provenPairRecords(meta: VaultMeta, token: VaultScopeToken | null): Vaul
   return metaPairs(meta).filter(k => durable.has(pairId(k)) || session?.has(pairId(k)) === true)
 }
 
+/** The identity key of every profile this phone knows that was not removed. */
+function profileIdentityKeys(): string[] {
+  return liveProfiles()
+    .map(profile => profile.identityKey)
+    .filter(validIdentityKey)
+}
+
+/** Every YubiKey a stored vault names: the list, a key being removed and a staged one. */
+function metaSerials(meta: VaultMeta | null): string[] {
+  return meta ? metaPairs(meta).map(key => key.serial) : []
+}
+
+/** The serials of every vault of `identityKeys`, on every chain. Throws on a corrupt record. */
+async function enrolledSerialsOf(identityKeys: readonly string[]): Promise<string[]> {
+  const serials = new Set<string>()
+  for (const identityKey of new Set(identityKeys)) {
+    for (const chain of SCOPE_CHAINS) {
+      const raw = await SecureStore.getItemAsync(`${META_KEY_PREFIX}_${chain}_${identityKey}`, SECURE_OPTIONS)
+      const meta = parseStoredMeta(raw, `Stored vault enrollment metadata is corrupt (${chain})`)
+      for (const serial of metaSerials(meta)) serials.add(serial)
+    }
+  }
+  return [...serials]
+}
+
 export const vaultStore = {
   /** Select the only wallet+chain namespace subsequent calls may access. */
   configureScope(scope: VaultStoreScope): void {
@@ -999,9 +1026,10 @@ export const vaultStore = {
   },
 
   /**
-   * Every YubiKey serial this wallet identity has enrolled under ANY chain,
-   * including one mid-removal. Deliberately crosses the chain half of the
-   * namespace — and only that half.
+   * Every YubiKey serial that ANY wallet profile on this phone has enrolled under
+   * ANY chain, including one mid-removal or staged. One YubiKey can serve several
+   * profiles, so a question about the card has to look at all of them: the
+   * profile store holds each profile's identity key.
    *
    * Metadata is namespaced per wallet+chain because a deposit must never be
    * redirected across wallets. A YubiKey is not: it is one physical object that
@@ -1014,26 +1042,60 @@ export const vaultStore = {
    * Returns serials only: no other namespace's metadata leaves this function.
    * Fails closed — unreadable or corrupt metadata in ANY chain throws rather
    * than reporting a shorter list, because the caller destroys a key when the
-   * answer comes back without it. Does NOT cross wallet identities; that
-   * residual needs a device-wide serial index (SecureStore cannot be
-   * enumerated) and is tracked outside this module.
+   * answer comes back without it. A wallet that is not in the profile store
+   * (another recovery phrase, used on this phone before) is not seen here;
+   * enrolledSerialRegistry covers that one.
    */
   async enrolledSerialsAcrossChains(scopeToken?: VaultScopeToken): Promise<string[]> {
     const token = scopeToken ?? captureScope(true)
-    const identityKey = identityKeyFromToken(token)
     assertScope(token)
-    const serials = new Set<string>()
-    for (const chain of SCOPE_CHAINS) {
-      const storageKey = `${META_KEY_PREFIX}_${chain}_${identityKey}`
-      const raw = await SecureStore.getItemAsync(storageKey, SECURE_OPTIONS)
-      const meta = parseStoredMeta(raw, `Stored vault enrollment metadata is corrupt (${chain})`)
-      for (const key of meta?.keys ?? []) serials.add(key.serial)
-      if (meta?.pendingRemoval) serials.add(meta.pendingRemoval.key.serial)
-    }
-    // The read spanned chains, never wallets: the operation still must not
-    // outlive the wallet it was captured for.
+    const serials = await enrolledSerialsOf([identityKeyFromToken(token), ...profileIdentityKeys()])
+    // The operation still must not outlive the wallet it was captured for.
     assertScope(token)
-    return [...serials]
+    return serials
+  },
+
+  /**
+   * Drop every local vault record of a wallet profile that was removed from this
+   * phone, on every chain. The caller proved that the profile holds nothing.
+   * Needs no scope: a removed profile is never the active one. Its serials leave
+   * the device-wide registry first, except those another profile still uses, so
+   * a pass that stops half way finds them again. Reads leniently: a corrupt
+   * record goes too.
+   */
+  async forgetIdentity(identityKey: string): Promise<void> {
+    if (!validIdentityKey(identityKey)) return
+    return enqueueMutation(async () => {
+      if (activeScope?.identityKey === identityKey) {
+        throw new VaultError('scope-changed', 'The active wallet cannot be forgotten')
+      }
+      const tokens = SCOPE_CHAINS.map(
+        (chain): VaultScopeToken => ({
+          generation: -1,
+          storageKey: `${META_KEY_PREFIX}_${chain}_${identityKey}`,
+          chain
+        })
+      )
+      const serials = new Set<string>()
+      for (const token of tokens) {
+        const raw = await SecureStore.getItemAsync(token.storageKey, SECURE_OPTIONS)
+        try {
+          for (const serial of metaSerials(parseStoredMeta(raw, 'corrupt'))) serials.add(serial)
+        } catch {
+          // Corrupt: its serials stay registered, which only refuses more.
+        }
+      }
+      if (serials.size > 0) {
+        await forgetSerialsNoLongerEnrolledForIdentity([...serials], () =>
+          enrolledSerialsOf(profileIdentityKeys().filter(key => key !== identityKey))
+        )
+      }
+      for (const token of tokens) {
+        for (const key of [token.storageKey, metaTagKey(token), enrollmentDraftKey(token), draftTagStoreKey(token)]) {
+          await SecureStore.deleteItemAsync(key, SECURE_OPTIONS)
+        }
+      }
+    })
   },
 
   /** Raw meta write with no `current`-vs-`next` relationship at all (no

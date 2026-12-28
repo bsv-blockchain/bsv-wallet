@@ -1280,7 +1280,12 @@ export function WalletHomeScreen({ topLeft }: WalletHomeScreenProps = {}) {
           .find(e => e.txid === action.txid)
         if (paymailRow?.refused === true) {
           // The retry is a no-op for a refused row. Say so, do not fake success.
-          showToast(t('paymail_refused_cancel_hint', { defaultValue: 'The receiver refused this payment. Cancel it to free the funds.' }), { type: 'error' })
+          showToast(
+            t('paymail_refused_cancel_hint', {
+              defaultValue: 'The receiver refused this payment. Cancel it to free the funds.'
+            }),
+            { type: 'error' }
+          )
           return
         }
         if (paymailRow) {
@@ -1929,7 +1934,7 @@ export function WalletHomeScreen({ topLeft }: WalletHomeScreenProps = {}) {
               destinationPress — enrolment needs no wallet, and the Vault
               screen's own Deposit button runs the lazy wallet-creation path
               when it comes to that. */}
-          {activeProfile === 0 && (isVaultAvailable(selectedNetwork, activeProfile) || hasVaultMeta) && (
+          {(isVaultAvailable(selectedNetwork) || hasVaultMeta) && (
             <PressableScale
               haptic="confirm"
               onPress={() => router.push('/vault')}

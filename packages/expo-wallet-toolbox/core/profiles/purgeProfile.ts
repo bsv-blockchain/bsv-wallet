@@ -13,7 +13,7 @@
  * its own (one that throws does not stop the rest), and the answer says whether
  * every step ran clean — which only the retry cares about.
  *
- * Nothing here is imported from the app: the four things it touches arrive as
+ * Nothing here is imported from the app: the things it touches arrive as
  * `PurgeProfileIo`, so the sweep is testable without a device and the caller
  * owns the real stores.
  */
@@ -29,6 +29,8 @@ export interface PurgeProfileIo {
   /** Every database registered for this identity (the last eight characters of its key), on every network. */
   purgeDbFiles(keySuffix: string): Promise<void>
   clearArcTokens(index: number): Promise<void>
+  /** Both kinds of vault record for this identity. The removal proved them empty. */
+  forgetVaults(identityKey: string): Promise<void>
   getAllKeys(): Promise<readonly string[]>
   removeKeys(keys: string[]): Promise<void>
 }
@@ -58,6 +60,7 @@ export async function purgeProfile(target: PurgeTarget, io: PurgeProfileIo): Pro
 
   const { identityKey } = target
   if (identityKey) await step('databases', () => io.purgeDbFiles(identityKey.slice(-8)))
+  if (identityKey) await step('vault records', () => io.forgetVaults(identityKey))
   await step('arc token', () => io.clearArcTokens(target.index))
   await step('keys', async () => {
     const pattern = suffixPattern(target.index)

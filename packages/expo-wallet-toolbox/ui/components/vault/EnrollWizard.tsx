@@ -247,7 +247,9 @@ const MUST_USE_DIFFERENT: ReadonlySet<VaultErrorCode> = new Set<VaultErrorCode>(
   'mgmt-key-custom',
   'mgmt-key-unavailable',
   'attestation-invalid',
-  'pin-locked'
+  'pin-locked',
+  // every PIV slot holds a key: a new tap finds the same full YubiKey
+  'no-free-vault-slot'
 ])
 
 /**
@@ -337,6 +339,8 @@ export interface EnrollWizardProps {
       options?: {
         onProgress?: (progress: { checked: number; fraction: number }) => void
         signal?: AbortSignal
+        /** True when the person pressed the check button; false when the page started this check. */
+        requested?: boolean
       }
     ) => Promise<VaultCardFunds>
     args: (
@@ -429,6 +433,8 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
   /** The chain check for the card on the reset page or the slot-occupied page. null while it runs. */
   const [cardCheck, setCardCheck] = useState<VaultCardFunds | null>(null)
   const [checkRound, setCheckRound] = useState(0)
+  /** The next check comes from the person's button, not from the page itself. */
+  const checkAsked = useRef(false)
   /** How far the running check is, 0 to 1. null before the scan reports, or with no cardGate. */
   const [cardProgress, setCardProgress] = useState<number | null>(null)
   /** The running check: `skipCardCheck` stops it and drops its answer. */
@@ -495,6 +501,8 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
     setCardProgress(null)
     // a new check starts: the sentence ticked for an earlier result is not carried over to this one
     setLossAck(false)
+    const requested = checkAsked.current
+    checkAsked.current = false
     if (!gateSerial) return
     const unknown = (reason: string): VaultCardFunds => ({ kind: 'unknown', serial: gateSerial, reason, problems: 0 })
     if (!cardGate) {
@@ -507,7 +515,8 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
     cardGate
       .check(gateSerial, {
         onProgress: progress => run.live && setCardProgress(progress.fraction),
-        signal: controller.signal
+        signal: controller.signal,
+        requested
       })
       .then(
         result => run.live && setCardCheck(result),
@@ -520,6 +529,10 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
       if (cardRunRef.current === run) cardRunRef.current = null
     }
   }, [gateSerial, cardGate, checkRound])
+  const askCardCheck = () => {
+    checkAsked.current = true
+    setCheckRound(round => round + 1)
+  }
   /** The person does not wait for the check. The answer is "unknown": a reset still needs the loss sentence. */
   const skipCardCheck = () => {
     const run = cardRunRef.current
@@ -1262,11 +1275,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
           <BalancedText style={[styles.p, { color: colors.textSecondary }]}>
             {t('vault_card_skipped_body')}
           </BalancedText>
-          <ActionButton
-            label={t('vault_card_check')}
-            variant="outline"
-            onPress={() => setCheckRound(round => round + 1)}
-          />
+          <ActionButton label={t('vault_card_check')} variant="outline" onPress={askCardCheck} />
         </>
       )}
       {cardCheck?.kind === 'unknown' && cardCheck.reason !== 'skipped' && (
@@ -1280,13 +1289,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
               {t('vault_card_reason', { reason: cardCheck.reason })}
             </Text>
           )}
-          {cardGate && (
-            <ActionButton
-              label={t('vault_card_retry')}
-              variant="outline"
-              onPress={() => setCheckRound(round => round + 1)}
-            />
-          )}
+          {cardGate && <ActionButton label={t('vault_card_retry')} variant="outline" onPress={askCardCheck} />}
         </>
       )}
       {cardCheck && cardCheck.kind !== 'clear' && (

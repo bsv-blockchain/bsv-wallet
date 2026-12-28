@@ -419,6 +419,21 @@ test('the occupied-slot refusal holds on a driver that cannot read the slot key'
   expect((await mock.readVaultPublicKey(SERIAL))!.publicKey).toBe(held) // key intact
 })
 
+test('a key in a later retired slot is refused too, with 0x82 empty', async () => {
+  const asked: (number | null | undefined)[] = []
+  jest.spyOn(mock, 'isVaultSlotOccupied').mockImplementation(async (_serial, slot) => {
+    asked.push(slot)
+    return { occupied: slot === 0x95 }
+  })
+  const reset = jest.spyOn(mock, 'resetPivApplication')
+  await expect(
+    resetPivApplication({ serial: SERIAL, acknowledgeDestroysAllCredentials: true, acknowledgeFundsLoss: true })
+  ).rejects.toMatchObject({ code: 'slot-occupied' })
+  expect(asked).toHaveLength(20)
+  expect(reset).not.toHaveBeenCalled()
+  jest.restoreAllMocks()
+})
+
 test('a slot the card cannot prove empty is refused, and the consent still gets past it', async () => {
   // Both native drivers fail closed: only an explicit reference-not-found
   // (0x6A88) reports empty, and an imported key, a missing attestation slot or

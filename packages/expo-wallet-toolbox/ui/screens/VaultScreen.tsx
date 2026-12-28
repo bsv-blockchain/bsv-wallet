@@ -31,7 +31,7 @@ import {
   AppState
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { ArrowDownToLine, ArrowLeft, ArrowUpFromLine, CircleAlert, Lock } from 'lucide-react-native'
+import { ArrowDownToLine, ArrowLeft, ArrowUpFromLine, CircleAlert } from 'lucide-react-native'
 import { GroupedSection } from '../components/ui/GroupedList'
 import { ListRow } from '../components/ui/ListRow'
 import PressableScale from '../components/ui/PressableScale'
@@ -45,7 +45,6 @@ import { KeyChooser, vaultKeyLabel, formatVaultSerial } from '../components/vaul
 import { VaultBackdrop } from '../components/vault/VaultBackdrop'
 import { BalancedText } from '../components/ui/BalancedText'
 import { vaultErrorCopy } from '../components/vault/vaultErrorCopy'
-import { profileLabel } from '../../core/profiles/profileLabel'
 import { useVaultBalance } from '../hooks/useVaultBalance'
 import { useVaultCoverage } from '../hooks/useVaultCoverage'
 import { useExportWalletData } from '../hooks/useExportWalletData'
@@ -159,8 +158,7 @@ export function VaultScreen({ keyArt: KeyArt }: { keyArt?: HardwareKeyArtCompone
     storage,
     walletBuilding,
     buildWalletFromMnemonic,
-    activeProfile,
-    profiles
+    activeProfile
   } = useWallet()
   const { createMnemonic, hasStoredIdentity, secretsReady } = useLocalStorage()
 
@@ -1111,25 +1109,6 @@ export function VaultScreen({ keyArt: KeyArt }: { keyArt?: HardwareKeyArtCompone
       <View style={styles.iconBtn} />
     </View>
   )
-
-  // Only the default profile has a vault. Reachable here only through a deep
-  // link or a back stack that outlived a profile switch: no door, not even
-  // withdraw or chain restore, opens on another profile's identity.
-  if (activeProfile !== 0) {
-    return (
-      <View style={[styles.container, { backgroundColor: colors.backgroundSecondary, paddingTop: insets.top }]}>
-        {Header}
-        <View style={styles.centered}>
-          <Lock size={44} color={colors.textSecondary} />
-          <BalancedText style={[styles.p, { color: colors.textPrimary }]}>
-            {t('vault_profile_only_default', {
-              profile: profileLabel(profiles.find(p => p.index === 0) ?? { index: 0 }, t)
-            })}
-          </BalancedText>
-        </View>
-      </View>
-    )
-  }
 
   if (recoveryError) {
     return (

@@ -30,20 +30,16 @@
  *    testnet enrollment wizard sees as unknown, so the refusal set comes from
  *    `vaultStore.enrolledSerialsAcrossChains`, not `getMeta`.
  *
- * XQ-014 UPDATE. `vaultStore.enrolledSerialsAcrossChains` still only ever
- * sees ONE wallet identity: a vault belonging to a DIFFERENT identity on this
- * device was genuinely invisible to it, because SecureStore cannot be
- * enumerated across identities. `enrolledSerialRegistry.ts` closes most of
- * that gap: a plain, device-wide, non-secret set of bare serials that EVERY
- * identity's vaultStore writes to when it commits or fully removes an
- * enrolled key, checked below alongside the identity-scoped set and refused
- * exactly as unconditionally. What is left, and cannot be fully resolved
- * without the same cross-identity enumeration SecureStore disallows, is one
- * physical key committed under two different identities' vaults on this
- * device where one identity has since fully removed its own copy — see
- * enrolledSerialRegistry.ts's header. Against THAT narrower residual there is
- * still the one last, purely local signal — a key sitting in slot 0x82 means
- * this card is a vault key for SOME vault — so an occupied slot is refused
+ * XQ-014 UPDATE. `vaultStore.enrolledSerialsAcrossChains` reads the vault of
+ * every wallet profile on this phone, so a YubiKey shared by two profiles stays
+ * refused until both have dropped it. A vault of a wallet that is not in the
+ * profile store (another recovery phrase, used here before) is invisible to it,
+ * because SecureStore cannot be enumerated. `enrolledSerialRegistry.ts` covers
+ * most of that: a device-wide set of bare serials, checked below and refused
+ * exactly as unconditionally. What is left is one physical key shared with such
+ * a wallet, after a wallet here dropped its own copy. Against THAT there is
+ * still the one last, purely local signal — a key in any retired slot
+ * (0x82–0x95) means this card is a vault key for SOME vault — so it is refused
  * unless the caller passes `acknowledgeUnrecognizedVaultKey`. That one IS
  * overridable, because a card left over from a vault the user has already
  * abandoned is the whole reason this service exists; neither enrolled-serial
@@ -60,6 +56,7 @@ import { getVaultDriver } from './driver'
 import { enrolledSerialRegistry } from './enrolledSerialRegistry'
 import { withKeySession, VaultSessionGuard } from './session'
 import { requireFundsGate, type VaultResetClearance } from './resetClearance'
+import { VAULT_SLOT_MAX, VAULT_SLOT_MIN } from './pivSlot'
 import { VaultError } from './types'
 import { isVaultSerial, vaultStore, type VaultScopeToken } from './vaultStore'
 
@@ -121,7 +118,7 @@ export async function resetPivApplication(args: {
   requireChainCheck()
 
   const refuse = async () => {
-    // Across every chain, and including a key mid-removal. See the header.
+    // Across every profile and chain, and including a key mid-removal. See the header.
     const enrolled = new Set<string>([
       ...(await vaultStore.enrolledSerialsAcrossChains(scopeToken)),
       ...(args.refuseSerials ?? [])
@@ -172,13 +169,22 @@ export async function resetPivApplication(args: {
       // guard was a no-op on iOS and the whole consent below it unreachable
       // there. Occupancy fails closed on both platforms: anything short of the
       // card saying "no key here" counts as occupied and takes the consent.
-      if (args.acknowledgeUnrecognizedVaultKey !== true && (await driver.isVaultSlotOccupied(args.serial)).occupied) {
-        throw new VaultError(
-          'slot-occupied',
-          'This YubiKey already holds a vault key that belongs to no vault on this device',
-          undefined,
-          { serial: args.serial }
-        )
+      //
+      // Every retired slot is asked: a vault of another wallet can hold a key
+      // in any of them, with 0x82 empty. The first occupied slot is enough.
+      if (args.acknowledgeUnrecognizedVaultKey !== true) {
+        for (let slot = VAULT_SLOT_MIN; slot <= VAULT_SLOT_MAX; slot++) {
+          const { occupied } = await driver.isVaultSlotOccupied(args.serial, slot)
+          assertSessionCurrent(session, scopeToken)
+          if (occupied) {
+            throw new VaultError(
+              'slot-occupied',
+              'This YubiKey already holds a vault key that belongs to no vault on this device',
+              undefined,
+              { serial: args.serial }
+            )
+          }
+        }
       }
       assertSessionCurrent(session, scopeToken)
 

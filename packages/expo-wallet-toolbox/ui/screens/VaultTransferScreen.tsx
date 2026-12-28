@@ -34,7 +34,6 @@ import { showAlert } from '../components/ui/AlertCard'
 import { KeyChooser, vaultKeyLabel } from '../components/vault/KeyChooser'
 import { vaultErrorCopy, type VaultErrorParams } from '../components/vault/vaultErrorCopy'
 import { expectVaultBalance, useVaultBalance } from '../hooks/useVaultBalance'
-import { profileLabel } from '../../core/profiles/profileLabel'
 import {
   useTheme,
   spacing,
@@ -122,7 +121,7 @@ export function VaultTransferScreen() {
   const insets = useSafeAreaInsets()
   const { router, useLocalSearchParams } = loadExpoRouter()
   const { direction } = useLocalSearchParams<{ direction?: string }>()
-  const { managers, adminOriginator, selectedNetwork, storage, settings, activeProfile, profiles } = useWallet()
+  const { managers, adminOriginator, selectedNetwork, storage, settings, activeProfile } = useWallet()
   const { satoshisPerUSD, usdToFiat = {} } = useContext(ExchangeRateContext)
   const { balance, refresh } = useVaultBalance()
   const [meta, setMeta] = useState<VaultMeta | null>(null)
@@ -469,30 +468,6 @@ export function VaultTransferScreen() {
     refresh,
     router
   ])
-
-  // Only the default profile has a vault — see VaultScreen.
-  if (activeProfile !== 0) {
-    return (
-      <View style={[styles.container, { backgroundColor: colors.backgroundSecondary, paddingTop: insets.top }]}>
-        <View style={[styles.header, { borderBottomColor: colors.separator }]}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
-            <View style={[styles.headerBackWell, { backgroundColor: colors.surfaceSunken }]}>
-              <ArrowLeft size={16} color={colors.textPrimary} />
-            </View>
-          </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>{t('vault_title')}</Text>
-          <View style={styles.iconBtn} />
-        </View>
-        <View style={styles.body}>
-          <Text style={{ ...typography.body, color: colors.textSecondary, textAlign: 'center' }}>
-            {t('vault_profile_only_default', {
-              profile: profileLabel(profiles.find(p => p.index === 0) ?? { index: 0 }, t)
-            })}
-          </Text>
-        </View>
-      </View>
-    )
-  }
 
   return (
     <View style={[styles.container, { backgroundColor: colors.backgroundSecondary, paddingTop: insets.top }]}>

@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.2.0
+
+No native change: hosts do not rebuild.
+
+### Added
+
+- **Every wallet profile can have a vault.** `isVaultAvailable` and `isVaultPqcAvailable` no longer need profile 0. The same YubiKeys can serve several profiles: each ECDSA Vault takes the next empty retired PIV slot of a key (20 for each key), and a key can be in one Post-quantum Vault, because that Vault uses both OTP slots.
+- **`checkChain` in `VaultPqcSetupOptions`.** Set it to look on chain for an earlier Post-quantum Vault before the first tap.
+
+- **`requested` in the options of the wizard's `cardGate.check`.** It is true when the person pressed the check button, and false when the page started the check.
+
+### Changed
+
+- **A PIV reset looks in all 20 retired slots for a key of an unknown vault,** not only in 0x82.
+- **`setupVaultPqc` asks the chain nothing when OTP slot 2 of every key is empty.** It still looks first when a key has `overwriteSlot2`. The check for an earlier Vault moved to the first deposit: `depositToVaultPqc` throws `pqc-pool-empty` when an emptied earlier Vault used the same generation, and `refillVaultPqcPool` then moves the unused Vault to the next generation at one tap. It throws `pqc-funds-at-risk` when the earlier Vault may hold money, and `lookup-unknown` with no clear answer. A Vault that ever used an index is not checked and never moves.
+- **The refusal to reset or replace a YubiKey in use reads the vaults of every profile on the phone.**
+- **Removal of a wallet profile also removes its vault records,** and frees the YubiKeys that no other profile uses. Hosts with their own `PurgeProfileIo` must add `forgetVaults`.
+- **A YubiKey with no free slot offers "Use a different YubiKey"** in the wizard, in place of a retry.
+
+### Removed
+
+- The string `vault_profile_only_default`.
+
 ## 2.1.2
 
 Native change: `react-native-yubikey` (iOS and Android). Hosts rebuild, and a host with its own copy of the module syncs it, `nitrogen/generated` included. The toolbox and the module go together: 2.1.2 needs the new module.

@@ -53,9 +53,18 @@ import {
   type VaultPqcDepositWallet
 } from './deposit'
 import { isVaultPqcAvailable } from '../../toolboxConfig'
-import { buildVaultPqcLock, deriveEcdsaPublicKey, deriveSalt, ecdsaKeyId, VAULT_PQC_KEY_PROTOCOL, wotsKeysFromM } from './derive'
+import {
+  buildVaultPqcLock,
+  checkChallenge,
+  deriveEcdsaPublicKey,
+  deriveSalt,
+  deriveVaultId,
+  ecdsaKeyId,
+  VAULT_PQC_KEY_PROTOCOL,
+  wotsKeysFromM
+} from './derive'
 import { verifyVaultPqcMetaTag, type VaultPqcHmacWallet } from './metaAuthority'
-import { deriveVaultPqcMarkerScript } from './recovery'
+import { deriveVaultPqcMarkerScript, vaultPqcGenerationToMoveTo } from './recovery'
 import { VAULT_PQC_POOL_SIZE } from './setup'
 import { vaultPqcStore, type VaultPqcMeta, type VaultPqcPoolEntry } from './store'
 import { withPqcTap, type PqcTap } from './tap'
@@ -203,7 +212,8 @@ async function selectVaultPqcInputs(
   const cap = Math.min(VAULT_MAX_INPUTS, VAULT_HARD_MAX_INPUTS)
   const add = (current: number, value: number): number => {
     const next = current + value
-    if (!Number.isSafeInteger(next)) throw new VaultError('no-transaction', 'Vault value exceeds the safe integer range')
+    if (!Number.isSafeInteger(next))
+      throw new VaultError('no-transaction', 'Vault value exceeds the safe integer range')
     return next
   }
   const unused = new Set(meta.pool.map(p => p.index))
@@ -619,7 +629,10 @@ export async function vaultPqcAnswerRefill(
 /**
  * Refill the pool to VAULT_PQC_POOL_SIZE with one tap of any enrolled key
  * (check value first). Gated as a Vault output is: release flag, mainnet,
- * profile 0, and an authenticated meta. A full pool returns 0 without a tap.
+ * and an authenticated meta. A full pool returns 0 without a tap.
+ * A Vault that never used an index, in a generation that an earlier Vault of
+ * this wallet used, moves to the next free generation at the same one tap:
+ * same keys and secrets, new vault id, check value and pool.
  * Returns the number of entries added.
  */
 export async function refillVaultPqcPool(
@@ -638,6 +651,26 @@ export async function refillVaultPqcPool(
         'template-invalid',
         'Post-quantum Vault metadata could not be authenticated; recover the Vault before refilling'
       )
+    }
+    const generation = await vaultPqcGenerationToMoveTo(w, admin, meta, token)
+    if (generation !== null) {
+      const vaultId = await deriveVaultId(w, admin, generation)
+      const salts = await vaultPqcRefillSaltsFor(w, admin, { ...meta, vaultId, nextIndex: 0, pool: [] })
+      vaultPqcStore.assertScope(token)
+      const { check, pool } = await withPqcTap(
+        reason,
+        meta.keys.map(k => k.serial),
+        meta.check,
+        meta.vaultId,
+        async tap => ({
+          check: await tap.challenge(checkChallenge(vaultId)),
+          pool: await vaultPqcAnswerRefill(tap, salts)
+        })
+      )
+      vaultPqcStore.assertScope(token)
+      const next = { ...meta, vaultId, generation, check, nextIndex: pool.length, pool }
+      await vaultPqcStore.moveUnusedVault(token, next, meta, vaultPqcMetaTagger(w, admin))
+      return pool.length
     }
     if (meta.pool.length >= VAULT_PQC_POOL_SIZE) return 0
     const salts = await vaultPqcRefillSaltsFor(w, admin, meta)
@@ -658,7 +691,12 @@ export async function refillVaultPqcPool(
 /** The wots-plus-rfc8391 preimage for one input, checked against this
  * package's own SDK (the template links another @bsv/sdk copy). */
 function pqcPreimage(tx: Transaction, inputIndex: number, input: SelectedPqcOutput): number[] {
-  const preimage = WotsPlusRfc8391.sighashPreimage(tx as never, inputIndex, input.satoshis, input.lockingScript as never)
+  const preimage = WotsPlusRfc8391.sighashPreimage(
+    tx as never,
+    inputIndex,
+    input.satoshis,
+    input.lockingScript as never
+  )
   const txInput = tx.inputs[inputIndex]
   const own = TransactionSignature.format({
     sourceTXID: (txInput.sourceTXID ?? txInput.sourceTransaction!.id('hex')).toLowerCase(),
@@ -791,7 +829,9 @@ export async function withdrawFromVaultPqc(
         copySalts.push(Utils.toHex(await deriveSalt(w, admin, meta.vaultId, o.index)))
       }
       const refillSalts =
-        pqcAvailable && current && current.pool.length < REFILL_BELOW ? await vaultPqcRefillSaltsFor(w, admin, current) : []
+        pqcAvailable && current && current.pool.length < REFILL_BELOW
+          ? await vaultPqcRefillSaltsFor(w, admin, current)
+          : []
       vaultPqcStore.assertScope(token)
 
       // ── build ─────────────────────────────────────────────────────────
@@ -823,7 +863,10 @@ export async function withdrawFromVaultPqc(
       const created = await createOnce()
       if (!created.signableTransaction) {
         if (created.txid || created.tx) {
-          throw new VaultError('no-transaction', 'createAction returned a signed transaction for vault inputs; refusing')
+          throw new VaultError(
+            'no-transaction',
+            'createAction returned a signed transaction for vault inputs; refusing'
+          )
         }
         throw new VaultError('no-transaction', 'Vault spend produced no transaction')
       }
@@ -1002,7 +1045,10 @@ export async function withdrawFromVaultPqc(
         }
         const signedTx = Transaction.fromAtomicBEEF(signed.tx)
         if (signedTx.id('hex') !== txid) {
-          throw new VaultError('no-transaction', 'Held Vault spend transaction ID disagrees with its signed transaction')
+          throw new VaultError(
+            'no-transaction',
+            'Held Vault spend transaction ID disagrees with its signed transaction'
+          )
         }
         validateSignableSpendPlan(signedTx, sel.selected, outputs, VAULT_PQC_UNLOCK_LEN)
         prepared.forEach((p, k) => {
