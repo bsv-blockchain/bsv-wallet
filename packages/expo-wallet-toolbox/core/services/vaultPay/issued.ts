@@ -14,6 +14,9 @@ export interface IssuedVaultRequest {
   kind: 'r1c' | 'pqc'
   /** Key index: the salt index (r1c) or the pool index (pqc). */
   index: number
+  /** Which post-quantum vault made it (vaultPqcMark): a wallet can forget a vault
+   * and set up another one that counts from index 0 again. */
+  vault?: string
   nonce: string
   satoshis: number
   /** Unix seconds. */
@@ -31,6 +34,8 @@ export interface IssuedVaultRequest {
   /** `arrived`: a transaction that pays it is known, but not in the vault yet. */
   state: 'open' | 'arrived' | 'received'
   txid?: string
+  /** More transactions that paid this request into an ECDSA vault. */
+  more?: string[]
 }
 
 interface IssuedDocument {
@@ -99,6 +104,16 @@ export async function issuedSaltFloor(storageKey: string): Promise<number> {
   return (await readIssued(storageKey)).floor
 }
 
+/** The highest index a post-quantum request of `generation` took on this phone;
+ * -1 with none. Someone may still pay it, so no other output may take it. */
+export async function issuedPqcFloor(storageKey: string, generation: number): Promise<number> {
+  return (await readIssued(storageKey)).requests
+    .filter(
+      r => r.kind === 'pqc' && (JSON.parse(r.customInstructions) as { generation: number }).generation === generation
+    )
+    .reduce((max, r) => Math.max(max, r.index), -1)
+}
+
 export async function listIssued(storageKey: string): Promise<IssuedVaultRequest[]> {
   return (await readIssued(storageKey)).requests
 }
@@ -108,10 +123,13 @@ export async function listIssued(storageKey: string): Promise<IssuedVaultRequest
 export async function unpaidRunBelow(
   storageKey: string,
   kind: IssuedVaultRequest['kind'],
-  nextIndex: number
+  nextIndex: number,
+  vault?: string
 ): Promise<number> {
   const unpaid = new Set(
-    (await listIssued(storageKey)).filter(r => r.kind === kind && r.state === 'open').map(r => r.index)
+    (await listIssued(storageKey))
+      .filter(r => r.kind === kind && r.vault === vault && r.state === 'open')
+      .map(r => r.index)
   )
   let run = 0
   while (unpaid.has(nextIndex - 1 - run)) run++
@@ -121,7 +139,7 @@ export async function unpaidRunBelow(
 export async function addIssued(storageKey: string, request: IssuedVaultRequest): Promise<void> {
   await enqueue(async () => {
     const doc = await readIssued(storageKey)
-    if (doc.requests.some(r => r.index === request.index && r.kind === request.kind)) {
+    if (doc.requests.some(r => r.index === request.index && r.kind === request.kind && r.vault === request.vault)) {
       throw new VaultPayError('message-invalid', `Vault key index ${request.index} is already in a request`)
     }
     if (request.kind === 'r1c') doc.floor = Math.max(doc.floor, request.index)
@@ -133,7 +151,7 @@ export async function addIssued(storageKey: string, request: IssuedVaultRequest)
 export async function updateIssued(
   storageKey: string,
   nonce: string,
-  change: Partial<Pick<IssuedVaultRequest, 'text' | 'state' | 'txid'>>
+  change: Partial<Pick<IssuedVaultRequest, 'text' | 'state' | 'txid' | 'more'>>
 ): Promise<void> {
   await enqueue(async () => {
     const doc = await readIssued(storageKey)

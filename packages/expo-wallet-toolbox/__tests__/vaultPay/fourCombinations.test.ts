@@ -86,7 +86,7 @@ import { verifyRecoveredVaultPqc } from '../../core/services/vaultPqc/recovery'
 import { vaultPqcStore, type VaultPqcMeta } from '../../core/services/vaultPqc/store'
 import { WotsPlusRfc8391 } from '../../core/services/vaultPqc/template'
 import * as withdraw from '../../core/services/vaultPqc/withdraw'
-import { listIssued } from '../../core/services/vaultPay/issued'
+import { issuedPqcFloor, listIssued } from '../../core/services/vaultPay/issued'
 import {
   decodeVaultPayMessage,
   VAULT_TRANSACTION_MAX_BYTES,
@@ -402,6 +402,114 @@ describe('the rules of a payment', () => {
     tx.outputs[0].satoshis = 199_999
     await expect(payee.accept(tx.toAtomicBEEF())).rejects.toMatchObject({ code: 'no-matching-request' })
     expect(payee.outpoints()).toEqual([])
+  })
+})
+
+describe('a request belongs to one vault', () => {
+  /** Two people hold the same request, and both pay it. */
+  const paidTwice = async (kind: VaultPayKind, seed: number) => {
+    const first = await person('pqc', seed)
+    await first.deposit(900_000)
+    const second = await person('pqc', seed + 1)
+    await second.deposit(900_000)
+    const payee = await person(kind, seed + 2)
+    const request = await payee.request(200_000)
+    first.use()
+    const a = await first.pay(request.text!)
+    second.use()
+    const b = await second.pay(request.text!)
+    payee.use()
+    expect(await payee.accept(a.beef)).toMatchObject({ state: 'received', txid: a.txid, repeat: false })
+    return { payee, a, b }
+  }
+
+  it('a post-quantum vault refuses a second transaction for one request: its key may sign once', async () => {
+    const { payee, a, b } = await paidTwice('pqc', 21)
+    await expect(payee.accept(b.beef)).rejects.toMatchObject({ code: 'payment-mismatch' })
+    expect(payee.outpoints()).toEqual([`${a.txid}.0`])
+    expect(await payee.accept(a.beef)).toMatchObject({ txid: a.txid, repeat: true })
+    expectEveryInputSpends((await payee.withdrawAll()).txid)
+  })
+
+  it('an ECDSA vault takes a second transaction, says so once, and spends both', async () => {
+    const { payee, a, b } = await paidTwice('r1c', 24)
+    expect(await payee.accept(b.beef)).toMatchObject({ state: 'received', txid: b.txid, repeat: false })
+    for (const x of [a, b]) expect(await payee.accept(x.beef)).toMatchObject({ txid: x.txid, repeat: true })
+    expect(payee.outpoints().sort()).toEqual([`${a.txid}.0`, `${b.txid}.0`].sort())
+    const spent = await payee.withdrawAll()
+    expect(chain.tx(spent.txid)!.inputs).toHaveLength(2)
+    expectEveryInputSpends(spent.txid)
+    // spent, and handed over again: it does not come back
+    expect(await payee.accept(b.beef)).toMatchObject({ repeat: true })
+    expect(payee.outpoints()).toEqual([])
+  })
+
+  it('an ECDSA payment for a forgotten vault does not enter the next one', async () => {
+    const payer = await person('pqc', 27)
+    await payer.deposit(900_000)
+    const payee = await person('r1c', 28)
+    const request = await payee.request(200_000)
+    payer.use()
+    const sent = await payer.pay(request.text!)
+    payee.use()
+    await vaultStore.clear(vaultStore.captureScopeToken())
+    await seedOwnMeta(payee.wallet, {
+      v: 6,
+      vaultId: 'ab'.repeat(32),
+      revision: 1,
+      createdAt: 1_700_000_000_001,
+      keys: payee.keys
+    })
+    expect(await listVaultRequests()).toEqual([])
+    expect(await payee.watch()).toEqual([])
+    await expect(payee.accept(sent.beef)).rejects.toMatchObject({ code: 'no-matching-request' })
+    expect(payee.outpoints()).toEqual([])
+    await payee.deposit(150_000)
+    await payee.withdrawAll()
+  })
+
+  it('a post-quantum payment enters only a vault with the same secret', async () => {
+    const payer = await person('pqc', 29)
+    await payer.deposit(900_000)
+    const payee = await person('pqc', 30)
+    const request = await payee.request(200_000)
+    payer.use()
+    const sent = await payer.pay(request.text!)
+    payee.use()
+    const token = vaultPqcStore.captureScopeToken()
+    const meta = (await vaultPqcStore.getMeta(token))!
+    const store = (m: VaultPqcMeta) =>
+      vaultPqcStore.createMeta(token, m, x =>
+        computeVaultPqcMetaTag(payee.wallet as any, ADMIN, x, vaultPqcStore.getScope()!)
+      )
+
+    // another secret in the same generation, from index 0 again
+    await vaultPqcStore.clear(token)
+    await store({ ...meta, check: 'ab'.repeat(40) })
+    await expect(payee.accept(sent.beef)).rejects.toMatchObject({ code: 'no-matching-request' })
+    expect(await payee.watch()).toEqual([])
+    expect(await listVaultRequests()).toEqual([])
+
+    // the first vault again, as a recovery writes it
+    await vaultPqcStore.clear(token)
+    await store({ ...meta, createdAt: meta.createdAt + 5 })
+    expect(await listVaultRequests()).toHaveLength(1)
+    expect(await payee.accept(sent.beef)).toMatchObject({ state: 'received', repeat: false })
+  })
+
+  it('a new vault that counts from index 0 again can make requests', async () => {
+    const payee = await person('pqc', 31)
+    await payee.request(150_000)
+    const token = vaultPqcStore.captureScopeToken()
+    const meta = (await vaultPqcStore.getMeta(token))!
+    await vaultPqcStore.clear(token)
+    const pool = [{ index: 0, wotsPublicKeyHash: 'cd'.repeat(32) }, ...meta.pool]
+    await vaultPqcStore.createMeta(token, { ...meta, check: 'ab'.repeat(40), pool }, x =>
+      computeVaultPqcMetaTag(payee.wallet as any, ADMIN, x, vaultPqcStore.getScope()!)
+    )
+    expect((await payee.request(150_000)).index).toBe(0)
+    expect(await issuedPqcFloor(token.storageKey, 1)).toBe(0)
+    expect(await issuedPqcFloor(token.storageKey, 2)).toBe(-1)
   })
 })
 

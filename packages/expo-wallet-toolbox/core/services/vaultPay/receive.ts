@@ -6,7 +6,7 @@
  * transaction over, or this wallet finds the marker of an open request on the
  * chain. The second way needs nothing from the sender.
  */
-import { LockingScript, Random, Transaction, Utils } from '@bsv/sdk'
+import { Hash, LockingScript, Random, Transaction, Utils } from '@bsv/sdk'
 import { getVaultChainLookup, lookupMarker, type VaultChainLookup } from '../vault/markerLookup'
 import { VAULT_PQC_ACTION_LABEL } from '../vault/pqcLabel'
 import {
@@ -14,6 +14,7 @@ import {
   isOwnVaultOutput,
   listVaultBasketOutpoints,
   VAULT_BASKET,
+  vaultTakesInstructions,
   type VaultOutputSpec,
   type VaultTransferOptions
 } from '../vault/transfers'
@@ -25,7 +26,7 @@ import {
   VAULT_PQC_BASKET,
   type VaultPqcDepositWallet
 } from '../vaultPqc/deposit'
-import { vaultPqcStore } from '../vaultPqc/store'
+import { vaultPqcStore, type VaultPqcMeta } from '../vaultPqc/store'
 import { scanVaultOutputPages } from '../vaultPqc/transferHelpers'
 import type { VaultAddress } from './address'
 import { VaultPayError } from './errors'
@@ -59,13 +60,37 @@ const assertToken = (kind: VaultPayKind, token: VaultScopeToken): void =>
 
 export const vaultRequestIsExpired = (r: Pick<IssuedVaultRequest, 'expiry'>): boolean => r.expiry <= nowSeconds()
 
-/** The requests of the active wallet, each with the scope it belongs to. */
+/** Names one post-quantum vault: its generation and its OTP secret (through the
+ * check value). A recovery with the same secret gives the same mark. */
+const vaultPqcMark = (meta: VaultPqcMeta): string =>
+  Utils.toHex(Hash.sha256(Utils.toArray(`vault request ${meta.generation} ${meta.check}`, 'utf8') as number[]))
+
+/** Which stored requests the vault that is set up now can take. A payment for a
+ * vault that was forgotten must not enter another one: an ECDSA vault refuses
+ * to work with it, and a post-quantum vault cannot open it. */
+async function currentVaultTakes(
+  kind: VaultPayKind,
+  token: VaultScopeToken
+): Promise<(request: IssuedVaultRequest) => boolean> {
+  if (kind === 'r1c') {
+    const meta = await vaultStore.getMeta(token)
+    return r => !!meta && vaultTakesInstructions(meta, r.customInstructions)
+  }
+  const meta = await vaultPqcStore.getMeta(token)
+  const mark = meta && vaultPqcMark(meta)
+  return r => !!mark && r.vault === mark
+}
+
+/** The requests of the active wallet's vault, each with the scope it belongs to. */
 async function requestsInScope(): Promise<{ token: VaultScopeToken; request: IssuedVaultRequest }[]> {
   const tokens = (['r1c', 'pqc'] as const).map(kind => ({ kind, token: captureToken(kind) }))
   const lists = await Promise.all(
-    tokens.map(async ({ kind, token }) =>
-      (await listIssued(token.storageKey)).filter(r => r.kind === kind).map(request => ({ token, request }))
-    )
+    tokens.map(async ({ kind, token }) => {
+      const own = (await listIssued(token.storageKey)).filter(r => r.kind === kind)
+      if (own.length === 0) return []
+      const takes = await currentVaultTakes(kind, token)
+      return own.filter(takes).map(request => ({ token, request }))
+    })
   )
   return lists.flat()
 }
@@ -90,8 +115,18 @@ export async function createVaultRequest(
   const { publicKey: identityKey } = await w.getPublicKey({ identityKey: true }, admin)
   let made: { record: IssuedVaultRequest; terms: VaultRequestTerms; token: VaultScopeToken } | undefined
 
+  let mark: string | undefined
+
   const beforeOutput = async (nextIndex: number, token: VaultScopeToken): Promise<void> => {
-    if ((await unpaidRunBelow(token.storageKey, kind, nextIndex)) >= VAULT_REQUEST_LIMIT[kind]) {
+    if (token.chain !== 'main' && token.chain !== 'test') {
+      throw new VaultError('not-on-mainnet', 'Vault payments are only available on mainnet')
+    }
+    if (kind === 'pqc') {
+      const meta = await vaultPqcStore.getMeta(token)
+      if (!meta) throw new VaultError('pqc-not-enrolled', 'No post-quantum vault is set up')
+      mark = vaultPqcMark(meta)
+    }
+    if ((await unpaidRunBelow(token.storageKey, kind, nextIndex, mark)) >= VAULT_REQUEST_LIMIT[kind]) {
       throw new VaultPayError('too-many-requests', `${VAULT_REQUEST_LIMIT[kind]} payment requests in a row are unpaid`)
     }
   }
@@ -101,9 +136,6 @@ export async function createVaultRequest(
     token: VaultScopeToken
   ): Promise<void> => {
     const [vault, ...companions] = o.outputs
-    if (token.chain !== 'main' && token.chain !== 'test') {
-      throw new VaultError('not-on-mainnet', 'Vault payments are only available on mainnet')
-    }
     const terms: VaultRequestTerms = {
       network: token.chain as VaultRequestNetwork,
       identityKey,
@@ -121,6 +153,7 @@ export async function createVaultRequest(
     const issued: IssuedVaultRequest = {
       kind,
       index: o.index,
+      vault: mark,
       nonce: terms.nonce,
       satoshis,
       expiry: terms.expiry,
@@ -222,7 +255,7 @@ function take(
 ): Promise<VaultPaymentReceipt> {
   const run = async (): Promise<VaultPaymentReceipt> => {
     const { kind, nonce, satoshis } = request
-    const before = (await listIssued(token.storageKey)).find(r => r.kind === kind && r.nonce === nonce)?.state
+    const before = (await listIssued(token.storageKey)).find(r => r.nonce === nonce)
     const tx = readTransaction(beef)
     const txid = tx.id('hex')
     if (!pays(tx, request)) {
@@ -232,6 +265,20 @@ function take(
     const own = kind === 'r1c' ? isOwnVaultOutput : isOwnVaultPqcOutput
     if (!(await own(w, admin, request.customInstructions, lock))) {
       throw new VaultPayError('payment-mismatch', 'The stored request does not rebuild the vault output')
+    }
+    const received = before?.state === 'received'
+    // On record already: the vault may have spent it since, so the basket is not asked.
+    if (received && (before.txid === txid || before.more?.includes(txid))) {
+      return { state: 'received', txid, satoshis, nonce, repeat: true }
+    }
+    if (!(await currentVaultTakes(kind, token))(request)) {
+      throw new VaultPayError('no-matching-request', 'The request is from a vault that this wallet forgot')
+    }
+    // A second transaction for one request: from a second payer, or a copy. Both
+    // lock to one script. An ECDSA vault can spend both. A post-quantum key may
+    // sign once only, so its vault keeps the first.
+    if (kind === 'pqc' && received) {
+      throw new VaultPayError('payment-mismatch', 'Another transaction already paid this request')
     }
     assertToken(kind, token)
     if (!(await basketHolds(w, admin, kind, token, `${txid}.0`))) {
@@ -260,12 +307,17 @@ function take(
       } catch (e) {
         // For example no proof yet. The transaction is known; the watch retries.
         console.log('[vault-pay] payment not taken yet:', (e as Error)?.message)
-        await updateIssued(token.storageKey, nonce, { state: 'arrived', txid })
-        return { state: 'waiting', txid, satoshis, nonce, repeat: before !== 'open' }
+        // A first payment that is in the vault stays the one on record.
+        if (!received) await updateIssued(token.storageKey, nonce, { state: 'arrived', txid })
+        return { state: 'waiting', txid, satoshis, nonce, repeat: before?.txid === txid }
       }
     }
-    await updateIssued(token.storageKey, nonce, { state: 'received', txid })
-    return { state: 'received', txid, satoshis, nonce, repeat: before === 'received' }
+    await updateIssued(
+      token.storageKey,
+      nonce,
+      received ? { more: [...(before.more ?? []), txid] } : { state: 'received', txid }
+    )
+    return { state: 'received', txid, satoshis, nonce, repeat: false }
   }
   const next = takeTail.then(run, run)
   takeTail = next.catch(() => undefined)
@@ -330,7 +382,7 @@ export async function watchVaultRequests(
             txid,
             satoshis: request.satoshis,
             nonce: request.nonce,
-            repeat: request.state !== 'open'
+            repeat: request.state !== 'open' && request.txid === txid
           })
         } else receipts.push(await take(w, admin, token, request, found.beef))
         break

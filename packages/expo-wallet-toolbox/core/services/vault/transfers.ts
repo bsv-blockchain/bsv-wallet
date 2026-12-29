@@ -2730,6 +2730,18 @@ export interface VaultRequestAddress {
   commitments: string[]
 }
 
+/** True when an output with `customInstructions` fits the vault `meta` describes,
+ * so it can join its basket (requireOutputMetaConsistency). */
+export function vaultTakesInstructions(meta: VaultMeta, customInstructions: string): boolean {
+  const ci = decodeVaultInstructionsV7(customInstructions)
+  return (
+    !!ci &&
+    ci.vaultId === meta.vaultId &&
+    ci.createdAt === meta.createdAt &&
+    (ci.revision < meta.revision || (ci.revision === meta.revision && sameInstructionKeys(meta.keys, ci.keys)))
+  )
+}
+
 /** True when `lockingScript` is this wallet's own lock for `customInstructions`. */
 export async function isOwnVaultOutput(
   w: VaultWallet,
