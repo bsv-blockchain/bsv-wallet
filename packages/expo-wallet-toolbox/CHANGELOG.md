@@ -15,6 +15,8 @@ No native change: hosts do not rebuild.
   - The carriers: a QR code, still or moving (`vaultPayCode`, `VaultPayCodeReader`), the nearby radios
     (`hostVaultPayListener`, `deliverVaultPaymentNearby`), a live link (`deliverVaultPaymentDirect`), and any channel
     that moves text (`vaultPayText`).
+  - A request belongs to the vault that made it: its payment never enters a vault that was set up later. When two
+    people pay one request, an ECDSA vault takes both transactions, and a Post-quantum vault takes the first one only.
 - A nearby frame of kind `vault` (byte 0x03). An older version refuses it as unknown and takes no money.
 - Direct pay hands a vault payment to the vault, never to everyday spending.
 

@@ -156,6 +156,13 @@ Receive works in two ways, and both end in the same check:
 The check: the first outputs equal the request byte for byte, and the transaction is valid (SPV).
 The wallet then inserts the vault output into its own vault basket with its own record.
 
+A request belongs to the vault that made it. After a person forgets a vault and sets up another one,
+the old request is not listed or watched, and its payment does not enter the new vault. A recovery of
+the same vault makes the request valid again.
+
+Two people can pay one request. An ECDSA vault takes both transactions and can spend both. A
+post-quantum vault takes the first one only, because its one-time key may sign once.
+
 ## Sender
 
 1. Check the signature, the expiry, the nonce, the network, the amounts, the templates and that no

@@ -30,7 +30,15 @@ import { vaultPqcStore, type VaultPqcMeta } from '../vaultPqc/store'
 import { scanVaultOutputPages } from '../vaultPqc/transferHelpers'
 import type { VaultAddress } from './address'
 import { VaultPayError } from './errors'
-import { addIssued, issuedSaltFloor, listIssued, unpaidRunBelow, updateIssued, type IssuedVaultRequest } from './issued'
+import {
+  addIssued,
+  issuedSaltFloor,
+  listIssued,
+  noteArrived,
+  unpaidRunBelow,
+  updateIssued,
+  type IssuedVaultRequest
+} from './issued'
 import {
   encodeVaultRequest,
   parseVaultRequestPayload,
@@ -88,8 +96,15 @@ async function requestsInScope(): Promise<{ token: VaultScopeToken; request: Iss
     tokens.map(async ({ kind, token }) => {
       const own = (await listIssued(token.storageKey)).filter(r => r.kind === kind)
       if (own.length === 0) return []
-      const takes = await currentVaultTakes(kind, token)
-      return own.filter(takes).map(request => ({ token, request }))
+      try {
+        const takes = await currentVaultTakes(kind, token)
+        return own.filter(takes).map(request => ({ token, request }))
+      } catch (e) {
+        // An unreadable vault record must not stop the vault of the other kind.
+        assertToken(kind, token)
+        console.log('[vault-pay] vault record not read:', (e as Error)?.message)
+        return []
+      }
     })
   )
   return lists.flat()
@@ -212,25 +227,36 @@ export interface VaultPaymentReceipt {
   repeat: boolean
 }
 
+const alreadyPaidPqc = (): VaultPayError =>
+  new VaultPayError('payment-mismatch', 'Another transaction already paid this request')
+
+/** True when the vault basket has `outpoint`. For a post-quantum vault it throws
+ * when another output has the same lock: that key may sign once only. */
 async function basketHolds(
   w: VaultPqcDepositWallet,
   admin: string,
   kind: VaultPayKind,
   token: VaultScopeToken,
-  outpoint: string
+  outpoint: string,
+  lock: string
 ): Promise<boolean> {
   if (kind === 'r1c') return (await listVaultBasketOutpoints(w, admin, token)).has(outpoint)
   let found = false
+  let other = false
   await scanVaultOutputPages(
     w,
     admin,
     VAULT_PQC_BASKET,
     'locking scripts',
     rows => {
-      if (rows.some(r => r.outpoint.toLowerCase() === outpoint)) found = true
+      for (const r of rows) {
+        if (r.outpoint.toLowerCase() === outpoint) found = true
+        else if (r.lockingScript === lock) other = true
+      }
     },
     token
   )
+  if (other && !found) throw alreadyPaidPqc()
   return found
 }
 
@@ -277,11 +303,9 @@ function take(
     // A second transaction for one request: from a second payer, or a copy. Both
     // lock to one script. An ECDSA vault can spend both. A post-quantum key may
     // sign once only, so its vault keeps the first.
-    if (kind === 'pqc' && received) {
-      throw new VaultPayError('payment-mismatch', 'Another transaction already paid this request')
-    }
+    if (kind === 'pqc' && received) throw alreadyPaidPqc()
     assertToken(kind, token)
-    if (!(await basketHolds(w, admin, kind, token, `${txid}.0`))) {
+    if (!(await basketHolds(w, admin, kind, token, `${txid}.0`, lock.toHex()))) {
       assertToken(kind, token)
       try {
         await w.internalizeAction(
@@ -307,15 +331,21 @@ function take(
       } catch (e) {
         // For example no proof yet. The transaction is known; the watch retries.
         console.log('[vault-pay] payment not taken yet:', (e as Error)?.message)
-        // A first payment that is in the vault stays the one on record.
-        if (!received) await updateIssued(token.storageKey, nonce, { state: 'arrived', txid })
-        return { state: 'waiting', txid, satoshis, nonce, repeat: before?.txid === txid }
+        const pending = before?.pending ?? []
+        if (!received) await noteArrived(token.storageKey, nonce, txid)
+        else if (!pending.includes(txid)) {
+          await updateIssued(token.storageKey, nonce, { pending: [...pending, txid] })
+        }
+        const repeat = received ? pending.includes(txid) : before?.state === 'arrived'
+        return { state: 'waiting', txid, satoshis, nonce, repeat }
       }
     }
     await updateIssued(
       token.storageKey,
       nonce,
-      received ? { more: [...(before.more ?? []), txid] } : { state: 'received', txid }
+      received
+        ? { more: [...(before.more ?? []), txid], pending: before.pending?.filter(id => id !== txid) }
+        : { state: 'received', txid }
     )
     return { state: 'received', txid, satoshis, nonce, repeat: false }
   }
@@ -362,30 +392,41 @@ export async function watchVaultRequests(
   chainLookup?: VaultChainLookup
 ): Promise<VaultPaymentReceipt[]> {
   const open = (await requestsInScope()).filter(
-    ({ request: r }) => r.state !== 'received' && r.text && r.expiry + VAULT_REQUEST_WATCH_SECONDS > nowSeconds()
+    ({ request: r }) =>
+      (r.state !== 'received' || !!r.pending?.length) && r.text && r.expiry + VAULT_REQUEST_WATCH_SECONDS > nowSeconds()
   )
   const receipts: VaultPaymentReceipt[] = []
   for (const { token, request } of open) {
     const lookup = chainLookup ?? getVaultChainLookup(token.chain)
     try {
       const history = await lookupMarker(lookup, request.marker)
+      let unconfirmed: string | undefined
+      let taken = false
       for (const txid of history.status === 'none' ? [] : history.txids) {
         const found = await lookup.transactionForTxid(txid)
         if (!found) continue
         const tx = readTransaction(found.beef)
         // Anyone can pay a marker address; only the exact outputs count.
         if (tx.id('hex') !== txid.toLowerCase() || !pays(tx, request)) continue
+        // Not the end of the search: an unconfirmed copy must not hide a confirmed payment.
         if (!found.confirmed) {
-          await updateIssued(token.storageKey, request.nonce, { state: 'arrived', txid })
-          receipts.push({
-            state: 'waiting',
-            txid,
-            satoshis: request.satoshis,
-            nonce: request.nonce,
-            repeat: request.state !== 'open' && request.txid === txid
-          })
-        } else receipts.push(await take(w, admin, token, request, found.beef))
-        break
+          unconfirmed ??= txid
+          continue
+        }
+        receipts.push(await take(w, admin, token, request, found.beef))
+        taken = true
+        if (request.kind === 'pqc') break // its key may sign once: one transaction only
+      }
+      if (unconfirmed && !taken) {
+        const before = await noteArrived(token.storageKey, request.nonce, unconfirmed)
+        if (before?.state === 'received') continue
+        receipts.push({
+          state: 'waiting',
+          txid: unconfirmed,
+          satoshis: request.satoshis,
+          nonce: request.nonce,
+          repeat: before?.state === 'arrived'
+        })
       }
     } catch (e) {
       assertToken(request.kind, token)

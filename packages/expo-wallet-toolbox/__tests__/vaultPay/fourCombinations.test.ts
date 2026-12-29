@@ -86,7 +86,7 @@ import { verifyRecoveredVaultPqc } from '../../core/services/vaultPqc/recovery'
 import { vaultPqcStore, type VaultPqcMeta } from '../../core/services/vaultPqc/store'
 import { WotsPlusRfc8391 } from '../../core/services/vaultPqc/template'
 import * as withdraw from '../../core/services/vaultPqc/withdraw'
-import { issuedPqcFloor, listIssued } from '../../core/services/vaultPay/issued'
+import { issuedPqcFloor, listIssued, updateIssued } from '../../core/services/vaultPay/issued'
 import {
   decodeVaultPayMessage,
   VAULT_TRANSACTION_MAX_BYTES,
@@ -407,7 +407,7 @@ describe('the rules of a payment', () => {
 
 describe('a request belongs to one vault', () => {
   /** Two people hold the same request, and both pay it. */
-  const paidTwice = async (kind: VaultPayKind, seed: number) => {
+  const paidTwice = async (kind: VaultPayKind, seed: number, take = true) => {
     const first = await person('pqc', seed)
     await first.deposit(900_000)
     const second = await person('pqc', seed + 1)
@@ -419,8 +419,8 @@ describe('a request belongs to one vault', () => {
     second.use()
     const b = await second.pay(request.text!)
     payee.use()
-    expect(await payee.accept(a.beef)).toMatchObject({ state: 'received', txid: a.txid, repeat: false })
-    return { payee, a, b }
+    if (take) expect(await payee.accept(a.beef)).toMatchObject({ state: 'received', txid: a.txid, repeat: false })
+    return { payee, a, b, request }
   }
 
   it('a post-quantum vault refuses a second transaction for one request: its key may sign once', async () => {
@@ -429,6 +429,76 @@ describe('a request belongs to one vault', () => {
     expect(payee.outpoints()).toEqual([`${a.txid}.0`])
     expect(await payee.accept(a.beef)).toMatchObject({ txid: a.txid, repeat: true })
     expectEveryInputSpends((await payee.withdrawAll()).txid)
+  })
+
+  it('a slow chain look does not undo a payment that was handed over in the meantime', async () => {
+    const { payee, a, b } = await paidTwice('pqc', 32, false)
+    chain.setConfirmed(b.txid, false)
+    const real = fakeChainLookup(chain)
+    let handedOver = false
+    const slow = {
+      ...real,
+      transactionForTxid: async (txid: string) => {
+        const found = await real.transactionForTxid(txid)
+        if (!handedOver) {
+          handedOver = true
+          expect(await payee.accept(a.beef)).toMatchObject({ state: 'received' })
+        }
+        return txid === a.txid ? null : found // the service does not show it yet
+      }
+    }
+    expect(await watchVaultRequests(payee.wallet, ADMIN, slow)).toEqual([])
+    expect(handedOver).toBe(true)
+    expect((await listVaultRequests())[0]).toMatchObject({ state: 'received', txid: a.txid })
+    chain.setConfirmed(b.txid, true)
+    expect(await payee.watch()).toEqual([])
+    await expect(payee.accept(b.beef)).rejects.toMatchObject({ code: 'payment-mismatch' })
+    expect(payee.outpoints()).toEqual([`${a.txid}.0`])
+  })
+
+  it('a post-quantum vault also refuses it when only the basket knows the first one', async () => {
+    const { payee, a, b, request } = await paidTwice('pqc', 35)
+    const { storageKey } = vaultPqcStore.captureScopeToken()
+    await updateIssued(storageKey, request.nonce, { state: 'arrived' }) // the app stopped before the last write
+    await expect(payee.accept(b.beef)).rejects.toMatchObject({ code: 'payment-mismatch' })
+    expect(await payee.accept(a.beef)).toMatchObject({ state: 'received' })
+    expect(payee.outpoints()).toEqual([`${a.txid}.0`])
+  })
+
+  it.each(['r1c', 'pqc'] as const)('an unconfirmed copy does not hide a confirmed payment (%s)', async kind => {
+    for (const [seed, stuck] of [
+      [38, 'a'],
+      [42, 'b']
+    ] as const) {
+      const paid = await paidTwice(kind, seed + (kind === 'pqc' ? 10 : 0), false)
+      const confirmed = stuck === 'a' ? paid.b : paid.a
+      chain.setConfirmed(paid[stuck].txid, false)
+      expect(await paid.payee.watch()).toMatchObject([{ state: 'received', txid: confirmed.txid, repeat: false }])
+      expect(paid.payee.outpoints()).toEqual([`${confirmed.txid}.0`])
+    }
+  })
+
+  it('an ECDSA vault retries a second transaction that it could not take', async () => {
+    const { payee, b } = await paidTwice('r1c', 60)
+    jest.spyOn(payee.wallet, 'internalizeAction').mockRejectedValueOnce(new Error('no proof'))
+    expect(await payee.accept(b.beef)).toMatchObject({ state: 'waiting', txid: b.txid, repeat: false })
+    expect(payee.outpoints()).toHaveLength(1)
+    expect(await payee.watch()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ state: 'received', txid: b.txid, repeat: false })])
+    )
+    expect(payee.outpoints()).toHaveLength(2)
+    expect(await payee.watch()).toEqual([])
+  })
+
+  it('an unreadable vault record of one kind does not stop the other kind', async () => {
+    const payee = await person('pqc', 63)
+    await payee.request(150_000)
+    const ecdsa = await person('r1c', 63)
+    expect(ecdsa.identityKey).toBe(payee.identityKey)
+    await ecdsa.request(150_000)
+    expect(await listVaultRequests()).toHaveLength(2)
+    jest.spyOn(vaultPqcStore, 'getMeta').mockRejectedValueOnce(new Error('corrupt'))
+    expect((await listVaultRequests()).map(r => r.kind)).toEqual(['r1c'])
   })
 
   it('an ECDSA vault takes a second transaction, says so once, and spends both', async () => {

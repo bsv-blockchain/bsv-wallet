@@ -36,6 +36,8 @@ export interface IssuedVaultRequest {
   txid?: string
   /** More transactions that paid this request into an ECDSA vault. */
   more?: string[]
+  /** The same, but the wallet could not take them yet: the chain watch retries. */
+  pending?: string[]
 }
 
 interface IssuedDocument {
@@ -151,12 +153,31 @@ export async function addIssued(storageKey: string, request: IssuedVaultRequest)
 export async function updateIssued(
   storageKey: string,
   nonce: string,
-  change: Partial<Pick<IssuedVaultRequest, 'text' | 'state' | 'txid' | 'more'>>
+  change: Partial<Pick<IssuedVaultRequest, 'text' | 'state' | 'txid' | 'more' | 'pending'>>
 ): Promise<void> {
   await enqueue(async () => {
     const doc = await readIssued(storageKey)
     doc.requests = doc.requests.map(r => (r.nonce === nonce ? { ...r, ...change } : r))
     await kv().setKeyValue(issuedKey(storageKey), JSON.stringify(doc))
+  })
+}
+
+/** Notes that a transaction which pays the request is known. A request that is
+ * paid already keeps its state: a slow lookup may end after a hand-over. Gives
+ * the record as it was. */
+export async function noteArrived(
+  storageKey: string,
+  nonce: string,
+  txid: string
+): Promise<IssuedVaultRequest | undefined> {
+  return await enqueue(async () => {
+    const doc = await readIssued(storageKey)
+    const before = doc.requests.find(r => r.nonce === nonce)
+    if (before && before.state !== 'received') {
+      doc.requests = doc.requests.map(r => (r === before ? { ...r, state: 'arrived' as const, txid } : r))
+      await kv().setKeyValue(issuedKey(storageKey), JSON.stringify(doc))
+    }
+    return before
   })
 }
 
