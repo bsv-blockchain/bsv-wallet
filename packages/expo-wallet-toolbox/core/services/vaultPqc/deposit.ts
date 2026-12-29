@@ -245,6 +245,121 @@ export async function requireNoHeldVaultPqcDeposit(w: VaultPqcDepositWallet, adm
   }
 }
 
+/** Every gate of a new output, before a pool entry is taken. */
+async function requirePqcDepositReady(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  satoshis: number,
+  token: VaultScopeToken,
+  what: string,
+  opts?: VaultTransferOptions
+): Promise<VaultPqcMeta> {
+  vaultPqcStore.assertScope(token)
+  requireReleased(opts, token, what)
+  if (!Number.isSafeInteger(satoshis) || satoshis < VAULT_DEPOSIT_MIN) {
+    throw new VaultError('below-dust', `Vault deposits must be at least ${VAULT_DEPOSIT_MIN} satoshis`)
+  }
+  await requireOnline(opts)
+  vaultPqcStore.assertScope(token)
+  await requirePrivateBackup(opts, what)
+  vaultPqcStore.assertScope(token)
+  const meta = await requireAuthenticatedPqcMeta(w, admin, token)
+  await requireNoHeldVaultPqcDeposit(w, admin, token)
+  if (meta.pool.length === 0) {
+    throw new VaultError('pqc-pool-empty', 'The post-quantum vault has no unused indices')
+  }
+  // First deposit only. A taken generation has no index this Vault may use:
+  // the refill tap moves the Vault to a free one (refillVaultPqcPool).
+  if ((await vaultPqcGenerationToMoveTo(w, admin, meta, token)) !== null) {
+    throw new VaultError('pqc-pool-empty', 'An earlier Vault used this generation; refill to move to a free one')
+  }
+  return meta
+}
+
+/** The vault output for a pool entry and its marker, in the order recovery needs. */
+async function pqcOutputPair(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  token: VaultScopeToken,
+  meta: VaultPqcMeta,
+  entry: VaultPqcPoolEntry,
+  satoshis: number,
+  outputDescription: string
+): Promise<[vault: VaultOutputSpec, marker: VaultOutputSpec]> {
+  const lockingScript = await buildVaultPqcPoolLock(w, admin, meta.generation, entry)
+  vaultPqcStore.assertScope(token)
+  const markerScript = await deriveVaultPqcMarkerScript(w, admin, token.chain, meta.generation, entry.index)
+  vaultPqcStore.assertScope(token)
+  return [
+    {
+      satoshis,
+      lockingScript: lockingScript.toHex(),
+      outputDescription,
+      basket: VAULT_PQC_BASKET,
+      customInstructions: JSON.stringify({
+        v: 1,
+        type: 'PQC',
+        generation: meta.generation,
+        index: entry.index,
+        createdAt: meta.createdAt
+      }),
+      tags: ['vault']
+    },
+    { satoshis: 1, lockingScript: markerScript, outputDescription: 'Post-quantum Vault marker' }
+  ]
+}
+
+/**
+ * The outputs of a payment request (vaultPay/receive.ts): a deposit that
+ * another wallet makes. No tap is needed. The pool entry is gone before
+ * `record` runs and never goes back: a sender may hold the request forever,
+ * and the entry's WOTS+ key may sign once only.
+ */
+export async function createVaultPqcRequestOutputs(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  satoshis: number,
+  hooks: {
+    beforeOutput: (nextIndex: number, token: VaultScopeToken) => Promise<void>
+    record: (
+      made: { outputs: VaultOutputSpec[]; index: number; address: { ecdsaHash: string; wotsHash: string } },
+      token: VaultScopeToken
+    ) => Promise<void>
+  },
+  opts?: VaultTransferOptions
+): Promise<void> {
+  const token = vaultPqcStore.captureScopeToken()
+  await withVaultMutation(async () => {
+    const meta = await requirePqcDepositReady(w, admin, satoshis, token, 'Post-quantum Vault payment request', opts)
+    await hooks.beforeOutput(Math.min(...meta.pool.map(p => p.index)), token)
+    const { entry } = await vaultPqcStore.takePoolEntry(token, meta, vaultPqcMetaTagger(w, admin))
+    const outputs = await pqcOutputPair(w, admin, token, meta, entry, satoshis, 'Post-quantum Vault payment request')
+    const bytes = Uint8Array.from(Utils.toArray(outputs[0].lockingScript, 'hex') as number[])
+    const { ecdsaPublicKeyHash } = WotsPlusRfc8391.decode({ toUint8Array: () => bytes } as never)
+    const address = { ecdsaHash: Utils.toHex(Array.from(ecdsaPublicKeyHash)), wotsHash: entry.wotsPublicKeyHash }
+    await hooks.record({ outputs, index: entry.index, address }, token)
+  })
+}
+
+/** True when `lockingScript` is locked to this wallet's ECDSA key for the
+ * index in `customInstructions`. The WOTS+ half is proven by the next tap. */
+export async function isOwnVaultPqcOutput(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  customInstructions: string,
+  lockingScript: LockingScript
+): Promise<boolean> {
+  try {
+    const ci = JSON.parse(customInstructions) as { generation: number; index: number }
+    const bytes = Uint8Array.from(lockingScript.toBinary())
+    const { wotsPublicKeyHash } = WotsPlusRfc8391.decode({ toUint8Array: () => bytes } as never)
+    const entry = { index: ci.index, wotsPublicKeyHash: Utils.toHex(Array.from(wotsPublicKeyHash)) }
+    return (await buildVaultPqcPoolLock(w, admin, ci.generation, entry)).toHex() === lockingScript.toHex()
+  } catch {
+    return false
+  }
+}
+
 /**
  * Move `satoshis` from the default basket into the Post-quantum Vault. Every
  * refusal (release, mainnet, minimum, online, private backup,
@@ -259,25 +374,7 @@ export async function depositToVaultPqc(
 ): Promise<{ txid: string; index: number }> {
   const token = vaultPqcStore.captureScopeToken()
   return await withVaultMutation(async () => {
-    vaultPqcStore.assertScope(token)
-    requireReleased(opts, token, 'Post-quantum Vault deposit')
-    if (!Number.isSafeInteger(satoshis) || satoshis < VAULT_DEPOSIT_MIN) {
-      throw new VaultError('below-dust', `Vault deposits must be at least ${VAULT_DEPOSIT_MIN} satoshis`)
-    }
-    await requireOnline(opts)
-    vaultPqcStore.assertScope(token)
-    await requirePrivateBackup(opts, 'Post-quantum Vault deposit')
-    vaultPqcStore.assertScope(token)
-    const meta = await requireAuthenticatedPqcMeta(w, admin, token)
-    await requireNoHeldVaultPqcDeposit(w, admin, token)
-    if (meta.pool.length === 0) {
-      throw new VaultError('pqc-pool-empty', 'The post-quantum vault has no unused indices')
-    }
-    // First deposit only. A taken generation has no index this Vault may use:
-    // the refill tap moves the Vault to a free one (refillVaultPqcPool).
-    if ((await vaultPqcGenerationToMoveTo(w, admin, meta, token)) !== null) {
-      throw new VaultError('pqc-pool-empty', 'An earlier Vault used this generation; refill to move to a free one')
-    }
+    const meta = await requirePqcDepositReady(w, admin, satoshis, token, 'Post-quantum Vault deposit', opts)
     const tagger = vaultPqcMetaTagger(w, admin)
 
     // The store refuses unless the stored meta still equals the one just authenticated.
@@ -287,27 +384,7 @@ export async function depositToVaultPqc(
     let actionCreated = false
     let broadcastAttempted = false
     try {
-      const lockingScript = await buildVaultPqcPoolLock(w, admin, meta.generation, entry)
-      vaultPqcStore.assertScope(token)
-      const markerScript = await deriveVaultPqcMarkerScript(w, admin, token.chain, meta.generation, entry.index)
-      vaultPqcStore.assertScope(token)
-      const output: readonly [vault: VaultOutputSpec, marker: VaultOutputSpec] = [
-        {
-          satoshis,
-          lockingScript: lockingScript.toHex(),
-          outputDescription: 'Post-quantum Vault deposit',
-          basket: VAULT_PQC_BASKET,
-          customInstructions: JSON.stringify({
-            v: 1,
-            type: 'PQC',
-            generation: meta.generation,
-            index: entry.index,
-            createdAt: meta.createdAt
-          }),
-          tags: ['vault']
-        },
-        { satoshis: 1, lockingScript: markerScript, outputDescription: 'Post-quantum Vault marker' }
-      ]
+      const output = await pqcOutputPair(w, admin, token, meta, entry, satoshis, 'Post-quantum Vault deposit')
 
       // Build and sign into `noSend` first, so the transaction can be checked
       // before it can leave the device.

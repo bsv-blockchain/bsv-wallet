@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.3.0
+
+No native change: hosts do not rebuild.
+
+### Added
+
+- Payments from one vault to another, with one YubiKey tap and no stop in everyday spending. All four pairs of an ECDSA
+  and a Post-quantum vault work (`core/services/vaultPay`, BRC-282 version 2).
+  - The recipient: `createVaultRequest`, `listVaultRequests`, `acceptVaultPayment`, and `watchVaultRequests`, which
+    finds a payment on the blockchain with no message from the payer.
+  - The payer: `readVaultRequest`, `checkVaultRequest`, `estimateVaultPaymentFee`, `payVaultRequest`,
+    `listVaultPayments`.
+  - The carriers: a QR code, still or moving (`vaultPayCode`, `VaultPayCodeReader`), the nearby radios
+    (`hostVaultPayListener`, `deliverVaultPaymentNearby`), a live link (`deliverVaultPaymentDirect`), and any channel
+    that moves text (`vaultPayText`).
+  - A request belongs to the vault that made it: its payment never enters a vault that was set up later. When two
+    people pay one request, an ECDSA vault takes both transactions, and a Post-quantum vault takes the first one only.
+- A nearby frame of kind `vault` (byte 0x03). An older version refuses it as unknown and takes no money.
+- Direct pay hands a vault payment to the vault, never to everyday spending.
+
+## 2.2.1
+
+No native change: hosts do not rebuild.
+
+### Fixed
+
+- **`checkChain: false` in `VaultPqcSetupOptions` skips the look on chain for every key,** also for one with `overwriteSlot2`. In 2.2.0 such a key made the look mandatory, although it sees the vaults of this wallet only and a new wallet has none. When `checkChain` is not given, setup still looks for a key with `overwriteSlot2`. The check at the first deposit does not change.
+
+### Changed
+
+- **ECDSA Vault setup asks "Is this YubiKey new?" on its own, before the PIN.** The two buttons looked like actions, not a choice, and they pushed Continue under the keyboard. After the choice, one line with "Change" shows it above the PIN. Back from the PIN page goes to the question.
+
 ## 2.2.0
 
 No native change: hosts do not rebuild.

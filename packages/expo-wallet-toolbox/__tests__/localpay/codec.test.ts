@@ -435,8 +435,8 @@ describe('frame v7 token block (IC §7.3)', () => {
 
   it('rejects an unknown kind byte', () => {
     const bytes = encodeFrame(sample())
-    bytes[1] = 0x03
-    expect(() => decodeFrame(bytes)).toThrow(/unsupported frame kind 3/)
+    bytes[1] = 0x04
+    expect(() => decodeFrame(bytes)).toThrow(/unsupported frame kind 4/)
   })
 
   it('refuses to encode kind token without a token block, and kind bsv with one', () => {

@@ -176,12 +176,19 @@ async function beginEnroll() {
   return { screen, onDone, onCancel }
 }
 
+/** Answer "Is this YubiKey new?" where the page asks it. */
+function answerKind(screen: ReturnType<typeof render>, kind = 'vault_card_new') {
+  const button = screen.queryByText(kind)
+  if (button && screen.queryByText('vault_card_kind_label')) fireEvent.press(button)
+}
+
 /**
  * From the pin sub-state: choose a PIN, advance to the confirm page (the patched
  * wizard asks for the confirmation on its own page, not beside the first field)
  * and retype it. Stops there; the next Continue reaches the PUK page.
  */
 function choosePin(screen: ReturnType<typeof render>, pin = '654321') {
+  answerKind(screen)
   fireEvent.changeText(screen.getByLabelText('vault_pin_choose_title'), pin)
   fireEvent.press(screen.getByText('vault_continue'))
   fireEvent.changeText(screen.getByLabelText('vault_pin_confirm_label'), pin)
@@ -242,6 +249,7 @@ test('termsAccepted: the intro drops the general terms and still needs the PIV a
   expect(screen.queryByText('vault_pin_choose_title')).toBeNull()
   fireEvent.press(screen.getByText('vault_intro_piv_ack'))
   fireEvent.press(screen.getByText('vault_intro_begin'))
+  answerKind(screen)
   expect(screen.getByText('vault_pin_choose_title')).toBeTruthy()
 })
 
@@ -256,6 +264,7 @@ test('Continue stays inert until the PIN is valid and non-default, then until th
   // Changed: the confirmation is now its own page (choose -> confirm), so the
   // two gates are exercised one page at a time.
   const { screen } = await beginEnroll()
+  answerKind(screen)
   const cont = () => screen.getByText('vault_continue')
 
   await act(async () => fireEvent.press(cont()))
@@ -283,6 +292,7 @@ test('Continue stays inert until the PIN is valid and non-default, then until th
 
 test('a too-short PIN leaves Continue inert and the length rule stays on screen', async () => {
   const { screen } = await beginEnroll()
+  answerKind(screen)
   fireEvent.changeText(screen.getByLabelText('vault_pin_choose_title'), '1234')
   await act(async () => fireEvent.press(screen.getByText('vault_continue')))
   // Changed: the patched pin page has only the hint (no separate error message
@@ -294,6 +304,7 @@ test('a too-short PIN leaves Continue inert and the length rule stays on screen'
 
 test('the factory PIN is refused as a choice', async () => {
   const { screen } = await beginEnroll()
+  answerKind(screen)
   fireEvent.changeText(screen.getByLabelText('vault_pin_choose_title'), '123456')
   // Changed: the refusal is shown as it is typed, and Continue never reaches
   // the confirm page.
@@ -677,7 +688,7 @@ test('the factory codes are supplied below the UI and the generated PUK is 8 dig
 
 /** From the pin sub-state: say the YubiKey already holds a Vault key, type its PIN, start the tap. */
 async function enterExistingPin(screen: ReturnType<typeof render>, pin = '246810') {
-  fireEvent.press(screen.getByText('vault_card_in_use'))
+  answerKind(screen, 'vault_card_in_use')
   fireEvent.changeText(screen.getByLabelText('vault_pin_existing_title'), pin)
   await act(async () => fireEvent.press(screen.getByText('vault_continue')))
   await settle()
@@ -700,6 +711,31 @@ test('a YubiKey already in use keeps its PIN: one PIN field, no new PIN, no reco
   expect(args.requestPinChange).toBeUndefined()
 })
 
+test('the question comes first and alone; then the answer is one line that Change and back reopen', async () => {
+  const { screen, onCancel } = await beginEnroll()
+  expect(screen.getByText('vault_card_kind_label')).toBeTruthy()
+  expect(screen.queryByLabelText('vault_pin_choose_title')).toBeNull()
+  expect(screen.queryByText('vault_continue')).toBeNull()
+
+  answerKind(screen)
+  expect(screen.queryByText('vault_card_kind_label')).toBeNull()
+  expect(screen.queryByText('vault_card_in_use')).toBeNull()
+  expect(screen.getByText('vault_card_new')).toBeTruthy()
+  fireEvent.changeText(screen.getByLabelText('vault_pin_choose_title'), '654321')
+
+  // the same answer keeps the PIN; the other one clears it
+  fireEvent.press(screen.getByText('profile_handle_change'))
+  answerKind(screen)
+  expect(screen.getByLabelText('vault_pin_choose_title').props.value).toBe('654321')
+  await pressBack()
+  expect(onCancel).not.toHaveBeenCalled()
+  answerKind(screen, 'vault_card_in_use')
+  expect(screen.getByLabelText('vault_pin_existing_title').props.value).toBe('')
+  await pressBack()
+  await pressBack()
+  expect(onCancel).toHaveBeenCalledTimes(1)
+})
+
 test('the factory PIN typed for a YubiKey in use is refused on the page, before any tap', async () => {
   const { screen } = await beginEnroll()
   fireEvent.press(screen.getByText('vault_card_in_use'))
@@ -711,14 +747,19 @@ test('the factory PIN typed for a YubiKey in use is refused on the page, before 
 })
 
 test.each(['card-in-use', 'card-is-new'] as const)(
-  '%s sends the user back to the PIN page to change the answer, not to a reset',
+  '%s sends the user back to the question to change the answer, not to a reset',
   async code => {
     mockEnrollKey.mockRejectedValueOnce(new VaultError(code, undefined, undefined, { serial: '12340001' }))
     const { screen } = await beginEnroll()
     await enterExistingPin(screen)
     expect(screen.getByText(`vault_err_${code.replace(/-/g, '_')}`)).toBeTruthy()
-    expect(screen.getByLabelText('vault_pin_existing_title')).toBeTruthy()
+    expect(screen.getByText('vault_card_kind_label')).toBeTruthy()
+    expect(screen.queryByLabelText('vault_pin_existing_title')).toBeNull()
     expect(screen.queryByText('vault_enrollment_reset_required')).toBeNull()
+    // the reason goes away with the new answer
+    answerKind(screen)
+    expect(screen.queryByText(`vault_err_${code.replace(/-/g, '_')}`)).toBeNull()
+    expect(screen.getByLabelText('vault_pin_choose_title')).toBeTruthy()
   }
 )
 
@@ -1245,6 +1286,8 @@ test('a reset drops the Resume button for the key it just erased', async () => {
 
   await act(async () => fireEvent.press(screen.getByText('vault_key_use_different')))
   await settle()
+  // with no half-finished key left, the step starts with its question
+  answerKind(screen)
   expect(screen.getByLabelText('vault_pin_choose_title')).toBeTruthy()
   expect(screen.queryByText(/vault_enrollment_resume/)).toBeNull()
 })

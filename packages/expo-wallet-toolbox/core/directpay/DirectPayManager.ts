@@ -51,6 +51,7 @@
 import i18n from '../i18n/translations'
 import type { KVStorage } from '../localpay/pending'
 import { classifyCreditError, type CreditFailureKind } from '../pay/creditErrors'
+import type { VaultPaymentReceipt } from '../services/vaultPay/receive'
 import { iceServersFrom, MAX_LIVE_MESSAGE_BYTES, onlyOwnStun } from './settings'
 import {
   receiveDirectPayment,
@@ -120,6 +121,8 @@ export interface DirectPayManagerDeps {
    * omitted.
    */
   classifier?: () => Promise<(e: unknown) => CreditFailureKind>
+  /** Takes a vault-to-vault payment into the vault (services/vaultPay). */
+  takeVault?: (o: DirectPayStartOptions, beef: number[]) => Promise<VaultPaymentReceipt>
   onToast?: DirectPayToast
   /** A payment arrived (once per payment): in the wallet (`accepted`) or kept on this device. */
   onReceived?: (p: { amount: number; sender: string; status: DirectReceipt['status'] }) => void
@@ -658,7 +661,8 @@ export class DirectPayManager {
       store: this._store(o),
       payment: p,
       note,
-      classify
+      classify,
+      ...(this._deps.takeVault ? { takeVault: beef => this._deps.takeVault!(o, beef) } : {})
     })
     // The payment is taken: nothing below may turn the ack into a rejection.
     try {

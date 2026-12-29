@@ -527,6 +527,51 @@ export type {
 } from './services/vaultPqc/recovery'
 export { forgetVaultPqcSetup } from './services/vaultPqc/forget'
 
+// Vault-to-vault payments (BRC-267 to 270 and 282), for both vault kinds.
+export { VaultPayError } from './services/vaultPay/errors'
+export type { VaultPayErrorCode } from './services/vaultPay/errors'
+export { decodeVaultAddress, encodeVaultAddress } from './services/vaultPay/address'
+export type { VaultAddress } from './services/vaultPay/address'
+export {
+  decodeVaultPayMessage,
+  encodeVaultRequest,
+  isVaultPayMessage,
+  isVaultPayText,
+  vaultPayBytesFromText,
+  vaultPayText,
+  vaultRequestAmount,
+  vaultRequestOutputs
+} from './services/vaultPay/message'
+export type { VaultPayMessage, VaultRequest } from './services/vaultPay/message'
+export {
+  acceptVaultPayment,
+  createVaultRequest,
+  listVaultRequests,
+  VAULT_REQUEST_TTL_SECONDS,
+  vaultRequestIsExpired,
+  watchVaultRequests
+} from './services/vaultPay/receive'
+export type { VaultPayKind, VaultPaymentReceipt } from './services/vaultPay/receive'
+export {
+  checkVaultRequest,
+  estimateVaultPaymentFee,
+  listVaultPayments,
+  payVaultRequest,
+  readVaultRequest
+} from './services/vaultPay/send'
+export type { VaultPaymentSent } from './services/vaultPay/send'
+export {
+  deliverVaultPaymentDirect,
+  deliverVaultPaymentNearby,
+  hostVaultPayListener,
+  isVaultPayCodePart,
+  vaultPayCode,
+  VaultPayCodeReader
+} from './services/vaultPay/carriers'
+export type { VaultPayCode, VaultPayListener } from './services/vaultPay/carriers'
+export type { IssuedVaultRequest, PaidVaultRequest } from './services/vaultPay/issued'
+export { VAULT_PAYMENT_LABEL, VAULT_RECEIVED_LABEL } from './services/vaultPay/plan'
+
 // Connection/pairing state (QR-paired desktop sessions), the vault ceremony
 // context (React face of the ceremonyHost singleton), and the shared
 // device-feedback hooks (haptics + confirmation/vault tones) both contexts

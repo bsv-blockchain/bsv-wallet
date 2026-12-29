@@ -435,6 +435,23 @@ describe('setupVaultPqc', () => {
     expect(begin).not.toHaveBeenCalled()
   })
 
+  test('a replaced slot 2: checkChain false asks the chain nothing, and no choice still looks', async () => {
+    const asked = jest.fn()
+    const refuse = new Proxy({}, { get: () => async () => (asked(), Promise.reject(new Error('offline'))) })
+    setVaultChainLookup(refuse as Parameters<typeof setVaultChainLookup>[0])
+    m.presetOtpSlots('A', '01'.repeat(20), '02'.repeat(20))
+    await expect(setupVaultPqc(wallet, ADMIN, [key('A', true), key('B')], presentNextKey(m))).rejects.toThrow()
+    expect(asked).toHaveBeenCalled()
+    expect(await vaultPqcStore.getMeta()).toBeNull()
+
+    asked.mockClear()
+    const meta = await setupVaultPqc(wallet, ADMIN, [key('A', true), key('B')], presentNextKey(m), {
+      checkChain: false
+    })
+    expect(asked).not.toHaveBeenCalled()
+    expect(meta.generation).toBe(1)
+  })
+
   test('keys with an empty slot 2 are set up without one question to the chain', async () => {
     const ask = jest.fn(async () => {
       throw new Error('offline')

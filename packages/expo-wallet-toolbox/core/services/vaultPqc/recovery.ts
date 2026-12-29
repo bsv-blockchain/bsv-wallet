@@ -53,6 +53,7 @@ import {
 } from '../vault/markerLookup'
 import { VaultError } from '../vault/types'
 import type { VaultScopeToken } from '../vault/vaultStore'
+import { issuedPqcFloor } from '../vaultPay/issued'
 import { VAULT_PQC_BASKET, vaultPqcMetaTagger, type VaultPqcDepositWallet } from './deposit'
 import {
   buildVaultPqcLock,
@@ -810,7 +811,8 @@ export async function verifyRecoveredVaultPqc(
         ecdsaPublicKey: await deriveEcdsaPublicKey(w, admin, generation, output.index)
       })
     }
-    const nextIndex = highestIndex + 1
+    // An unpaid payment request of this phone keeps its index: a payer may hold it.
+    const nextIndex = Math.max(highestIndex, await issuedPqcFloor(token.storageKey, generation)) + 1
     const draft = { vaultId, nextIndex, pool: [] } as unknown as VaultPqcMeta
     const refillSalts = await vaultPqcRefillSaltsFor(w, admin, draft)
     vaultPqcStore.assertScope(token)

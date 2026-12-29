@@ -407,6 +407,14 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
    * True: a YubiKey that already holds a Vault key. It keeps its one shared
    * PIN and PUK, and `newPin` is then the PIN it already has. */
   const [cardInUse, setCardInUse] = useState(false)
+  /** The person answered "Is this YubiKey new?". Until then the first step
+   * shows that question alone, and the PIN page (and its keyboard) waits.
+   * null: not asked yet. */
+  const [kindAnswered, setKindAnswered] = useState<boolean | null>(null)
+  // A half-finished key is resumed on the path of a new one, and "Already holds
+  // a Vault key" would hide Resume. So with one on this phone, the PIN page
+  // comes first, with "New YubiKey" chosen, and the question is behind Change.
+  const kindChosen = kindAnswered ?? recoverableDrafts.length > 0
   /** The PIN the user chose for a new key, or the existing PIN of a YubiKey
    * already in use. The factory PIN is never typed. */
   const [newPin, setNewPin] = useState('')
@@ -481,6 +489,7 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
    * generated recovery code and its acknowledgement, and the fresh record. */
   const clearKeyInputs = () => {
     setCardInUse(false)
+    setKindAnswered(null)
     setNewPin('')
     setConfirmPin('')
     setNewPuk('')
@@ -713,10 +722,11 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
    * which is also why it is the same function the hardware button gets.
    */
   const back = useCallback(() => {
+    if (step === 'key' && sub === 'pin' && kindAnswered) return setKindAnswered(false)
     if (step === 'key' && sub === 'confirm') return setSub('pin')
     if (step === 'key' && sub === 'puk') return setSub('confirm')
     void leave()
-  }, [step, sub, leave])
+  }, [step, sub, kindAnswered, leave])
 
   /**
    * The host is handed one function, once, which asks for the current one when
@@ -750,11 +760,11 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
   // keystroke (see the matching fix + comment in VaultCeremonySheet).
   useEffect(() => {
     if (step !== 'key') return
-    const field = sub === 'pin' ? pinInputRef : sub === 'confirm' ? confirmInputRef : null
+    const field = sub === 'pin' ? (kindChosen ? pinInputRef : null) : sub === 'confirm' ? confirmInputRef : null
     if (!field) return
     const timer = setTimeout(() => field.current?.focus(), 150)
     return () => clearTimeout(timer)
-  }, [step, sub])
+  }, [step, sub, kindChosen])
 
   // ── intro → key 1 ───────────────────────────────────────────────────
   const begin = useCallback(() => {
@@ -870,11 +880,12 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
           return
         }
         // The card disagrees with the user's "new or in use" answer. Nothing
-        // was sent to it, so go back to the PIN page with the answer to change.
+        // was sent to it, so go back to that question, with the reason.
         if (err?.code === 'card-in-use' || err?.code === 'card-is-new') {
           setNewPin('')
           setConfirmPin('')
           setPinError(vaultErrorCopy(err.code))
+          setKindAnswered(false)
           setSub('pin')
           return
         }
@@ -1390,12 +1401,45 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
         setSub('confirm')
       }
       const chooseKind = (inUse: boolean) => {
+        setPinError(null)
+        setKindAnswered(true)
+        // the same answer again keeps the PIN typed so far
         if (inUse === cardInUse) return
         setCardInUse(inUse)
         setNewPin('')
         setConfirmPin('')
-        setPinError(null)
       }
+      // The question has the step to itself: two buttons above a PIN field read
+      // as two actions, and they pushed Continue under the keyboard.
+      if (!kindChosen) {
+        return (
+          <ScrollView contentContainerStyle={styles.body}>
+            <Text style={[styles.h1, { color: colors.textPrimary }]}>{t('vault_key_step_title', { k })}</Text>
+            <StepProgress sub={sub} />
+            <BalancedText style={[styles.p, { color: colors.textSecondary }]}>
+              {t('vault_key_step_replace')}
+            </BalancedText>
+            {mode === 'add-key' && pivAcknowledgement}
+            {pinError && <BalancedText style={[styles.err, { color: colors.error }]}>{pinError}</BalancedText>}
+            <Text style={[styles.label, { color: colors.textPrimary }]}>{t('vault_card_kind_label')}</Text>
+            {/* equal weight: neither is the one to press by default */}
+            <ActionButton
+              label={t('vault_card_new')}
+              variant="outline"
+              enabled={pivAck && !busy}
+              onPress={() => chooseKind(false)}
+            />
+            <ActionButton
+              label={t('vault_card_in_use')}
+              variant="outline"
+              enabled={pivAck && !busy}
+              onPress={() => chooseKind(true)}
+            />
+            {leaveLink}
+          </ScrollView>
+        )
+      }
+      const kind = t(cardInUse ? 'vault_card_in_use' : 'vault_card_new')
       // The one refusal a disabled Continue cannot account for by itself: six
       // well-formed digits, refused anyway. Said while it is typed, because
       // there is no longer a press for it to be said on.
@@ -1406,22 +1450,24 @@ export const EnrollWizard: React.FC<EnrollWizardProps> = ({
         <KeyboardPage>
           <Text style={[styles.h1, { color: colors.textPrimary }]}>{t('vault_key_step_title', { k })}</Text>
           <StepProgress sub={sub} />
-          <BalancedText style={[styles.p, { color: colors.textSecondary }]}>{t('vault_key_step_replace')}</BalancedText>
-          {mode === 'add-key' && pivAcknowledgement}
-
-          <Text style={[styles.label, { color: colors.textPrimary }]}>{t('vault_card_kind_label')}</Text>
-          <ActionButton
-            label={t('vault_card_new')}
-            variant={cardInUse ? 'outline' : undefined}
-            enabled={!busy}
-            onPress={() => chooseKind(false)}
-          />
-          <ActionButton
-            label={t('vault_card_in_use')}
-            variant={cardInUse ? undefined : 'outline'}
-            enabled={!busy}
-            onPress={() => chooseKind(true)}
-          />
+          {/* the answer, as words; the question is one press away */}
+          <View style={styles.answer}>
+            <Text style={[styles.hint, { color: colors.textSecondary }]}>{kind}</Text>
+            <PressableScale
+              haptic="confirm"
+              disabled={busy}
+              onPress={() => setKindAnswered(false)}
+              accessibilityRole="button"
+              accessibilityLabel={`${t('profile_handle_change')}: ${t('vault_card_kind_label')}`}
+              hitSlop={12}
+            >
+              <Text style={[styles.hint, styles.change, { color: colors.textPrimary }]}>
+                {t('profile_handle_change')}
+              </Text>
+            </PressableScale>
+          </View>
+          {/* the question page has it, and this page came first */}
+          {mode === 'add-key' && kindAnswered === null && pivAcknowledgement}
 
           <Text style={[styles.label, { color: colors.textPrimary }]}>
             {t(cardInUse ? 'vault_pin_existing_title' : 'vault_pin_choose_title')}
@@ -1879,7 +1925,8 @@ const KeyboardPage: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 
 /**
  * Where this key's setup has got to. Per key, four steps: choose a PIN,
- * confirm it, note the recovery code, tap.
+ * confirm it, note the recovery code, tap. The first step asks "Is this YubiKey
+ * new?" before the PIN.
  */
 const StepProgress: React.FC<{ sub: KeySub }> = ({ sub }) => {
   const { colors } = useTheme()
@@ -1965,6 +2012,8 @@ const styles = StyleSheet.create({
   p: { ...typography.subhead, textAlign: 'center' },
   label: { ...typography.headline },
   hint: { ...typography.footnote },
+  answer: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.sm },
+  change: { fontWeight: '600', textDecorationLine: 'underline' },
   warn: { ...typography.footnote, textAlign: 'center' },
   err: { ...typography.footnote, textAlign: 'center' },
   progress: { gap: spacing.xs },
