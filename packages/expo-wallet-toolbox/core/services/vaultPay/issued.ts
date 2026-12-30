@@ -7,7 +7,9 @@
  * secret is stored; a changed record is found when a payment arrives, because
  * the wallet rebuilds its lock.
  */
+import { Hash, Utils } from '@bsv/sdk'
 import type { KVStorage } from '../../localpay/pending'
+import type { VaultPqcMeta } from '../vaultPqc/store'
 import { VaultPayError } from './errors'
 
 export interface IssuedVaultRequest {
@@ -38,13 +40,21 @@ export interface IssuedVaultRequest {
   more?: string[]
   /** The same, but the wallet could not take them yet: the chain watch retries. */
   pending?: string[]
+  /** The person took it off the list. A payer may still hold it, so its index
+   * stays used and a payment for it is still taken. */
+  cancelled?: true
 }
 
 interface IssuedDocument {
   v: 1
   floor: number
   requests: IssuedVaultRequest[]
+  /** The last restore of a post-quantum vault on this phone: see noteRestored. */
+  restored?: { vault: string; from: number }
 }
+
+/** Most unpaid requests in a row: well below the recovery gaps (20 and 40). */
+export const VAULT_REQUEST_LIMIT: Record<IssuedVaultRequest['kind'], number> = { r1c: 10, pqc: 15 }
 
 export interface PaidVaultRequest {
   nonce: string
@@ -116,12 +126,38 @@ export async function issuedPqcFloor(storageKey: string, generation: number): Pr
     .reduce((max, r) => Math.max(max, r.index), -1)
 }
 
+/** Names one post-quantum vault: its generation and its OTP secret (through the
+ * check value). A recovery with the same secret gives the same mark. */
+export const vaultPqcMark = (meta: Pick<VaultPqcMeta, 'generation' | 'check'>): string =>
+  Utils.toHex(Hash.sha256(Utils.toArray(`vault request ${meta.generation} ${meta.check}`, 'utf8') as number[]))
+
+/**
+ * A restore cannot see the unpaid requests of another phone: they are not on
+ * the chain. It skips the indexes that they can have (VAULT_REQUEST_LIMIT) and
+ * starts at `from`. A request made there would not be on the chain either, so
+ * the next restore would start at `from` again. Until an output of this vault
+ * is at `from`, it makes no request.
+ */
+export async function noteRestored(storageKey: string, vault: string, from: number): Promise<void> {
+  await enqueue(async () => {
+    const doc = await readIssued(storageKey)
+    await kv().setKeyValue(issuedKey(storageKey), JSON.stringify({ ...doc, restored: { vault, from } }))
+  })
+}
+
+/** True when `nextIndex` is still the first index after a restore of `vault`. */
+export async function restoredWithoutOutput(storageKey: string, vault: string, nextIndex: number): Promise<boolean> {
+  const { restored } = await readIssued(storageKey)
+  return restored?.vault === vault && nextIndex <= restored.from
+}
+
 export async function listIssued(storageKey: string): Promise<IssuedVaultRequest[]> {
   return (await readIssued(storageKey)).requests
 }
 
 /** Unpaid requests on the indexes directly below `nextIndex`. A recovery scan
- * stops after a run of unused indexes, so this run has to stay short. */
+ * stops after a run of unused indexes, so this run has to stay short. One whose
+ * payment is not in the vault yet counts: that payment may never confirm. */
 export async function unpaidRunBelow(
   storageKey: string,
   kind: IssuedVaultRequest['kind'],
@@ -130,7 +166,7 @@ export async function unpaidRunBelow(
 ): Promise<number> {
   const unpaid = new Set(
     (await listIssued(storageKey))
-      .filter(r => r.kind === kind && r.vault === vault && r.state === 'open')
+      .filter(r => r.kind === kind && r.vault === vault && r.state !== 'received')
       .map(r => r.index)
   )
   let run = 0
@@ -159,6 +195,18 @@ export async function updateIssued(
     const doc = await readIssued(storageKey)
     doc.requests = doc.requests.map(r => (r.nonce === nonce ? { ...r, ...change } : r))
     await kv().setKeyValue(issuedKey(storageKey), JSON.stringify(doc))
+  })
+}
+
+/** Takes an open request off the list. False when a payment came first. */
+export async function markCancelled(storageKey: string, nonce: string): Promise<boolean> {
+  return await enqueue(async () => {
+    const doc = await readIssued(storageKey)
+    const found = doc.requests.find(r => r.nonce === nonce)
+    if (found?.state !== 'open') return false
+    doc.requests = doc.requests.map(r => (r === found ? { ...r, cancelled: true as const } : r))
+    await kv().setKeyValue(issuedKey(storageKey), JSON.stringify(doc))
+    return true
   })
 }
 

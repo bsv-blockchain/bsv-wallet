@@ -482,7 +482,7 @@ describe('stuck states end in a working Vault after forget and recovery', () => 
     const recovered = await recover()
 
     expect(recovered.meta.pool.map(p => p.index)).not.toContain(0)
-    expect(recovered.meta.nextIndex).toBe(21)
+    expect(recovered.meta.nextIndex).toBe(36)
     yk.insertKey('K1')
     await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
     expect(chain.isSpent(deposit.txid, 0)).toBe('spent')

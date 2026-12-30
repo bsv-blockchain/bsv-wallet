@@ -545,6 +545,7 @@ export {
 export type { VaultPayMessage, VaultRequest } from './services/vaultPay/message'
 export {
   acceptVaultPayment,
+  cancelVaultRequest,
   createVaultRequest,
   listVaultRequests,
   VAULT_REQUEST_TTL_SECONDS,

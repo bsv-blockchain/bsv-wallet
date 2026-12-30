@@ -6,7 +6,7 @@
  * transaction over, or this wallet finds the marker of an open request on the
  * chain. The second way needs nothing from the sender.
  */
-import { Hash, LockingScript, Random, Transaction, Utils } from '@bsv/sdk'
+import { LockingScript, Random, Transaction, Utils } from '@bsv/sdk'
 import { getVaultChainLookup, lookupMarker, type VaultChainLookup } from '../vault/markerLookup'
 import { VAULT_PQC_ACTION_LABEL } from '../vault/pqcLabel'
 import {
@@ -26,7 +26,7 @@ import {
   VAULT_PQC_BASKET,
   type VaultPqcDepositWallet
 } from '../vaultPqc/deposit'
-import { vaultPqcStore, type VaultPqcMeta } from '../vaultPqc/store'
+import { vaultPqcStore } from '../vaultPqc/store'
 import { scanVaultOutputPages } from '../vaultPqc/transferHelpers'
 import type { VaultAddress } from './address'
 import { VaultPayError } from './errors'
@@ -34,9 +34,13 @@ import {
   addIssued,
   issuedSaltFloor,
   listIssued,
+  markCancelled,
   noteArrived,
+  restoredWithoutOutput,
   unpaidRunBelow,
   updateIssued,
+  VAULT_REQUEST_LIMIT,
+  vaultPqcMark,
   type IssuedVaultRequest
 } from './issued'
 import {
@@ -53,8 +57,6 @@ import { VAULT_RECEIVED_LABEL } from './plan'
 
 export type VaultPayKind = 'r1c' | 'pqc'
 
-/** Most unpaid requests in a row: well below the recovery gaps (20 and 40). */
-export const VAULT_REQUEST_LIMIT: Record<VaultPayKind, number> = { r1c: 10, pqc: 15 }
 export const VAULT_REQUEST_TTL_SECONDS = 24 * 60 * 60
 /** How long after its expiry the chain is still watched for a payment. */
 export const VAULT_REQUEST_WATCH_SECONDS = 7 * 24 * 60 * 60
@@ -67,11 +69,6 @@ const assertToken = (kind: VaultPayKind, token: VaultScopeToken): void =>
   kind === 'r1c' ? vaultStore.assertScopeToken(token) : vaultPqcStore.assertScope(token)
 
 export const vaultRequestIsExpired = (r: Pick<IssuedVaultRequest, 'expiry'>): boolean => r.expiry <= nowSeconds()
-
-/** Names one post-quantum vault: its generation and its OTP secret (through the
- * check value). A recovery with the same secret gives the same mark. */
-const vaultPqcMark = (meta: VaultPqcMeta): string =>
-  Utils.toHex(Hash.sha256(Utils.toArray(`vault request ${meta.generation} ${meta.check}`, 'utf8') as number[]))
 
 /** Which stored requests the vault that is set up now can take. A payment for a
  * vault that was forgotten must not enter another one: an ECDSA vault refuses
@@ -110,9 +107,20 @@ async function requestsInScope(): Promise<{ token: VaultScopeToken; request: Iss
   return lists.flat()
 }
 
-/** The requests of the active wallet's vault, newest first. */
+/** The requests of the active wallet's vault, newest first, also the cancelled ones. */
 export async function listVaultRequests(): Promise<IssuedVaultRequest[]> {
   return (await requestsInScope()).map(r => r.request).sort((a, b) => b.createdAt - a.createdAt)
+}
+
+/**
+ * Marks an open request as `cancelled`, for a list to leave out. It cannot
+ * stop a payer who holds the request: a payment for it still goes into the
+ * vault, its key index stays used, and it counts as unpaid
+ * (`too-many-requests`). False when a payment is known already.
+ */
+export async function cancelVaultRequest(nonce: string): Promise<boolean> {
+  const found = (await requestsInScope()).find(({ request }) => request.nonce === nonce)
+  return !!found && (await markCancelled(found.token.storageKey, nonce))
 }
 
 /**
@@ -140,6 +148,9 @@ export async function createVaultRequest(
       const meta = await vaultPqcStore.getMeta(token)
       if (!meta) throw new VaultError('pqc-not-enrolled', 'No post-quantum vault is set up')
       mark = vaultPqcMark(meta)
+      if (await restoredWithoutOutput(token.storageKey, mark, nextIndex)) {
+        throw new VaultPayError('restored-vault', 'A restored vault needs a deposit before its first request')
+      }
     }
     if ((await unpaidRunBelow(token.storageKey, kind, nextIndex, mark)) >= VAULT_REQUEST_LIMIT[kind]) {
       throw new VaultPayError('too-many-requests', `${VAULT_REQUEST_LIMIT[kind]} payment requests in a row are unpaid`)
@@ -228,7 +239,7 @@ export interface VaultPaymentReceipt {
 }
 
 const alreadyPaidPqc = (): VaultPayError =>
-  new VaultPayError('payment-mismatch', 'Another transaction already paid this request')
+  new VaultPayError('request-paid', 'Another transaction already paid this request')
 
 /** True when the vault basket has `outpoint`. For a post-quantum vault it throws
  * when another output has the same lock: that key may sign once only. */

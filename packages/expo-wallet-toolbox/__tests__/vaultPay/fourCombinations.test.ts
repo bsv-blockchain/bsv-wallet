@@ -94,6 +94,7 @@ import {
 } from '../../core/services/vaultPay/message'
 import {
   acceptVaultPayment,
+  cancelVaultRequest,
   createVaultRequest,
   listVaultRequests,
   watchVaultRequests,
@@ -425,7 +426,7 @@ describe('a request belongs to one vault', () => {
 
   it('a post-quantum vault refuses a second transaction for one request: its key may sign once', async () => {
     const { payee, a, b } = await paidTwice('pqc', 21)
-    await expect(payee.accept(b.beef)).rejects.toMatchObject({ code: 'payment-mismatch' })
+    await expect(payee.accept(b.beef)).rejects.toMatchObject({ code: 'request-paid' })
     expect(payee.outpoints()).toEqual([`${a.txid}.0`])
     expect(await payee.accept(a.beef)).toMatchObject({ txid: a.txid, repeat: true })
     expectEveryInputSpends((await payee.withdrawAll()).txid)
@@ -452,7 +453,7 @@ describe('a request belongs to one vault', () => {
     expect((await listVaultRequests())[0]).toMatchObject({ state: 'received', txid: a.txid })
     chain.setConfirmed(b.txid, true)
     expect(await payee.watch()).toEqual([])
-    await expect(payee.accept(b.beef)).rejects.toMatchObject({ code: 'payment-mismatch' })
+    await expect(payee.accept(b.beef)).rejects.toMatchObject({ code: 'request-paid' })
     expect(payee.outpoints()).toEqual([`${a.txid}.0`])
   })
 
@@ -460,7 +461,7 @@ describe('a request belongs to one vault', () => {
     const { payee, a, b, request } = await paidTwice('pqc', 35)
     const { storageKey } = vaultPqcStore.captureScopeToken()
     await updateIssued(storageKey, request.nonce, { state: 'arrived' }) // the app stopped before the last write
-    await expect(payee.accept(b.beef)).rejects.toMatchObject({ code: 'payment-mismatch' })
+    await expect(payee.accept(b.beef)).rejects.toMatchObject({ code: 'request-paid' })
     expect(await payee.accept(a.beef)).toMatchObject({ state: 'received' })
     expect(payee.outpoints()).toEqual([`${a.txid}.0`])
   })
@@ -612,5 +613,99 @@ describe('key indexes in requests', () => {
     expect(stored).toMatchObject({ index: 0, state: 'open' })
     expect(stored.text).toBeUndefined()
     expect((await vaultPqcStore.getMeta())!.pool.some(p => p.index === 0)).toBe(false)
+  })
+
+  it('a payment that never confirms does not end the run of unpaid requests', async () => {
+    const payer = await person('pqc', 86)
+    await payer.deposit(900_000)
+    const payee = await person('pqc', 87)
+    for (let i = 0; i < 14; i++) await payee.request(150_000)
+    const last = await payee.request(150_000)
+    payer.use()
+    const sent = await payer.pay(last.text!)
+    chain.setConfirmed(sent.txid, false)
+    payee.use()
+    expect(await payee.watch()).toMatchObject([{ state: 'waiting' }])
+    await expect(payee.request(150_000)).rejects.toMatchObject({ code: 'too-many-requests' })
+  })
+})
+
+describe('a restore and the requests of a lost phone', () => {
+  /** The same wallet and YubiKey on a phone with nothing stored. */
+  const onNewPhone = async (old: Person): Promise<Person> => {
+    await AsyncStorage.clear()
+    ;(jest.requireMock('expo-secure-store') as { __clear: () => void }).__clear()
+    resetSaltFloors()
+    const phone = new Person('pqc', old.seed)
+    Object.assign(phone, { mock: old.mock, identityKey: old.identityKey })
+    phone.use()
+    await verifyRecoveredVaultPqc(phone.wallet, ADMIN, 'Check')
+    return phone
+  }
+
+  it('no index of an unpaid request is used again, also after two lost phones', async () => {
+    const first = await person('pqc', 90)
+    await first.deposit(200_000) // index 0
+    const used = new Set([0])
+    for (let i = 0; i < 15; i++) used.add((await first.request(150_000)).index)
+    expect(Math.max(...used)).toBe(15)
+
+    let phone = first
+    for (let lost = 0; lost < 2; lost++) {
+      phone = await onNewPhone(phone)
+      // Nothing of this phone is on the chain: a request would be invisible to the next restore.
+      await expect(phone.request(150_000)).rejects.toMatchObject({ code: 'restored-vault' })
+      const { index } = await depositToVaultPqc(phone.wallet, ADMIN, 200_000)
+      expect(used).not.toContain(index)
+      used.add(index)
+      for (let i = 0; i < 15; i++) {
+        const request = await phone.request(150_000)
+        expect(used).not.toContain(request.index)
+        used.add(request.index)
+      }
+    }
+    // Every output is still inside the gap of a recovery.
+    phone = await onNewPhone(phone)
+    expect(phone.outpoints()).toHaveLength(3)
+  })
+
+  it('a second restore with no output in between gives out nothing', async () => {
+    const first = await person('pqc', 91)
+    await first.deposit(200_000)
+    const second = await onNewPhone(first)
+    await expect(second.request(150_000)).rejects.toMatchObject({ code: 'restored-vault' })
+    expect(await listVaultRequests()).toEqual([])
+    const third = await onNewPhone(second)
+    await expect(third.request(150_000)).rejects.toMatchObject({ code: 'restored-vault' })
+    // What a withdrawal puts back is an output too.
+    third.use()
+    await withdraw.withdrawFromVaultPqc(third.wallet, ADMIN, 50_000, 'Withdraw')
+    expect((await third.request(150_000)).index).toBe(17)
+  })
+})
+
+describe('a cancelled request', () => {
+  it.each(['r1c', 'pqc'] as const)('keeps its index, and still takes a payment (%s)', async kind => {
+    const payer = await person('pqc', 92)
+    await payer.deposit(900_000)
+    const payee = await person(kind, 93)
+    const request = await payee.request(200_000)
+    expect(await cancelVaultRequest(request.nonce)).toBe(true)
+    expect(await listVaultRequests()).toMatchObject([{ nonce: request.nonce, cancelled: true, state: 'open' }])
+    expect((await payee.request(200_000)).index).toBe(request.index + 1)
+
+    payer.use()
+    const sent = await payer.pay(request.text!)
+    payee.use()
+    expect(await payee.watch()).toMatchObject([{ state: 'received', txid: sent.txid }])
+    expect(payee.outpoints()).toEqual([`${sent.txid}.0`])
+    expect(await cancelVaultRequest(request.nonce)).toBe(false) // paid
+    expect(await cancelVaultRequest('unknown')).toBe(false)
+  })
+
+  it('still counts as unpaid', async () => {
+    const payee = await person('pqc', 94)
+    for (let i = 0; i < 15; i++) await cancelVaultRequest((await payee.request(150_000)).nonce)
+    await expect(payee.request(150_000)).rejects.toMatchObject({ code: 'too-many-requests' })
   })
 })

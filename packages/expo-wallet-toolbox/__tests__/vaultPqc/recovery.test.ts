@@ -188,7 +188,12 @@ function pqcLock(ecdsaHash: number[], wotsHashHex: string): LockingScript {
 const lookup = () => fakeChainLookup(chain)
 
 /** Three attempts with no real wait; `waits` records the delays asked for. */
-function instantRetry(): { attempts: number; delaysMs: number[]; sleep: (ms: number) => Promise<void>; waits: number[] } {
+function instantRetry(): {
+  attempts: number
+  delaysMs: number[]
+  sleep: (ms: number) => Promise<void>
+  waits: number[]
+} {
   const waits: number[] = []
   return {
     attempts: 3,
@@ -473,7 +478,10 @@ describe('scanVaultPqc', () => {
     const a = await depositToVaultPqc(w, ADMIN, 200_000)
     await loseThePhone()
     const base = lookup()
-    const broken: VaultChainLookup = { ...base, transactionForTxid: jest.fn(async () => ({ beef: [1, 2, 3], confirmed: true })) }
+    const broken: VaultChainLookup = {
+      ...base,
+      transactionForTxid: jest.fn(async () => ({ beef: [1, 2, 3], confirmed: true }))
+    }
     const retry = instantRetry()
 
     const found = await scanVaultPqc(w, ADMIN, broken, 'test', undefined, retry)
@@ -600,7 +608,7 @@ describe('scanVaultPqc', () => {
 })
 
 describe('verifyRecoveredVaultPqc', () => {
-  test('one tap marks the outputs verified, writes the meta create-only, and the next deposit uses index 2 or higher', async () => {
+  test('one tap marks the outputs verified, writes the meta create-only, and the next deposit skips the indexes a lost phone may have in requests', async () => {
     await setupVault()
     await depositToVaultPqc(w, ADMIN, 200_000)
     await depositToVaultPqc(w, ADMIN, 300_000)
@@ -625,15 +633,15 @@ describe('verifyRecoveredVaultPqc', () => {
     expect(meta.keys).toEqual([{ serial: 'K2', nickname: 'Recovered key', enrolledAt: expect.any(Number) }])
     expect(meta.keys[0].enrolledAt).toBeGreaterThanOrEqual(before)
     expect(meta.createdAt).toBeGreaterThanOrEqual(before)
-    // nextIndex = highestIndex + 1 = 2, then the pool is refilled to 20 from it.
-    expect(meta.pool.map(p => p.index)).toEqual(Array.from({ length: 20 }, (_, k) => 2 + k))
-    expect(meta.nextIndex).toBe(22)
-    expect(meta.pool[0].wotsPublicKeyHash).toBe(await wotsHashOf(1, 2))
+    // The highest used index is 1. The next 15 may be in unpaid requests of the lost phone.
+    expect(meta.pool.map(p => p.index)).toEqual(Array.from({ length: 20 }, (_, k) => 17 + k))
+    expect(meta.nextIndex).toBe(37)
+    expect(meta.pool[0].wotsPublicKeyHash).toBe(await wotsHashOf(1, 17))
     expect(await verifyVaultPqcMetaTag(w as any, ADMIN, meta, scope, await vaultPqcStore.getMetaTag())).toBe(true)
     expect(await vaultPqcSerialRegistry.has('K2')).toBe(true)
 
     const next = await depositToVaultPqc(w, ADMIN, 250_000)
-    expect(next.index).toBeGreaterThanOrEqual(2)
+    expect(next.index).toBe(17)
 
     // The unchanged withdraw path spends recovered and new outputs alike.
     yk.insertKey('K2')
@@ -665,9 +673,9 @@ describe('verifyRecoveredVaultPqc', () => {
       { index: 1, rows: 2, unreadable: 1 }
     ])
     expect(w.localVaultPqcOutpoints()).toEqual([`${a.txid}.0`])
-    // Index 1 is used: the pool starts at 2.
-    expect(result.meta.pool.map(p => p.index)).toEqual(Array.from({ length: 20 }, (_, k) => 2 + k))
-    expect(result.meta.nextIndex).toBe(22)
+    // Index 1 is used: the pool starts at 1 + 15 + 1.
+    expect(result.meta.pool.map(p => p.index)).toEqual(Array.from({ length: 20 }, (_, k) => 17 + k))
+    expect(result.meta.nextIndex).toBe(37)
   })
 
   test('a key with another secret: refused (pqc-check-mismatch) and no meta written', async () => {
@@ -701,8 +709,8 @@ describe('verifyRecoveredVaultPqc', () => {
     expect(relinquish).toHaveBeenCalledWith({ basket: 'admin vault pqc', output: `${foreign}.0` }, ADMIN)
     expect(w.localVaultPqcOutpoints()).toEqual([`${a.txid}.0`])
     // The excluded index still counts as used.
-    expect(result.meta.nextIndex).toBe(22)
-    expect(result.meta.pool[0].index).toBe(2)
+    expect(result.meta.nextIndex).toBe(37)
+    expect(result.meta.pool[0].index).toBe(17)
 
     yk.insertKey('K1')
     const out = await withdrawFromVaultPqc(w, ADMIN, 'all', 'Withdraw')
