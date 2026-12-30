@@ -27,6 +27,7 @@ import {
   type VaultWallet
 } from '../vault/transfers'
 import { VAULT_PQC_ACTION_LABEL } from '../vault/pqcLabel'
+import { noteLanded, vaultPqcMark } from '../vaultPay/issued'
 import { VaultError } from '../vault/types'
 import type { VaultScopeToken } from '../vault/vaultStore'
 import { deriveEcdsaPublicKey, type PqcWallet } from './derive'
@@ -433,6 +434,7 @@ export async function depositToVaultPqc(
       )
       vaultPqcStore.assertScope(token)
       requireReleasedHeldTransaction(released, heldTxid, 'Post-quantum Vault deposit')
+      await noteLanded(token.storageKey, vaultPqcMark(meta), entry.index)
       return { txid: heldTxid, index: entry.index }
     } catch (e) {
       if (!broadcastAttempted) {

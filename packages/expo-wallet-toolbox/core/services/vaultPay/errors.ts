@@ -18,6 +18,15 @@ export type VaultPayErrorCode =
   | 'no-matching-request'
   /** A delivered transaction does not carry the exact outputs of the request. */
   | 'payment-mismatch'
+  /** A second transaction for a post-quantum request: its key may sign once only. */
+  | 'request-paid'
+  /** A restored post-quantum vault with no output of its own yet: see noteRestored. */
+  | 'restored-vault'
+  /** Not a standard (P2PKH) address. */
+  | 'address-invalid'
+  | 'address-network'
+  /** A payment to an address failed after its signature: the network may have it. */
+  | 'maybe-sent'
 
 export class VaultPayError extends Error {
   constructor(

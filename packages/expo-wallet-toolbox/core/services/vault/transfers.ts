@@ -262,7 +262,7 @@ export interface VaultTransferOptions {
   /** Re-lock or remainder: serial of the staged key to commit into the new
    * lock. Must equal `meta.staged.serial`. */
   activateStagedKey?: string
-  /** Withdrawals only: pay another vault (vaultPay/send.ts). These outputs come
+  /** Withdrawals only: pay another vault or an address (vaultPay). These outputs come
    * first in the transaction, exactly as given. The amount of the withdrawal
    * is ignored: it is their sum, and the fee comes out of the vault. */
   payment?: VaultPaymentOutputs
@@ -3546,6 +3546,7 @@ async function spendVaultOutputs(
       await w.abortAction({ reference }, adminOriginator).catch(() => {})
       throw e
     }
+    plan.payment.onSign?.()
   }
   const signed = await w.signAction(
     {
@@ -3789,7 +3790,7 @@ export async function withdrawFromVault(
         reason,
         {
           outputs,
-          labels: ['vault', 'vault-withdraw', ...(payment ? [VAULT_PAYMENT_LABEL] : [])],
+          labels: ['vault', 'vault-withdraw', ...(payment ? [VAULT_PAYMENT_LABEL, ...(payment.labels ?? [])] : [])],
           inputDescription: payment ? 'Vault payment' : 'Vault withdrawal',
           description: payment ? 'Vault payment' : 'Vault withdrawal',
           ...(payment ? { payment } : {})

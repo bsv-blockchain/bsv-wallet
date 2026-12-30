@@ -71,7 +71,7 @@ jest.mock('../../core/backup/preference', () => ({
 }))
 
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { Transaction, Utils } from '@bsv/sdk'
+import { P2PKH, PrivateKey, Transaction, Utils } from '@bsv/sdk'
 import { requestVaultSigner } from '../../core/services/vault/ceremonyHost'
 import { setMockDriver } from '../../core/services/vault/driver'
 import { MockYubiKey } from '../../core/services/vault/mockYubiKey'
@@ -79,14 +79,20 @@ import { resetSaltFloors, setVaultChainLookup } from '../../core/services/vault/
 import { verifyVaultInput } from '../../core/services/vault/r1comb'
 import { depositToVault, withdrawFromVault } from '../../core/services/vault/transfers'
 import { vaultStore, type VaultKeyRecord } from '../../core/services/vault/vaultStore'
-import { depositToVaultPqc } from '../../core/services/vaultPqc/deposit'
+import { depositToVaultPqc, vaultPqcMetaTagger } from '../../core/services/vaultPqc/deposit'
 import { checkChallenge, deriveSalt, deriveVaultId, wotsKeysFromM } from '../../core/services/vaultPqc/derive'
 import { computeVaultPqcMetaTag } from '../../core/services/vaultPqc/metaAuthority'
 import { verifyRecoveredVaultPqc } from '../../core/services/vaultPqc/recovery'
 import { vaultPqcStore, type VaultPqcMeta } from '../../core/services/vaultPqc/store'
 import { WotsPlusRfc8391 } from '../../core/services/vaultPqc/template'
 import * as withdraw from '../../core/services/vaultPqc/withdraw'
-import { issuedPqcFloor, listIssued, updateIssued } from '../../core/services/vaultPay/issued'
+import {
+  issuedPqcFloor,
+  listIssued,
+  noteRestored,
+  updateIssued,
+  vaultPqcMark
+} from '../../core/services/vaultPay/issued'
 import {
   decodeVaultPayMessage,
   VAULT_TRANSACTION_MAX_BYTES,
@@ -94,11 +100,18 @@ import {
 } from '../../core/services/vaultPay/message'
 import {
   acceptVaultPayment,
+  cancelVaultRequest,
   createVaultRequest,
   listVaultRequests,
   watchVaultRequests,
   type VaultPayKind
 } from '../../core/services/vaultPay/receive'
+import {
+  checkVaultPayAddress,
+  estimateVaultAddressFee,
+  listVaultAddressPayments,
+  payAddressFromVault
+} from '../../core/services/vaultPay/payAddress'
 import { listVaultPayments, payVaultRequest, readVaultRequest } from '../../core/services/vaultPay/send'
 import { FakeChain, fakeChainLookup, FakeVaultWallet } from '../vault/testSupport/fakeVaultChain'
 import { tapRestore } from '../vault/testSupport/tapRestore'
@@ -425,7 +438,7 @@ describe('a request belongs to one vault', () => {
 
   it('a post-quantum vault refuses a second transaction for one request: its key may sign once', async () => {
     const { payee, a, b } = await paidTwice('pqc', 21)
-    await expect(payee.accept(b.beef)).rejects.toMatchObject({ code: 'payment-mismatch' })
+    await expect(payee.accept(b.beef)).rejects.toMatchObject({ code: 'request-paid' })
     expect(payee.outpoints()).toEqual([`${a.txid}.0`])
     expect(await payee.accept(a.beef)).toMatchObject({ txid: a.txid, repeat: true })
     expectEveryInputSpends((await payee.withdrawAll()).txid)
@@ -452,7 +465,7 @@ describe('a request belongs to one vault', () => {
     expect((await listVaultRequests())[0]).toMatchObject({ state: 'received', txid: a.txid })
     chain.setConfirmed(b.txid, true)
     expect(await payee.watch()).toEqual([])
-    await expect(payee.accept(b.beef)).rejects.toMatchObject({ code: 'payment-mismatch' })
+    await expect(payee.accept(b.beef)).rejects.toMatchObject({ code: 'request-paid' })
     expect(payee.outpoints()).toEqual([`${a.txid}.0`])
   })
 
@@ -460,7 +473,7 @@ describe('a request belongs to one vault', () => {
     const { payee, a, b, request } = await paidTwice('pqc', 35)
     const { storageKey } = vaultPqcStore.captureScopeToken()
     await updateIssued(storageKey, request.nonce, { state: 'arrived' }) // the app stopped before the last write
-    await expect(payee.accept(b.beef)).rejects.toMatchObject({ code: 'payment-mismatch' })
+    await expect(payee.accept(b.beef)).rejects.toMatchObject({ code: 'request-paid' })
     expect(await payee.accept(a.beef)).toMatchObject({ state: 'received' })
     expect(payee.outpoints()).toEqual([`${a.txid}.0`])
   })
@@ -612,5 +625,246 @@ describe('key indexes in requests', () => {
     expect(stored).toMatchObject({ index: 0, state: 'open' })
     expect(stored.text).toBeUndefined()
     expect((await vaultPqcStore.getMeta())!.pool.some(p => p.index === 0)).toBe(false)
+  })
+
+  it('a payment that never confirms does not end the run of unpaid requests', async () => {
+    const payer = await person('pqc', 86)
+    await payer.deposit(900_000)
+    const payee = await person('pqc', 87)
+    for (let i = 0; i < 14; i++) await payee.request(150_000)
+    const last = await payee.request(150_000)
+    payer.use()
+    const sent = await payer.pay(last.text!)
+    chain.setConfirmed(sent.txid, false)
+    payee.use()
+    expect(await payee.watch()).toMatchObject([{ state: 'waiting' }])
+    await expect(payee.request(150_000)).rejects.toMatchObject({ code: 'too-many-requests' })
+  })
+})
+
+describe('a restore and the requests of a lost phone', () => {
+  /** The same wallet and YubiKey on a phone with nothing stored. */
+  const onNewPhone = async (old: Person): Promise<Person> => {
+    await AsyncStorage.clear()
+    ;(jest.requireMock('expo-secure-store') as { __clear: () => void }).__clear()
+    resetSaltFloors()
+    const phone = new Person('pqc', old.seed)
+    Object.assign(phone, { mock: old.mock, identityKey: old.identityKey })
+    phone.use()
+    await verifyRecoveredVaultPqc(phone.wallet, ADMIN, 'Check')
+    return phone
+  }
+
+  it('no index of an unpaid request is used again, also after two lost phones', async () => {
+    const first = await person('pqc', 90)
+    await first.deposit(200_000) // index 0
+    const used = new Set([0])
+    for (let i = 0; i < 15; i++) used.add((await first.request(150_000)).index)
+    expect(Math.max(...used)).toBe(15)
+
+    let phone = first
+    for (let lost = 0; lost < 2; lost++) {
+      phone = await onNewPhone(phone)
+      // Nothing of this phone is on the chain: a request would be invisible to the next restore.
+      await expect(phone.request(150_000)).rejects.toMatchObject({ code: 'restored-vault' })
+      const { index } = await depositToVaultPqc(phone.wallet, ADMIN, 200_000)
+      expect(used).not.toContain(index)
+      used.add(index)
+      for (let i = 0; i < 15; i++) {
+        const request = await phone.request(150_000)
+        expect(used).not.toContain(request.index)
+        used.add(request.index)
+      }
+    }
+    // Every output is still inside the gap of a recovery.
+    phone = await onNewPhone(phone)
+    expect(phone.outpoints()).toHaveLength(3)
+  })
+
+  it('a second restore with no output in between gives out nothing', async () => {
+    const first = await person('pqc', 91)
+    await first.deposit(200_000)
+    const second = await onNewPhone(first)
+    await expect(second.request(150_000)).rejects.toMatchObject({ code: 'restored-vault' })
+    expect(await listVaultRequests()).toEqual([])
+    const third = await onNewPhone(second)
+    await expect(third.request(150_000)).rejects.toMatchObject({ code: 'restored-vault' })
+    // What a withdrawal puts back is an output too.
+    third.use()
+    await withdraw.withdrawFromVaultPqc(third.wallet, ADMIN, 50_000, 'Withdraw')
+    expect((await third.request(150_000)).index).toBe(17)
+  })
+})
+
+describe('an index that was taken and has no output', () => {
+  /** A deposit whose transaction is made and then neither sent nor freed. */
+  const burn = async (p: Person): Promise<void> => {
+    const { entry } = await vaultPqcStore.takePoolEntry(
+      vaultPqcStore.captureScopeToken(),
+      (await vaultPqcStore.getMeta())!,
+      vaultPqcMetaTagger(p.wallet, ADMIN)
+    )
+    expect(entry.index).toBeGreaterThanOrEqual(0)
+  }
+
+  // A restore starts 16 above the last output (index 0): no request may reach that.
+  it.each([
+    ['before the requests', 1, 14],
+    ['in the middle', 0, 10],
+    ['only, with no request', 15, 0]
+  ])('counts as unpaid: %s', async (_name, burned, first) => {
+    const payee = await person('pqc', 95)
+    await depositToVaultPqc(payee.wallet, ADMIN, 200_000)
+    for (let i = 0; i < burned; i++) await burn(payee)
+    let last = 0
+    for (let i = 0; i < first; i++) last = (await payee.request(150_000)).index
+    if (!burned) {
+      await burn(payee)
+      for (let i = 0; i < 4; i++) last = (await payee.request(150_000)).index
+    }
+    if (first) expect(last).toBe(15)
+    await expect(payee.request(150_000)).rejects.toMatchObject({ code: 'too-many-requests' })
+    await depositToVaultPqc(payee.wallet, ADMIN, 200_000)
+    await payee.request(150_000)
+  })
+
+  it('does not count as the first output after a restore', async () => {
+    const payee = await person('pqc', 96)
+    const token = vaultPqcStore.captureScopeToken()
+    const meta = (await vaultPqcStore.getMeta())!
+    await noteRestored(token.storageKey, vaultPqcMark(meta), Math.min(...meta.pool.map(p => p.index)))
+    await burn(payee)
+    await expect(payee.request(150_000)).rejects.toMatchObject({ code: 'restored-vault' })
+    await depositToVaultPqc(payee.wallet, ADMIN, 200_000)
+    // Also when that output is spent again.
+    await payee.withdrawAll()
+    await payee.request(150_000)
+  })
+})
+
+describe('a cancelled request', () => {
+  it.each(['r1c', 'pqc'] as const)('keeps its index, and still takes a payment (%s)', async kind => {
+    const payer = await person('pqc', 92)
+    await payer.deposit(900_000)
+    const payee = await person(kind, 93)
+    const request = await payee.request(200_000)
+    expect(await cancelVaultRequest(request.nonce)).toBe(true)
+    expect(await listVaultRequests()).toMatchObject([{ nonce: request.nonce, cancelled: true, state: 'open' }])
+    expect((await payee.request(200_000)).index).toBe(request.index + 1)
+
+    payer.use()
+    const sent = await payer.pay(request.text!)
+    payee.use()
+    expect(await payee.watch()).toMatchObject([{ state: 'received', txid: sent.txid }])
+    expect(payee.outpoints()).toEqual([`${sent.txid}.0`])
+    expect(await cancelVaultRequest(request.nonce)).toBe(false) // paid
+    expect(await cancelVaultRequest('unknown')).toBe(false)
+  })
+
+  it('still counts as unpaid', async () => {
+    const payee = await person('pqc', 94)
+    for (let i = 0; i < 15; i++) await cancelVaultRequest((await payee.request(150_000)).nonce)
+    await expect(payee.request(150_000)).rejects.toMatchObject({ code: 'too-many-requests' })
+  })
+})
+
+describe.each(['r1c', 'pqc'] as const)('from an %s vault to a standard address', kind => {
+  const address = new PrivateKey(7).toAddress('testnet')
+  const payTo = (payer: Person, satoshis: number, to = address) =>
+    payAddressFromVault(
+      payer.wallet,
+      ADMIN,
+      { address: to, satoshis },
+      kind === 'r1c' ? { kind, chosenSerial: payer.keys[0].serial } : { kind },
+      'Pay'
+    )
+  const list = (payer: Person) => listVaultAddressPayments(payer.wallet, ADMIN, kind)
+
+  it('pays the exact amount, and the rest goes back into the vault', async () => {
+    const payer = await person(kind, 101)
+    await payer.deposit(900_000)
+    const create = jest.spyOn(payer.wallet, 'createAction')
+    const { txid } = await payTo(payer, 250_000)
+    expectEveryInputSpends(txid)
+    const tx = chain.tx(txid)!
+    expect(tx.outputs[0].satoshis).toBe(250_000)
+    expect(tx.outputs[0].lockingScript.toHex()).toBe(new P2PKH().lock(address).toHex())
+    expect(payer.outpoints()).toEqual([`${txid}.1`])
+    const back = tx.outputs[1].satoshis!
+    expect(back).toBe(900_000 - 250_000 - estimateVaultAddressFee(kind, address, 250_000))
+    expect((create.mock.calls[0][0] as { labels: string[] }).labels).toEqual(
+      expect.arrayContaining(['vault-withdraw', 'vault-payment', 'vault-to-address', expect.stringMatching(/^to:6f/)])
+    )
+    expect(await list(payer)).toMatchObject([{ address, satoshis: 250_000, txid }])
+    expectEveryInputSpends((await payer.withdrawAll()).txid)
+  })
+
+  it('refuses an address that it cannot pay, before any key', async () => {
+    const payer = await person(kind, 102)
+    await payer.deposit(900_000)
+    const good = new PrivateKey(7).toAddress()
+    const script = Utils.toBase58Check(new Array(20).fill(1), [5])
+    const short = Utils.toBase58Check(new Array(19).fill(1), [0x6f])
+    for (const bad of [script, short, 'hello', '', address.slice(0, -1)]) {
+      await expect(payTo(payer, 1_000, bad)).rejects.toMatchObject({ code: 'address-invalid' })
+    }
+    await expect(payTo(payer, 1_000, good)).rejects.toMatchObject({ code: 'address-network' })
+    expect(() => checkVaultPayAddress(kind, good)).toThrow()
+    for (const n of [0, -1, 1.5, NaN, 999]) await expect(payTo(payer, n)).rejects.toMatchObject({ code: 'below-dust' })
+    await expect(payTo(payer, 899_999)).rejects.toMatchObject({ code: 'amount-exceeds-balance' })
+    expect(await list(payer)).toEqual([])
+    expect(payer.outpoints()).toHaveLength(1)
+  })
+
+  it('says that it may be sent when the send fails after the signature', async () => {
+    const payer = await person(kind, 103)
+    await payer.deposit(900_000)
+    const real = payer.wallet.createAction.bind(payer.wallet)
+    // The network takes it, and the answer gets lost.
+    jest.spyOn(payer.wallet, 'createAction').mockImplementation(async (args: any, ...rest: any[]) => {
+      const result = await (real as any)(args, ...rest)
+      if (args?.options?.sendWith) throw new Error('timeout')
+      return result
+    })
+    await expect(payTo(payer, 250_000)).rejects.toMatchObject({ code: 'maybe-sent' })
+    expect(await list(payer)).toMatchObject([{ address, satoshis: 250_000 }])
+    expect((await list(payer))[0].txid).toBeUndefined()
+
+    // Later the wallet shows its own action: held is not sent, and sent has a txid.
+    const action = { txid: 'ab'.repeat(32), status: 'nosend', outputs: [{ satoshis: 250_000 }] }
+    const listActions = jest.fn(async () => ({ actions: [action] }))
+    Object.assign(payer.wallet, { listActions })
+    expect((await list(payer))[0].txid).toBeUndefined()
+    action.status = 'unproven'
+    expect((await list(payer))[0].txid).toBe(action.txid)
+    await list(payer)
+    expect(listActions).toHaveBeenCalledTimes(2) // a known payment needs no look
+  })
+
+  it('is no payment when the wallet changes after it is stored and before the signature', async () => {
+    const payer = await person(kind, 105)
+    await payer.deposit(900_000)
+    const signAction = jest.spyOn(payer.wallet, 'signAction')
+    const issued = jest.requireActual('../../core/services/vaultPay/issued')
+    const real = issued.addPaidAddress
+    const spy = jest.spyOn(issued, 'addPaidAddress').mockImplementation(async (...a: any[]) => {
+      await real(...a)
+      throw new Error('wallet changed')
+    })
+    await expect(payTo(payer, 250_000)).rejects.toThrow('wallet changed')
+    spy.mockRestore()
+    expect(signAction).not.toHaveBeenCalled()
+    expect(await list(payer)).toEqual([])
+    await payTo(payer, 250_000)
+  })
+
+  it('a failure before the signature is no payment', async () => {
+    const payer = await person(kind, 104)
+    await payer.deposit(900_000)
+    const spy = jest.spyOn(payer.wallet, 'createAction').mockRejectedValueOnce(new Error('no action'))
+    await expect(payTo(payer, 250_000)).rejects.toThrow('no action')
+    spy.mockRestore()
+    expect(await list(payer)).toEqual([])
+    await payTo(payer, 250_000)
   })
 })

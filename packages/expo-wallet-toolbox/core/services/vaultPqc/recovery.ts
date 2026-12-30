@@ -53,7 +53,7 @@ import {
 } from '../vault/markerLookup'
 import { VaultError } from '../vault/types'
 import type { VaultScopeToken } from '../vault/vaultStore'
-import { issuedPqcFloor } from '../vaultPay/issued'
+import { issuedPqcFloor, noteRestored, VAULT_REQUEST_LIMIT, vaultPqcMark } from '../vaultPay/issued'
 import { VAULT_PQC_BASKET, vaultPqcMetaTagger, type VaultPqcDepositWallet } from './deposit'
 import {
   buildVaultPqcLock,
@@ -762,10 +762,10 @@ export async function scanVaultPqc(
  * key is proven; an output whose lock differs (anyone can pay a copy of a
  * marker) is excluded: reported, relinquished from `admin vault pqc` so no
  * withdrawal selects it, and used for nothing but the conservative
- * nextIndex. Then the pool is filled to 20 from highestIndex + 1 in the same
- * tap and the meta is written create-only, with the tapped key alone
- * ("Recovered key"). An uncertain index gives no output to check; it is
- * reported and stays below nextIndex (highestIndex counts it).
+ * nextIndex. Then the pool is filled to 20 from nextIndex in the same tap and
+ * the meta is written create-only, with the tapped key alone ("Recovered
+ * key"). An uncertain index gives no output to check; it is reported and stays
+ * below nextIndex (highestIndex counts it).
  */
 export async function verifyRecoveredVaultPqc(
   w: VaultPqcDepositWallet,
@@ -811,8 +811,10 @@ export async function verifyRecoveredVaultPqc(
         ecdsaPublicKey: await deriveEcdsaPublicKey(w, admin, generation, output.index)
       })
     }
-    // An unpaid payment request of this phone keeps its index: a payer may hold it.
-    const nextIndex = Math.max(highestIndex, await issuedPqcFloor(token.storageKey, generation)) + 1
+    // An unpaid payment request keeps its index: a payer may hold it. This phone
+    // knows its own; those of a lost phone are the next VAULT_REQUEST_LIMIT at most.
+    const nextIndex =
+      Math.max(highestIndex + VAULT_REQUEST_LIMIT.pqc, await issuedPqcFloor(token.storageKey, generation)) + 1
     const draft = { vaultId, nextIndex, pool: [] } as unknown as VaultPqcMeta
     const refillSalts = await vaultPqcRefillSaltsFor(w, admin, draft)
     vaultPqcStore.assertScope(token)
@@ -863,6 +865,8 @@ export async function verifyRecoveredVaultPqc(
       nextIndex: nextIndex + tapped.pool.length,
       pool: tapped.pool
     }
+    await noteRestored(token.storageKey, vaultPqcMark(meta), nextIndex)
+    vaultPqcStore.assertScope(token)
     await vaultPqcStore.createMeta(token, meta, tagger)
     const publicOf = ({ lockingScriptHex: _lock, ...o }: ScannedOutput) => o
     return {

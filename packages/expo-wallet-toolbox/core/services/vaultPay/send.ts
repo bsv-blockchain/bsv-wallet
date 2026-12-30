@@ -26,9 +26,9 @@ import { planVaultPayment } from './plan'
 import type { VaultPayKind } from './receive'
 
 /** floor(2,647 × 100 / 1,000), rounded up in favour of the recipient. */
-const MIN_ADDRESS_SATS = 1_000
+export const MIN_ADDRESS_SATS = 1_000
 
-const activeChain = (kind: VaultPayKind): string =>
+export const activeChain = (kind: VaultPayKind): string =>
   (kind === 'r1c' ? vaultStore.captureScopeToken() : vaultPqcStore.captureScopeToken()).chain
 
 /** Reads a request from its text (`bsvvault:`) or its bytes. No check of the signature. */
@@ -73,8 +73,11 @@ export async function checkVaultRequest(
 
 /** The fee for one vault input and a remainder back into the vault: what a
  * confirmation shows before the wallet selects the real inputs. */
-export function estimateVaultPaymentFee(kind: VaultPayKind, request: VaultRequest): number {
-  const outputs = vaultRequestOutputs(request).map(o => ({ ...o, outputDescription: '' }))
+export const estimateVaultPaymentFee = (kind: VaultPayKind, request: VaultRequest): number =>
+  estimateFee(kind, vaultRequestOutputs(request))
+
+export function estimateFee(kind: VaultPayKind, to: { satoshis: number; lockingScript: string }[]): number {
+  const outputs = to.map(o => ({ ...o, outputDescription: '' }))
   const total = outputs.reduce((sum, o) => sum + o.satoshis, 0)
   return planVaultPayment({
     values: [Number.MAX_SAFE_INTEGER],
