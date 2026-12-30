@@ -22,6 +22,11 @@ export type VaultPayErrorCode =
   | 'request-paid'
   /** A restored post-quantum vault with no output of its own yet: see noteRestored. */
   | 'restored-vault'
+  /** Not a standard (P2PKH) address. */
+  | 'address-invalid'
+  | 'address-network'
+  /** A payment to an address failed after its signature: the network may have it. */
+  | 'maybe-sent'
 
 export class VaultPayError extends Error {
   constructor(

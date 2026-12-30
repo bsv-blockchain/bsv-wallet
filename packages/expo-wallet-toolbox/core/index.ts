@@ -554,6 +554,13 @@ export {
 } from './services/vaultPay/receive'
 export type { VaultPayKind, VaultPaymentReceipt } from './services/vaultPay/receive'
 export {
+  checkVaultPayAddress,
+  estimateVaultAddressFee,
+  listVaultAddressPayments,
+  payAddressFromVault
+} from './services/vaultPay/payAddress'
+export type { PaidVaultAddress } from './services/vaultPay/issued'
+export {
   checkVaultRequest,
   estimateVaultPaymentFee,
   listVaultPayments,

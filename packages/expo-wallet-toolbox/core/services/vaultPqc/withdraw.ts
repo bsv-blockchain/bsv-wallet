@@ -884,7 +884,7 @@ export async function withdrawFromVaultPqc(
           inputDescription: what
         })),
         outputs,
-        labels: payment ? [...WITHDRAW_LABELS, VAULT_PAYMENT_LABEL] : WITHDRAW_LABELS,
+        labels: payment ? [...WITHDRAW_LABELS, VAULT_PAYMENT_LABEL, ...(payment.labels ?? [])] : WITHDRAW_LABELS,
         // Required: inputs without unlocking scripts take their sources from it.
         inputBEEF: sel.beef,
         options: { randomizeOutputs: false, acceptDelayedBroadcast: false, trustSelf: 'known' }

@@ -71,7 +71,7 @@ jest.mock('../../core/backup/preference', () => ({
 }))
 
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { Transaction, Utils } from '@bsv/sdk'
+import { P2PKH, PrivateKey, Transaction, Utils } from '@bsv/sdk'
 import { requestVaultSigner } from '../../core/services/vault/ceremonyHost'
 import { setMockDriver } from '../../core/services/vault/driver'
 import { MockYubiKey } from '../../core/services/vault/mockYubiKey'
@@ -100,6 +100,12 @@ import {
   watchVaultRequests,
   type VaultPayKind
 } from '../../core/services/vaultPay/receive'
+import {
+  checkVaultPayAddress,
+  estimateVaultAddressFee,
+  listVaultAddressPayments,
+  payAddressFromVault
+} from '../../core/services/vaultPay/payAddress'
 import { listVaultPayments, payVaultRequest, readVaultRequest } from '../../core/services/vaultPay/send'
 import { FakeChain, fakeChainLookup, FakeVaultWallet } from '../vault/testSupport/fakeVaultChain'
 import { tapRestore } from '../vault/testSupport/tapRestore'
@@ -707,5 +713,79 @@ describe('a cancelled request', () => {
     const payee = await person('pqc', 94)
     for (let i = 0; i < 15; i++) await cancelVaultRequest((await payee.request(150_000)).nonce)
     await expect(payee.request(150_000)).rejects.toMatchObject({ code: 'too-many-requests' })
+  })
+})
+
+describe.each(['r1c', 'pqc'] as const)('from an %s vault to a standard address', kind => {
+  const address = new PrivateKey(7).toAddress('testnet')
+  const payTo = (payer: Person, satoshis: number, to = address) =>
+    payAddressFromVault(
+      payer.wallet,
+      ADMIN,
+      { address: to, satoshis },
+      kind === 'r1c' ? { kind, chosenSerial: payer.keys[0].serial } : { kind },
+      'Pay'
+    )
+  const list = (payer: Person) => listVaultAddressPayments(payer.wallet, ADMIN, kind)
+
+  it('pays the exact amount, and the rest goes back into the vault', async () => {
+    const payer = await person(kind, 101)
+    await payer.deposit(900_000)
+    const create = jest.spyOn(payer.wallet, 'createAction')
+    const { txid } = await payTo(payer, 250_000)
+    expectEveryInputSpends(txid)
+    const tx = chain.tx(txid)!
+    expect(tx.outputs[0].satoshis).toBe(250_000)
+    expect(tx.outputs[0].lockingScript.toHex()).toBe(new P2PKH().lock(address).toHex())
+    expect(payer.outpoints()).toEqual([`${txid}.1`])
+    const back = tx.outputs[1].satoshis!
+    expect(back).toBe(900_000 - 250_000 - estimateVaultAddressFee(kind, address, 250_000))
+    expect((create.mock.calls[0][0] as { labels: string[] }).labels).toEqual(
+      expect.arrayContaining(['vault-withdraw', 'vault-payment', 'vault-to-address', expect.stringMatching(/^to:6f/)])
+    )
+    expect(await list(payer)).toMatchObject([{ address, satoshis: 250_000, txid }])
+    expectEveryInputSpends((await payer.withdrawAll()).txid)
+  })
+
+  it('refuses an address that it cannot pay, before any key', async () => {
+    const payer = await person(kind, 102)
+    await payer.deposit(900_000)
+    const good = new PrivateKey(7).toAddress()
+    const script = Utils.toBase58Check(new Array(20).fill(1), [5])
+    const short = Utils.toBase58Check(new Array(19).fill(1), [0x6f])
+    for (const bad of [script, short, 'hello', '', address.slice(0, -1)]) {
+      await expect(payTo(payer, 1_000, bad)).rejects.toMatchObject({ code: 'address-invalid' })
+    }
+    await expect(payTo(payer, 1_000, good)).rejects.toMatchObject({ code: 'address-network' })
+    expect(() => checkVaultPayAddress(kind, good)).toThrow()
+    for (const n of [0, -1, 1.5, NaN]) await expect(payTo(payer, n)).rejects.toMatchObject({ code: 'below-dust' })
+    await expect(payTo(payer, 899_999)).rejects.toMatchObject({ code: 'amount-exceeds-balance' })
+    expect(await list(payer)).toEqual([])
+    expect(payer.outpoints()).toHaveLength(1)
+  })
+
+  it('says that it may be sent when the send fails after the signature', async () => {
+    const payer = await person(kind, 103)
+    await payer.deposit(900_000)
+    const real = payer.wallet.createAction.bind(payer.wallet)
+    // The network takes it, and the answer gets lost.
+    jest.spyOn(payer.wallet, 'createAction').mockImplementation(async (args: any, ...rest: any[]) => {
+      const result = await (real as any)(args, ...rest)
+      if (args?.options?.sendWith) throw new Error('timeout')
+      return result
+    })
+    await expect(payTo(payer, 250_000)).rejects.toMatchObject({ code: 'maybe-sent' })
+    expect(await list(payer)).toMatchObject([{ address, satoshis: 250_000 }])
+    expect((await list(payer))[0].txid).toBeUndefined()
+  })
+
+  it('a failure before the signature is no payment', async () => {
+    const payer = await person(kind, 104)
+    await payer.deposit(900_000)
+    const spy = jest.spyOn(payer.wallet, 'createAction').mockRejectedValueOnce(new Error('no action'))
+    await expect(payTo(payer, 250_000)).rejects.toThrow('no action')
+    spy.mockRestore()
+    expect(await list(payer)).toEqual([])
+    await payTo(payer, 250_000)
   })
 })

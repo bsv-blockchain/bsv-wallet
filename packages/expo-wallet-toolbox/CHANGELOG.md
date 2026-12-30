@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.4.0
+
+No native change: hosts do not rebuild.
+
+### Added
+
+- **A payment from a vault to a standard address,** for example the deposit address of an exchange, with one YubiKey
+  (`payAddressFromVault`). It works for an ECDSA and for a Post-quantum vault. The address gets the exact amount, the fee
+  comes out of the vault, and what is left goes back into the vault. `checkVaultPayAddress` refuses an address that is
+  not P2PKH or is for the other network. `estimateVaultAddressFee` gives the fee to show.
+  - A failure after the signature is `VaultPayError` `maybe-sent`: the payment may be on its way. An address cannot
+    refuse a second payment, so a host must not offer the same payment again without a question.
+    `listVaultAddressPayments` gives the earlier ones.
+  - The action has the label `vault-to-address`, and the address as its counterparty.
+- **`cancelVaultRequest`** takes an open payment request off the list (`cancelled` on the record). It cannot stop a
+  payer who holds the request: that payment still goes into the vault, and the request counts as unpaid.
+
+### Fixed
+
+- **A restored Post-quantum vault does not use the key of an unpaid payment request again.** Such a request is only on
+  the phone that made it. After a restore on another phone, the vault could give the same key to a new output. If
+  somebody then paid the old request, two outputs had one key, and the vault can spend only one of them. A restore now
+  skips the 15 keys that such requests can have. A restored vault makes its first request only after a deposit, or a
+  withdrawal that leaves money in the vault (`restored-vault`).
+- A payment that never confirms no longer ends the run of unpaid requests that a recovery can cross.
+
+### Changed
+
+- A second transaction for a paid Post-quantum request is refused as `request-paid`. It was `payment-mismatch`.
+
 ## 2.3.0
 
 No native change: hosts do not rebuild.

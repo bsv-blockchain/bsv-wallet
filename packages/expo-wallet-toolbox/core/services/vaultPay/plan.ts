@@ -6,6 +6,8 @@
 
 /** Label of an action that pays another vault. It also has `vault-withdraw`. */
 export const VAULT_PAYMENT_LABEL = 'vault-payment'
+/** Label of an action that pays an address from the vault. It has the two others too. */
+export const VAULT_ADDRESS_LABEL = 'vault-to-address'
 /** Label of an action that a payment from another vault created here. */
 export const VAULT_RECEIVED_LABEL = 'vault-received'
 
@@ -17,6 +19,8 @@ export interface VaultPaymentOutputs {
   outputs: { satoshis: number; lockingScript: string; outputDescription: string }[]
   /** The sum of `outputs`. */
   total: number
+  /** More labels for the action. */
+  labels?: string[]
   /** Runs right before the wallet signs. It stores that this request is paid;
    * if it throws, nothing is signed. */
   beforeSign: () => Promise<void>

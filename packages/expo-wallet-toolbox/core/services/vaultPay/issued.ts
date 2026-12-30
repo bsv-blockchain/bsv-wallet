@@ -265,3 +265,39 @@ async function writePaid(chain: string, identityKey: string, paid: PaidVaultRequ
   const trimmed = paid.map((p, i) => (i >= keepFrom ? p : { ...p, text: undefined }))
   await kv().setKeyValue(paidKey(chain, identityKey), JSON.stringify({ v: 1, paid: trimmed }))
 }
+
+/** A payment from the vault to an address. */
+export interface PaidVaultAddress {
+  address: string
+  satoshis: number
+  /** Milliseconds: also names the payment. */
+  at: number
+  /** Absent when the payment stopped after its signature. */
+  txid?: string
+}
+
+const KEEP_ADDRESSES = 50
+const paidAddressKey = (chain: string, identityKey: string): string => `vault_paid_address_v1.${chain}.${identityKey}`
+
+const readPaidAddresses = (key: string) =>
+  read<{ v: 1; paid: PaidVaultAddress[] }>(key, { v: 1, paid: [] }).then(doc => doc.paid)
+
+export const listPaidAddresses = (chain: string, identityKey: string): Promise<PaidVaultAddress[]> =>
+  readPaidAddresses(paidAddressKey(chain, identityKey))
+
+/** Stores a payment before its signature. */
+export async function addPaidAddress(chain: string, identityKey: string, paid: PaidVaultAddress): Promise<void> {
+  const key = paidAddressKey(chain, identityKey)
+  await enqueue(async () => {
+    const next = [...(await readPaidAddresses(key)), paid].slice(-KEEP_ADDRESSES)
+    await kv().setKeyValue(key, JSON.stringify({ v: 1, paid: next }))
+  })
+}
+
+export async function updatePaidAddress(chain: string, identityKey: string, at: number, txid: string): Promise<void> {
+  const key = paidAddressKey(chain, identityKey)
+  await enqueue(async () => {
+    const next = (await readPaidAddresses(key)).map(p => (p.at === at ? { ...p, txid } : p))
+    await kv().setKeyValue(key, JSON.stringify({ v: 1, paid: next }))
+  })
+}
