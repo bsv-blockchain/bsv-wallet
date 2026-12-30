@@ -79,14 +79,20 @@ import { resetSaltFloors, setVaultChainLookup } from '../../core/services/vault/
 import { verifyVaultInput } from '../../core/services/vault/r1comb'
 import { depositToVault, withdrawFromVault } from '../../core/services/vault/transfers'
 import { vaultStore, type VaultKeyRecord } from '../../core/services/vault/vaultStore'
-import { depositToVaultPqc } from '../../core/services/vaultPqc/deposit'
+import { depositToVaultPqc, vaultPqcMetaTagger } from '../../core/services/vaultPqc/deposit'
 import { checkChallenge, deriveSalt, deriveVaultId, wotsKeysFromM } from '../../core/services/vaultPqc/derive'
 import { computeVaultPqcMetaTag } from '../../core/services/vaultPqc/metaAuthority'
 import { verifyRecoveredVaultPqc } from '../../core/services/vaultPqc/recovery'
 import { vaultPqcStore, type VaultPqcMeta } from '../../core/services/vaultPqc/store'
 import { WotsPlusRfc8391 } from '../../core/services/vaultPqc/template'
 import * as withdraw from '../../core/services/vaultPqc/withdraw'
-import { issuedPqcFloor, listIssued, updateIssued } from '../../core/services/vaultPay/issued'
+import {
+  issuedPqcFloor,
+  listIssued,
+  noteRestored,
+  updateIssued,
+  vaultPqcMark
+} from '../../core/services/vaultPay/issued'
 import {
   decodeVaultPayMessage,
   VAULT_TRANSACTION_MAX_BYTES,
@@ -690,6 +696,41 @@ describe('a restore and the requests of a lost phone', () => {
   })
 })
 
+describe('an index that was taken and has no output', () => {
+  /** A deposit whose transaction is made and then neither sent nor freed. */
+  const burn = async (p: Person): Promise<void> => {
+    const { entry } = await vaultPqcStore.takePoolEntry(
+      vaultPqcStore.captureScopeToken(),
+      (await vaultPqcStore.getMeta())!,
+      vaultPqcMetaTagger(p.wallet, ADMIN)
+    )
+    expect(entry.index).toBeGreaterThanOrEqual(0)
+  }
+
+  it('does not start the count of unpaid requests again', async () => {
+    const payee = await person('pqc', 95)
+    for (let i = 0; i < 10; i++) await payee.request(150_000)
+    await burn(payee)
+    for (let i = 0; i < 4; i++) await payee.request(150_000)
+    await expect(payee.request(150_000)).rejects.toMatchObject({ code: 'too-many-requests' })
+    await depositToVaultPqc(payee.wallet, ADMIN, 200_000)
+    await payee.request(150_000)
+  })
+
+  it('does not count as the first output after a restore', async () => {
+    const payee = await person('pqc', 96)
+    const token = vaultPqcStore.captureScopeToken()
+    const meta = (await vaultPqcStore.getMeta())!
+    await noteRestored(token.storageKey, vaultPqcMark(meta), Math.min(...meta.pool.map(p => p.index)))
+    await burn(payee)
+    await expect(payee.request(150_000)).rejects.toMatchObject({ code: 'restored-vault' })
+    await depositToVaultPqc(payee.wallet, ADMIN, 200_000)
+    // Also when that output is spent again.
+    await payee.withdrawAll()
+    await payee.request(150_000)
+  })
+})
+
 describe('a cancelled request', () => {
   it.each(['r1c', 'pqc'] as const)('keeps its index, and still takes a payment (%s)', async kind => {
     const payer = await person('pqc', 92)
@@ -758,7 +799,7 @@ describe.each(['r1c', 'pqc'] as const)('from an %s vault to a standard address',
     }
     await expect(payTo(payer, 1_000, good)).rejects.toMatchObject({ code: 'address-network' })
     expect(() => checkVaultPayAddress(kind, good)).toThrow()
-    for (const n of [0, -1, 1.5, NaN]) await expect(payTo(payer, n)).rejects.toMatchObject({ code: 'below-dust' })
+    for (const n of [0, -1, 1.5, NaN, 999]) await expect(payTo(payer, n)).rejects.toMatchObject({ code: 'below-dust' })
     await expect(payTo(payer, 899_999)).rejects.toMatchObject({ code: 'amount-exceeds-balance' })
     expect(await list(payer)).toEqual([])
     expect(payer.outpoints()).toHaveLength(1)
@@ -777,6 +818,33 @@ describe.each(['r1c', 'pqc'] as const)('from an %s vault to a standard address',
     await expect(payTo(payer, 250_000)).rejects.toMatchObject({ code: 'maybe-sent' })
     expect(await list(payer)).toMatchObject([{ address, satoshis: 250_000 }])
     expect((await list(payer))[0].txid).toBeUndefined()
+
+    // Later the wallet shows its own action: held is not sent, and sent has a txid.
+    const action = { txid: 'ab'.repeat(32), status: 'nosend', outputs: [{ satoshis: 250_000 }] }
+    const listActions = jest.fn(async () => ({ actions: [action] }))
+    Object.assign(payer.wallet, { listActions })
+    expect((await list(payer))[0].txid).toBeUndefined()
+    action.status = 'unproven'
+    expect((await list(payer))[0].txid).toBe(action.txid)
+    await list(payer)
+    expect(listActions).toHaveBeenCalledTimes(2) // a known payment needs no look
+  })
+
+  it('is no payment when the wallet changes after it is stored and before the signature', async () => {
+    const payer = await person(kind, 105)
+    await payer.deposit(900_000)
+    const signAction = jest.spyOn(payer.wallet, 'signAction')
+    const issued = jest.requireActual('../../core/services/vaultPay/issued')
+    const real = issued.addPaidAddress
+    const spy = jest.spyOn(issued, 'addPaidAddress').mockImplementation(async (...a: any[]) => {
+      await real(...a)
+      throw new Error('wallet changed')
+    })
+    await expect(payTo(payer, 250_000)).rejects.toThrow('wallet changed')
+    spy.mockRestore()
+    expect(signAction).not.toHaveBeenCalled()
+    expect(await list(payer)).toEqual([])
+    await payTo(payer, 250_000)
   })
 
   it('a failure before the signature is no payment', async () => {

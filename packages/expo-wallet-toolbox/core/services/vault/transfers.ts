@@ -3546,6 +3546,7 @@ async function spendVaultOutputs(
       await w.abortAction({ reference }, adminOriginator).catch(() => {})
       throw e
     }
+    plan.payment.onSign?.()
   }
   const signed = await w.signAction(
     {

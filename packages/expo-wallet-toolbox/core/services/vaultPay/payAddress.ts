@@ -15,10 +15,16 @@ import { VaultError } from '../vault/types'
 import type { VaultPqcDepositWallet } from '../vaultPqc/deposit'
 import { withdrawFromVaultPqc } from '../vaultPqc/withdraw'
 import { VaultPayError } from './errors'
-import { addPaidAddress, listPaidAddresses, updatePaidAddress, type PaidVaultAddress } from './issued'
+import {
+  addPaidAddress,
+  listPaidAddresses,
+  removePaidAddress,
+  updatePaidAddress,
+  type PaidVaultAddress
+} from './issued'
 import { VAULT_ADDRESS_LABEL } from './plan'
 import type { VaultPayKind } from './receive'
-import { activeChain, estimateFee } from './send'
+import { activeChain, estimateFee, MIN_ADDRESS_SATS } from './send'
 
 /** The output that pays `address`. Throws VaultPayError for an address that
  * this wallet's network cannot pay: such money is lost. */
@@ -51,8 +57,59 @@ export async function listVaultAddressPayments(
   admin: string,
   kind: VaultPayKind
 ): Promise<PaidVaultAddress[]> {
+  const chain = activeChain(kind)
   const { publicKey } = await w.getPublicKey({ identityKey: true }, admin)
-  return (await listPaidAddresses(activeChain(kind), publicKey)).sort((a, b) => b.at - a.at)
+  let paid = await listPaidAddresses(chain, publicKey)
+  if (paid.some(p => !p.txid)) {
+    try {
+      await findSent(w as ActionReader, admin, chain, publicKey, paid)
+      paid = await listPaidAddresses(chain, publicKey)
+    } catch (e) {
+      console.log('[vault-pay] sent payments not looked up:', (e as Error)?.message)
+    }
+  }
+  return paid.sort((a, b) => b.at - a.at)
+}
+
+interface ActionReader {
+  listActions?(
+    args: object,
+    originator: string
+  ): Promise<{
+    actions: { txid: string; status: string; labels?: string[]; outputs?: { satoshis: number }[] }[]
+  }>
+}
+
+const SENT = ['completed', 'unproven', 'sending']
+
+/** Gives a payment that stopped after its signature its txid, once the wallet's own action shows that it was sent. */
+async function findSent(
+  w: ActionReader,
+  admin: string,
+  chain: string,
+  identityKey: string,
+  paid: PaidVaultAddress[]
+): Promise<void> {
+  if (!w.listActions) return
+  const known = new Set(paid.map(p => p.txid))
+  for (const p of paid.filter(x => !x.txid)) {
+    const { actions } = await w.listActions(
+      {
+        labels: [VAULT_ADDRESS_LABEL, addressLabel(TO_ADDRESS_LABEL_PREFIX, p.address)],
+        labelQueryMode: 'all',
+        includeOutputs: true,
+        limit: 100
+      },
+      admin
+    )
+    const sent = actions.filter(
+      a => SENT.includes(a.status) && !known.has(a.txid) && a.outputs?.some(o => o.satoshis === p.satoshis)
+    )
+    // Two candidates: which one it is stays open.
+    if (sent.length !== 1) continue
+    known.add(sent[0].txid)
+    await updatePaidAddress(chain, identityKey, p.at, sent[0].txid)
+  }
 }
 
 /**
@@ -69,20 +126,24 @@ export async function payAddressFromVault(
   opts?: VaultTransferOptions
 ): Promise<{ txid: string; satoshis: number }> {
   const { address, satoshis } = to
-  if (!Number.isSafeInteger(satoshis) || satoshis <= 0) {
-    throw new VaultError('below-dust', 'The amount must be a positive integer number of satoshis')
+  if (!Number.isSafeInteger(satoshis) || satoshis < MIN_ADDRESS_SATS) {
+    throw new VaultError('below-dust', `The amount must be a whole number of at least ${MIN_ADDRESS_SATS} satoshis`)
   }
   const lockingScript = addressScript(from.kind, address)
   const chain = activeChain(from.kind)
   const { publicKey: payer } = await w.getPublicKey({ identityKey: true }, admin)
   const at = Date.now()
+  let stored = false
   let signing = false
   const payment = {
     outputs: [{ satoshis, lockingScript, outputDescription: 'Vault payment to an address' }],
     total: satoshis,
     labels: [VAULT_ADDRESS_LABEL, addressLabel(TO_ADDRESS_LABEL_PREFIX, address)],
     beforeSign: async () => {
+      stored = true
       await addPaidAddress(chain, payer, { address, satoshis, at })
+    },
+    onSign: () => {
       signing = true
     }
   }
@@ -94,7 +155,11 @@ export async function payAddressFromVault(
         : await withdrawFromVaultPqc(w, admin, satoshis, reason, { ...opts, payment })
     txid = spent.txid
   } catch (e) {
-    if (!signing) throw e
+    if (!signing) {
+      // Nothing was signed, so nothing can be on its way.
+      if (stored) await removePaidAddress(chain, payer, at).catch(() => {})
+      throw e
+    }
     console.log('[vault-pay] address payment not confirmed as sent:', (e as Error)?.message)
     throw new VaultPayError('maybe-sent', 'The payment was signed, and it may be on its way')
   }

@@ -44,6 +44,7 @@ import {
 import { VAULT_PQC_ACTION_LABEL } from '../vault/pqcLabel'
 import { verifyVaultInput } from '../vault/r1comb'
 import { VaultError } from '../vault/types'
+import { noteLanded, vaultPqcMark } from '../vaultPay/issued'
 import { planVaultPayment, VAULT_PAYMENT_LABEL, type VaultPaymentOutputs } from '../vaultPay/plan'
 import type { VaultScopeToken } from '../vault/vaultStore'
 import {
@@ -1072,6 +1073,7 @@ export async function withdrawFromVaultPqc(
         vaultPqcStore.assertScope(token)
       }
       signAttempted = true
+      payment?.onSign?.()
       const signed = await w.signAction(
         {
           reference,
@@ -1114,6 +1116,7 @@ export async function withdrawFromVaultPqc(
       // identical copies (left out above, same lock as an input pass 1
       // proved) can never be spent again. A failure here is caught on the
       // next withdrawal by the wallet's spend record (spentCopies).
+      if (taken) await noteLanded(token.storageKey, vaultPqcMark(meta), taken.index)
       const spentLockHex = new Set(sel.selected.map(o => o.lockingScript.toHex()))
       await setAside(sel.duplicates.filter(d => spentLockHex.has(d.lockingScriptHex)).map(d => d.outpoint))
       return {

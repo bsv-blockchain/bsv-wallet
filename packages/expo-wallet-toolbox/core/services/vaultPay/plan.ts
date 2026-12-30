@@ -24,6 +24,8 @@ export interface VaultPaymentOutputs {
   /** Runs right before the wallet signs. It stores that this request is paid;
    * if it throws, nothing is signed. */
   beforeSign: () => Promise<void>
+  /** Runs directly before the signature. A failure with no such call signed nothing. */
+  onSign?: () => void
 }
 
 /** The wallet's 100 sat/kB, rounded up per kB, plus 10 %: estimateRelockFee's rule. */

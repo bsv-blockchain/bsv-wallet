@@ -36,7 +36,7 @@ import {
   listIssued,
   markCancelled,
   noteArrived,
-  restoredWithoutOutput,
+  pqcRequestSpan,
   unpaidRunBelow,
   updateIssued,
   VAULT_REQUEST_LIMIT,
@@ -144,15 +144,19 @@ export async function createVaultRequest(
     if (token.chain !== 'main' && token.chain !== 'test') {
       throw new VaultError('not-on-mainnet', 'Vault payments are only available on mainnet')
     }
+    let unpaid: number
     if (kind === 'pqc') {
       const meta = await vaultPqcStore.getMeta(token)
       if (!meta) throw new VaultError('pqc-not-enrolled', 'No post-quantum vault is set up')
       mark = vaultPqcMark(meta)
-      if (await restoredWithoutOutput(token.storageKey, mark, nextIndex)) {
+      const inBasket = await highestPqcIndex(w, admin, token, meta.generation)
+      const span = await pqcRequestSpan(token.storageKey, mark, nextIndex, inBasket)
+      if (span.restored) {
         throw new VaultPayError('restored-vault', 'A restored vault needs a deposit before its first request')
       }
-    }
-    if ((await unpaidRunBelow(token.storageKey, kind, nextIndex, mark)) >= VAULT_REQUEST_LIMIT[kind]) {
+      unpaid = span.unpaid
+    } else unpaid = await unpaidRunBelow(token.storageKey, nextIndex)
+    if (unpaid >= VAULT_REQUEST_LIMIT[kind]) {
       throw new VaultPayError('too-many-requests', `${VAULT_REQUEST_LIMIT[kind]} payment requests in a row are unpaid`)
     }
   }
@@ -226,6 +230,34 @@ export async function createVaultRequest(
   const text = vaultPayText(encodeVaultRequest({ ...terms, signature }))
   await updateIssued(token.storageKey, issued.nonce, { text })
   return { ...issued, text }
+}
+
+/** The highest key index of the outputs that the wallet holds in this vault; -1 with none. */
+async function highestPqcIndex(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  token: VaultScopeToken,
+  generation: number
+): Promise<number> {
+  let highest = -1
+  await scanVaultOutputPages(
+    w,
+    admin,
+    VAULT_PQC_BASKET,
+    'locking scripts',
+    rows => {
+      for (const r of rows) {
+        try {
+          const ci = JSON.parse(r.customInstructions ?? '') as { generation: number; index: number }
+          if (ci.generation === generation && Number.isSafeInteger(ci.index)) highest = Math.max(highest, ci.index)
+        } catch {
+          // An output that this vault did not write proves no index.
+        }
+      }
+    },
+    token
+  )
+  return highest
 }
 
 export interface VaultPaymentReceipt {

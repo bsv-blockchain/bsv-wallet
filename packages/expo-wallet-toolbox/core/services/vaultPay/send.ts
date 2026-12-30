@@ -26,7 +26,7 @@ import { planVaultPayment } from './plan'
 import type { VaultPayKind } from './receive'
 
 /** floor(2,647 × 100 / 1,000), rounded up in favour of the recipient. */
-const MIN_ADDRESS_SATS = 1_000
+export const MIN_ADDRESS_SATS = 1_000
 
 export const activeChain = (kind: VaultPayKind): string =>
   (kind === 'r1c' ? vaultStore.captureScopeToken() : vaultPqcStore.captureScopeToken()).chain

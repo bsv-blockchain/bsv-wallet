@@ -51,6 +51,8 @@ interface IssuedDocument {
   requests: IssuedVaultRequest[]
   /** The last restore of a post-quantum vault on this phone: see noteRestored. */
   restored?: { vault: string; from: number }
+  /** See noteLanded. */
+  landed?: { vault: string; index: number }
 }
 
 /** Most unpaid requests in a row: well below the recovery gaps (20 and 40). */
@@ -145,29 +147,57 @@ export async function noteRestored(storageKey: string, vault: string, from: numb
   })
 }
 
-/** True when `nextIndex` is still the first index after a restore of `vault`. */
-export async function restoredWithoutOutput(storageKey: string, vault: string, nextIndex: number): Promise<boolean> {
-  const { restored } = await readIssued(storageKey)
-  return restored?.vault === vault && nextIndex <= restored.from
+/** Notes the highest index with an output that this phone sent. The basket
+ * forgets an output when it is spent. Never throws: the money is sent. */
+export async function noteLanded(storageKey: string, vault: string, index: number): Promise<void> {
+  await enqueue(async () => {
+    const doc = await readIssued(storageKey)
+    if (doc.landed?.vault === vault && doc.landed.index >= index) return
+    await kv().setKeyValue(issuedKey(storageKey), JSON.stringify({ ...doc, landed: { vault, index } }))
+  }).catch(e => {
+    console.log('[vault-pay] index of the output not noted:', (e as Error)?.message)
+  })
+}
+
+/**
+ * How far a post-quantum vault is ahead of its last output. `inBasket` is the
+ * highest index of its outputs in the wallet, -1 with none. An index that was
+ * taken and has no output (a deposit that failed) is no output.
+ *
+ * `restored`: no output since the restore, see noteRestored. `unpaid`: the
+ * indexes from the first unpaid request above the last output up to
+ * `nextIndex`; a restore skips only VAULT_REQUEST_LIMIT of them.
+ */
+export async function pqcRequestSpan(
+  storageKey: string,
+  vault: string,
+  nextIndex: number,
+  inBasket: number
+): Promise<{ restored: boolean; unpaid: number }> {
+  const { requests, restored, landed } = await readIssued(storageKey)
+  const mine = requests.filter(r => r.kind === 'pqc' && r.vault === vault)
+  const last = Math.max(
+    inBasket,
+    landed?.vault === vault ? landed.index : -1,
+    ...mine.filter(r => r.state === 'received').map(r => r.index)
+  )
+  const open = mine.filter(r => r.state !== 'received' && r.index > last).map(r => r.index)
+  return {
+    restored: restored?.vault === vault && last < restored.from,
+    unpaid: open.length === 0 ? 0 : nextIndex - Math.min(...open)
+  }
 }
 
 export async function listIssued(storageKey: string): Promise<IssuedVaultRequest[]> {
   return (await readIssued(storageKey)).requests
 }
 
-/** Unpaid requests on the indexes directly below `nextIndex`. A recovery scan
+/** Unpaid requests of an ECDSA vault on the indexes directly below `nextIndex`. A recovery scan
  * stops after a run of unused indexes, so this run has to stay short. One whose
  * payment is not in the vault yet counts: that payment may never confirm. */
-export async function unpaidRunBelow(
-  storageKey: string,
-  kind: IssuedVaultRequest['kind'],
-  nextIndex: number,
-  vault?: string
-): Promise<number> {
+export async function unpaidRunBelow(storageKey: string, nextIndex: number): Promise<number> {
   const unpaid = new Set(
-    (await listIssued(storageKey))
-      .filter(r => r.kind === kind && r.vault === vault && r.state !== 'received')
-      .map(r => r.index)
+    (await listIssued(storageKey)).filter(r => r.kind === 'r1c' && r.state !== 'received').map(r => r.index)
   )
   let run = 0
   while (unpaid.has(nextIndex - 1 - run)) run++
@@ -298,6 +328,15 @@ export async function updatePaidAddress(chain: string, identityKey: string, at: 
   const key = paidAddressKey(chain, identityKey)
   await enqueue(async () => {
     const next = (await readPaidAddresses(key)).map(p => (p.at === at ? { ...p, txid } : p))
+    await kv().setKeyValue(key, JSON.stringify({ v: 1, paid: next }))
+  })
+}
+
+/** For a payment that was stored and then not signed. */
+export async function removePaidAddress(chain: string, identityKey: string, at: number): Promise<void> {
+  const key = paidAddressKey(chain, identityKey)
+  await enqueue(async () => {
+    const next = (await readPaidAddresses(key)).filter(p => p.at !== at)
     await kv().setKeyValue(key, JSON.stringify({ v: 1, paid: next }))
   })
 }
