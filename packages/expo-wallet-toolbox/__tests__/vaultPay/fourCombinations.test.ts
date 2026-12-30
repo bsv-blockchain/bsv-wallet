@@ -707,11 +707,22 @@ describe('an index that was taken and has no output', () => {
     expect(entry.index).toBeGreaterThanOrEqual(0)
   }
 
-  it('does not start the count of unpaid requests again', async () => {
+  // A restore starts 16 above the last output (index 0): no request may reach that.
+  it.each([
+    ['before the requests', 1, 14],
+    ['in the middle', 0, 10],
+    ['only, with no request', 15, 0]
+  ])('counts as unpaid: %s', async (_name, burned, first) => {
     const payee = await person('pqc', 95)
-    for (let i = 0; i < 10; i++) await payee.request(150_000)
-    await burn(payee)
-    for (let i = 0; i < 4; i++) await payee.request(150_000)
+    await depositToVaultPqc(payee.wallet, ADMIN, 200_000)
+    for (let i = 0; i < burned; i++) await burn(payee)
+    let last = 0
+    for (let i = 0; i < first; i++) last = (await payee.request(150_000)).index
+    if (!burned) {
+      await burn(payee)
+      for (let i = 0; i < 4; i++) last = (await payee.request(150_000)).index
+    }
+    if (first) expect(last).toBe(15)
     await expect(payee.request(150_000)).rejects.toMatchObject({ code: 'too-many-requests' })
     await depositToVaultPqc(payee.wallet, ADMIN, 200_000)
     await payee.request(150_000)

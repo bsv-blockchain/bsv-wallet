@@ -154,7 +154,7 @@ export async function createVaultRequest(
       if (span.restored) {
         throw new VaultPayError('restored-vault', 'A restored vault needs a deposit before its first request')
       }
-      unpaid = span.unpaid
+      unpaid = span.ahead
     } else unpaid = await unpaidRunBelow(token.storageKey, nextIndex)
     if (unpaid >= VAULT_REQUEST_LIMIT[kind]) {
       throw new VaultPayError('too-many-requests', `${VAULT_REQUEST_LIMIT[kind]} payment requests in a row are unpaid`)

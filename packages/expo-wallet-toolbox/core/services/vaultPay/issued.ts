@@ -164,27 +164,28 @@ export async function noteLanded(storageKey: string, vault: string, index: numbe
  * highest index of its outputs in the wallet, -1 with none. An index that was
  * taken and has no output (a deposit that failed) is no output.
  *
- * `restored`: no output since the restore, see noteRestored. `unpaid`: the
- * indexes from the first unpaid request above the last output up to
- * `nextIndex`; a restore skips only VAULT_REQUEST_LIMIT of them.
+ * `restored`: no output since the restore, see noteRestored. `ahead`: the used
+ * indexes above the last output, whatever took them. A restore skips only
+ * VAULT_REQUEST_LIMIT indexes, so a request has to stay inside them.
+ *
+ * An output counts when the wallet sent it. One that the network drops later
+ * still counts.
  */
 export async function pqcRequestSpan(
   storageKey: string,
   vault: string,
   nextIndex: number,
   inBasket: number
-): Promise<{ restored: boolean; unpaid: number }> {
+): Promise<{ restored: boolean; ahead: number }> {
   const { requests, restored, landed } = await readIssued(storageKey)
-  const mine = requests.filter(r => r.kind === 'pqc' && r.vault === vault)
   const last = Math.max(
     inBasket,
     landed?.vault === vault ? landed.index : -1,
-    ...mine.filter(r => r.state === 'received').map(r => r.index)
+    ...requests.filter(r => r.kind === 'pqc' && r.vault === vault && r.state === 'received').map(r => r.index)
   )
-  const open = mine.filter(r => r.state !== 'received' && r.index > last).map(r => r.index)
   return {
     restored: restored?.vault === vault && last < restored.from,
-    unpaid: open.length === 0 ? 0 : nextIndex - Math.min(...open)
+    ahead: nextIndex - last - 1
   }
 }
 
