@@ -27,7 +27,7 @@ import {
   type VaultPqcDepositWallet
 } from '../vaultPqc/deposit'
 import { vaultPqcStore } from '../vaultPqc/store'
-import { scanVaultOutputPages } from '../vaultPqc/transferHelpers'
+import { BROADCAST_ACTION_STATUSES, scanVaultActions, scanVaultOutputPages } from '../vaultPqc/transferHelpers'
 import type { VaultAddress } from './address'
 import { VaultPayError } from './errors'
 import {
@@ -36,6 +36,7 @@ import {
   listIssued,
   markCancelled,
   noteArrived,
+  noteLanded,
   pqcRequestSpan,
   unpaidRunBelow,
   updateIssued,
@@ -150,7 +151,15 @@ export async function createVaultRequest(
       if (!meta) throw new VaultError('pqc-not-enrolled', 'No post-quantum vault is set up')
       mark = vaultPqcMark(meta)
       const inBasket = await highestPqcIndex(w, admin, token, meta.generation)
-      const span = await pqcRequestSpan(token.storageKey, mark, nextIndex, inBasket)
+      let span = await pqcRequestSpan(token.storageKey, mark, nextIndex, inBasket)
+      if (span.restored || span.ahead >= VAULT_REQUEST_LIMIT.pqc) {
+        // The basket forgets a spent output, and a vault from before 2.4.0 has no note of it.
+        const sent = await highestPqcIndexSent(w, admin, token, meta.generation)
+        if (sent > inBasket) {
+          await noteLanded(token.storageKey, mark, sent)
+          span = await pqcRequestSpan(token.storageKey, mark, nextIndex, sent)
+        }
+      }
       if (span.restored) {
         throw new VaultPayError('restored-vault', 'A restored vault needs a deposit before its first request')
       }
@@ -246,18 +255,50 @@ async function highestPqcIndex(
     VAULT_PQC_BASKET,
     'locking scripts',
     rows => {
-      for (const r of rows) {
-        try {
-          const ci = JSON.parse(r.customInstructions ?? '') as { generation: number; index: number }
-          if (ci.generation === generation && Number.isSafeInteger(ci.index)) highest = Math.max(highest, ci.index)
-        } catch {
-          // An output that this vault did not write proves no index.
-        }
-      }
+      for (const r of rows) highest = Math.max(highest, pqcIndexOf(r.customInstructions, generation))
     },
     token
   )
   return highest
+}
+
+/** As highestPqcIndex, with the outputs that are spent: from the wallet's own
+ * transactions that reached the network. -1 when they cannot be read, which
+ * keeps the refusal. */
+async function highestPqcIndexSent(
+  w: VaultPqcDepositWallet,
+  admin: string,
+  token: VaultScopeToken,
+  generation: number
+): Promise<number> {
+  let highest = -1
+  try {
+    await scanVaultActions(
+      w,
+      admin,
+      { includeOutputs: true },
+      action => {
+        if (action.status !== 'completed' && !BROADCAST_ACTION_STATUSES.has(action.status)) return
+        for (const o of action.outputs ?? []) highest = Math.max(highest, pqcIndexOf(o.customInstructions, generation))
+      },
+      token
+    )
+  } catch (e) {
+    vaultPqcStore.assertScope(token)
+    console.log('[vault-pay] past vault outputs not read:', (e as Error)?.message)
+    return -1
+  }
+  return highest
+}
+
+/** The key index that an output of `generation` names; -1 for any other output. */
+function pqcIndexOf(customInstructions: string | undefined, generation: number): number {
+  try {
+    const ci = JSON.parse(customInstructions ?? '') as { type: string; generation: number; index: number }
+    return ci.type === 'PQC' && ci.generation === generation && Number.isSafeInteger(ci.index) ? ci.index : -1
+  } catch {
+    return -1
+  }
 }
 
 export interface VaultPaymentReceipt {

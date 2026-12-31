@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.1
+
+No native change: hosts do not rebuild.
+
+### Fixed
+
+- **An empty Post-quantum vault makes a payment request again.** A vault that used 15 or more keys before 2.4.0, and
+  holds no output of the last ones, refused with `too-many-requests` although no request was unpaid. It now also counts
+  the spent outputs in the wallet's own history. The limit itself does not change.
+
 ## 2.4.0
 
 No native change: hosts do not rebuild.
