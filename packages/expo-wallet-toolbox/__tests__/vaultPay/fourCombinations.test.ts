@@ -89,6 +89,7 @@ import * as withdraw from '../../core/services/vaultPqc/withdraw'
 import {
   issuedPqcFloor,
   listIssued,
+  noteLanded,
   noteRestored,
   updateIssued,
   vaultPqcMark
@@ -739,6 +740,67 @@ describe('an index that was taken and has no output', () => {
     // Also when that output is spent again.
     await payee.withdrawAll()
     await payee.request(150_000)
+  })
+})
+
+describe('a vault from before 2.4.0 that is empty now', () => {
+  /** 16 deposits, all of them spent, and no note of the last output. */
+  const emptied = async (seed: number) => {
+    const p = await person('pqc', seed)
+    const outputs: {
+      satoshis: number
+      spendable: boolean
+      customInstructions: string
+      outputIndex: number
+      basket: string
+    }[] = []
+    for (let i = 0; i < 16; i++) {
+      await p.deposit(200_000)
+      const customInstructions = JSON.stringify({ v: 1, type: 'PQC', generation: 1, index: i, createdAt: 1 })
+      outputs.push({
+        satoshis: 200_000,
+        spendable: false,
+        customInstructions,
+        outputIndex: 0,
+        basket: 'admin vault pqc'
+      })
+    }
+    while (p.outpoints().length > 0) await p.withdrawAll()
+    const token = vaultPqcStore.captureScopeToken()
+    await noteLanded(token.storageKey, 'none', 0) // takes the place of the note
+    const history = (status: string, upTo = 16) =>
+      jest.spyOn(p.wallet, 'listActions').mockImplementation(async () => ({
+        actions: outputs.slice(0, upTo).map((o, i) => ({ txid: `${i}`.padStart(64, '0'), status, outputs: [o] })),
+        totalActions: upTo
+      }))
+    return { p, history }
+  }
+
+  it('makes a request: the wallet history shows the spent outputs, and one look is enough', async () => {
+    const { p, history } = await emptied(97)
+    const spy = history('completed')
+    expect((await p.request(150_000)).index).toBe(16)
+    const looks = spy.mock.calls.length
+    for (let i = 0; i < 14; i++) await p.request(150_000)
+    expect(
+      spy.mock.calls.filter(c => (c as unknown[])[0] && JSON.stringify(c).includes('includeOutputs'))
+    ).toHaveLength(1)
+    expect(looks).toBeGreaterThan(0)
+    // The limit still holds.
+    await expect(p.request(150_000)).rejects.toMatchObject({ code: 'too-many-requests' })
+  })
+
+  it('still refuses when the history shows no output that was sent, or cannot be read', async () => {
+    const { p, history } = await emptied(98)
+    history('completed', 0)
+    await expect(p.request(150_000)).rejects.toMatchObject({ code: 'too-many-requests' })
+    const spy = history('completed')
+    const list = spy.getMockImplementation()!
+    spy.mockImplementation(async (...a: unknown[]) => {
+      if (JSON.stringify(a).includes('includeOutputs')) throw new Error('storage')
+      return await (list as (...x: unknown[]) => ReturnType<typeof list>)(...a)
+    })
+    await expect(p.request(150_000)).rejects.toMatchObject({ code: 'too-many-requests' })
   })
 })
 
